@@ -329,7 +329,8 @@ flowchart LR
   voltage sweep with impact ionisation (or band-to-band tunnelling) on
   therefore solves its steps towards breakdown with the generation's exact
   derivatives in the Newton Jacobian, retries a failed point in smaller
-  steps, and once a point lands past the knee (over 100× the last good
+  steps (if those stall too: a jump past the knee and a voltage step back),
+  and once a point lands past the knee (over 100× the last good
   current) traces the knee back down from there with a current drive -
   a current source is well posed where a voltage source is not. A step
   whose current falls is solved again with the generation lagged: with the

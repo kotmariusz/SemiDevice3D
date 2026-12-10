@@ -488,13 +488,22 @@ tunnelling) on (since 0.3.2; the Sweep button and `semiagent.py run`):
   (a step whose current falls, the false state of an ill-conditioned
   point, is solved again the old way);
 * solves a point that fails again in smaller steps from the last good one
-  (a quarter of the way first, halved after a failure; at most 10 solves);
+  (a quarter of the way first, halved after a failure; at most 20 solves);
+  if the knee still stalls every voltage step, jumps from the last good
+  point to 1, 2 and 4 sweep steps past the point and comes back to it by
+  voltage (past the knee the problem is well posed), and as a last resort
+  drives a current up from the last good point when its current is well
+  above round-off;
+* solves a failed point again from the next converged one, downwards;
 * when a point carries over 100× the current of the last good one (the
   sweep jumped the knee), traces the knee back down from there with a
   current drive, log steps to ten times the last good current, and puts
   those points before it in rising order (the Results log and the I-V
   parameters say so; device files and results keep them with the sweep,
-  `idrv` marks them). Once per sweep.
+  `idrv` marks them). Once per sweep. A point just before the knee whose
+  current the trace reaches at a lower voltage is a false, unsettled
+  solution of the ill-conditioned knee and is dropped (the Results log
+  says how many).
 
 The I-V tab reports BV where the traced current is 100× its value before
 the knee (a multiplication of 100: within a fraction of a volt of the

@@ -755,7 +755,7 @@ try:
         app.nb.select(app.ti); pump(0.5)
         par = app.res_par.get("1.0", "end"); log = app.res_log.get("1.0", "end")
         assert "knee traced by a current drive" in par and "BV = 51." in par, par[-600:]
-        assert "jumped the avalanche knee" in log, log[-400:]
+        assert "avalanche knee near" in log, log[-400:]
     step("0.3.2 an avalanche knee in a voltage sweep: traced by current, BV, no failed points", knee032)
 
     def buttons():

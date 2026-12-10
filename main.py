@@ -6689,22 +6689,39 @@ def run_sweep(cons,tgt,Vs,Ve,Np,flt=None,job=None,on_point=None,vapp=None,refine
     settles, and from such a state no step into the knee converges; a
     point whose current fell is solved again without them); (1) a point
     that fails is solved again in smaller steps from the last good one (a
-    quarter of the way first, halved after a failure, x1.5 after a success,
-    at most 14 solves): the voltage climbs the knee in steps where a whole
-    step stalls (a point is accepted only if its current did not fall: off
-    the knee a tiny update can still mean a large residual); (2) when a
+    quarter of the way first, halved after a failure down to 1/256, x1.5
+    after a success, at most 20 solves): the voltage climbs the knee in
+    steps where a whole step stalls (a point is accepted only if its
+    current did not fall beyond its floor's noise: off the knee a tiny
+    update can still mean a large residual); if that fails too, before a
+    knee is traced, (1b) straight from the last good point to 1, 2 and 4
+    sweep steps past the point and back to it by voltage (twice per
+    sweep), (1c) once, if the smaller steps went on from the sweep's last
+    good point, those steps dropped and the steps (1) and (1b) again from
+    that point, a tenth of the way first (a state they reached can be an
+    unsettled one from which nothing goes on), and (1d) a current drive up
+    from the last good point if its current is 30 floors above round-off
+    (once); a failed point after the
+    knee is retried as in (1); (2) when a
     point after the last good one carries over 100 x its current (the
     sweep jumped the knee), the
     knee is traced back down from there by a current drive (run_sweep_circuit
     mode 'I', log steps to 10 x the last good current, at least 100 of its
     resolution floors; it ends at the first current it cannot reach) and
     put before that point in rising order; the failed points in between
-    are dropped, and the sweep goes on from the high-current point.  Once
-    per sweep.
+    are dropped, and so are the points just before the knee whose current
+    the trace reaches at a lower voltage (false, unsettled states of the
+    ill-conditioned knee: 'false_dropped'), and the sweep goes on from the
+    high-current point (if that point is one of the smaller steps, short of
+    the grid's point, a current drive takes it on up to the grid's point,
+    which is then solved by voltage).  Once per sweep.  (3) A failed point
+    followed by a
+    converged one is solved again from that one, downwards ('refilled').
     Returns a dict of numpy arrays ordered along the sweep (+ 'stop_fail':
     the voltage where max_fail stopped it, NaN if it did not; 'idrv': True
     at the current-driven points; 'traced': the index of the first of them,
-    -1 if none).  A traced sweep keeps the order it was solved in (not sorted
+    -1 if none; 'trace_dir': 'down' (traced from above) or 'up' (climbed
+    by current); 'false_dropped', 'refilled': counts).  A traced sweep keeps the order it was solved in (not sorted
     by V: a knee with snapback is not single-valued in V)."""
     nc=len(cons); Np=max(1,int(Np))
     vapp=list(vapp) if vapp is not None else [c.V for c in cons]
@@ -6729,7 +6746,7 @@ def run_sweep(cons,tgt,Vs,Ve,Np,flt=None,job=None,on_point=None,vapp=None,refine
         else:
             ok=bool(api_resolve()); ne=1; Vx=float("nan")
         Vr=api_Vsol(tgt[0]); Qn,Qp=carrier_charge()
-        rec=dict(V=(Vr if Vr==Vr else Vt),I=[api_conI(c) for c in range(nc)],
+        rec=dict(V=(Vr if (ok and Vr==Vr) else Vt),I=[api_conI(c) for c in range(nc)],     # (a failed point: its target)
                  F=[api_conF(c) for c in range(nc)],conv=bool(ok),Vf=Vx,nev=ne,t=time.time(),Qn=Qn,Qp=Qp,
                  dcm=int(api_dcused()))
         if cap:
@@ -6758,33 +6775,116 @@ def run_sweep(cons,tgt,Vs,Ve,Np,flt=None,job=None,on_point=None,vapp=None,refine
     prev=None; nfail=0; stop_fail=float("nan")
     trace=bool(trace) and not flt and int(api_dccirc(0,0.,0.,(D*4)()))>=0   # (the current drive needs the coupled Newton)
     idrv=[]; trc=[-1]; good=[-1]                      # good: index of the last converged record
+    nfalse=[0]; nfill=[0]; tdir=["down"]; climbed=[False]; nover=[0]
+    gk=[-1]; gst=[None]; nback=[0]       # the last good point of the sweep's own grid and its state (trace)
     def Iof(rec): return sum(rec["I"][c] for c in tgt)
     def Fof(rec): return sum(abs(rec["F"][c]) for c in tgt)
     def R_at(i): return {kk:R[kk][i] for kk in R}
     def drop(i):
         for kk in R: del R[kk][i]
         del idrv[i]
-    def retry(Vt):
+    def retry(Vt,frac=0.25):
         """a failed point again in smaller steps from the last good one, the avalanche generation coupled
         into the Newton Jacobian (in smaller steps the voltage climbs the knee where a whole step stalls):
-        a quarter of the way first, a step that fails halved (to 1/64), one that converges x1.5; a point
-        below the knee stays (the last good one), the first above it (or Vt) is returned; at most 14 solves"""
+        a quarter of the way first, a step that fails halved (to 1/256), one that converges x1.5; a point
+        below the knee stays (the last good one), the first above it (or Vt) is returned; at most 20 solves"""
         old=int(api_nwiij(2))
         try:
-            V0=float(R["V"][good[0]]); h=0.25*(Vt-V0); n=0
-            while n<14 and not (job is not None and job.stop):
+            V0=float(R["V"][good[0]]); h=frac*(Vt-V0); n=0
+            while n<20 and not (job is not None and job.stop):
                 Vg=float(R["V"][good[0]]); rest=Vt-Vg
                 if abs(rest)<1e-9: break
                 Vn=Vt if abs(h)>=abs(rest)*0.999 else Vg+h
                 r=solve_at(Vn,0.); idrv.append(False); i=len(R["V"])-1; lo=R_at(good[0]); n+=1
-                if r["conv"] and abs(Iof(r))>=abs(Iof(lo)):
+                if r["conv"] and abs(Iof(r))>=abs(Iof(lo))-2.*Fof(lo):          # (at the floor: its noise)
                     if Vn==Vt or abs(Iof(r))>100.*max(abs(Iof(lo)),Fof(lo)): return r
                     good[0]=i; h*=1.5
                 else:
                     drop(i); h*=0.5
-                    if abs(h)<abs(Vt-V0)/64.: break
+                    if abs(h)<abs(Vt-V0)/256.: break
         finally: api_nwiij(old)
         return None
+    def fill(g,ih):
+        """the failed records between the good record g and the converged record ih (the present state),
+        solved again from ih downwards (a step back from breakdown): a point whose steps up all stalled
+        (the knee's false low states) is often reached from above"""
+        bad=[k for k in range(g+1,ih) if not R["conv"][k]]
+        if not bad: return
+        stF=get_state(); Vh=float(R["V"][ih])
+        try:
+            for k in reversed(bad):
+                r=solve_at(float(R["V"][k]),0.); idrv.append(False); i=len(R["V"])-1
+                if r["conv"]:
+                    for kk in R: R[kk][k]=R[kk][i]
+                    nfill[0]+=1
+                drop(i)
+                if not r["conv"]: break
+        finally:
+            for c in tgt: api_setV(c,Vh)
+            if stF is not None: set_state(stF)
+    def put(T,ins,ih):
+        """the current-driven records ins of T, put in at index ih"""
+        for kk in R:
+            add=[]
+            for k in ins:
+                if kk in T: add.append(T[kk][k])
+                elif kk=="K": add.append(np.full_like(np.asarray(R["K"][min(ih,len(R["K"])-1)],float),np.nan))
+                elif kk=="capm": add.append(-1)
+                else: add.append(float("nan"))
+            R[kk][ih:ih]=add
+        idrv[ih:ih]=[True]*len(ins)
+    def overshoot(Vt):
+        """past the knee and back, when every voltage step into it stalled (retry): from the last good point
+        straight to 1, 2 and 4 sweep steps beyond Vt (on the high-current branch the problem is well posed,
+        inside the knee it is not), then back to Vt by voltage from there.  Returns Vt's record or None"""
+        lo=R_at(good[0]); Vg=float(lo["V"]); thr=100.*max(abs(Iof(lo)),Fof(lo)); st0=get_state()
+        dv=abs(float(Vv[1]-Vv[0])) if len(Vv)>1 else 1.; sd=1. if Vt>Vg else -1.
+        old=int(api_nwiij(2))
+        try:
+            for j in (1,2,4):
+                if job is not None and job.stop: break
+                r=solve_at(Vt+sd*j*dv,0.); idrv.append(False); drop(len(R["V"])-1)
+                if r["conv"] and abs(Iof(r))>thr:
+                    r2=solve_at(Vt,0.); idrv.append(False)
+                    if r2["conv"] and abs(Iof(r2))>thr: return r2
+                    drop(len(R["V"])-1)
+                for c in tgt: api_setV(c,Vg)
+                if st0 is not None: set_state(st0)
+        finally: api_nwiij(old)
+        return None
+    def climb(Vt,gi=None,keep=False):
+        """the knee climbed by a current drive from the last good point, when every voltage step into it
+        stalled (retry): log steps up from twice its current (30 of its resolution floors at least) until
+        the voltage passes Vt, then Vt itself by voltage from there (past the knee the problem is well
+        posed); the converged points below Vt go in before it.  Returns Vt's record or None"""
+        lo=R_at(good[0] if gi is None else gi); Vg=float(lo["V"]); Il=abs(Iof(lo)); Fl=Fof(lo)
+        if not Il>=30.*Fl: return None                    # (from a current at its floor a current drive cannot move)
+        sg=1. if Iof(lo)>0 else -1.
+        I0=2.*Il; st0=get_state()
+        for c in tgt: api_setV(c,Vg)
+        try:
+            T=run_sweep_circuit(cons,tgt,"I",sg*I0,sg*I0*1e12,37,job=job,vapp=vapp,follow=False,max_fail=1,vstop=Vt)
+        except ValueError:
+            T=None
+        if job is not None: job.N=Np
+        r=None
+        if T is not None and np.any(T["conv"]):
+            kc=[k for k in range(len(T["V"])) if T["conv"][k]]
+            Ilast=abs(sum(T["I"][kc[-1]][c] for c in tgt))
+            old=int(api_nwiij(2))
+            try: r=solve_at(Vt,0.)
+            finally: api_nwiij(old)
+            idrv.append(False)
+            if not (r["conv"] and abs(Iof(r))>=0.5*Ilast):          # (a false low state at Vt: not taken)
+                drop(len(R["V"])-1); r=None
+        if r is None:
+            for c in tgt: api_setV(c,Vg)
+            if st0 is not None: set_state(st0)
+            return None
+        ins=[k for k in kc if abs(float(T["V"][k]))<abs(Vt)]
+        ih=len(R["V"])-1; put(T,ins,ih)
+        if not keep: trc[0]=ih if ins else 0; tdir[0]="up"
+        return r
     def knee(ih):
         """trace the knee down from the high-current record ih (the present state)"""
         lo=R_at(good[0]); hi=R_at(ih); sg=1. if Iof(hi)>0 else -1.
@@ -6804,15 +6904,17 @@ def run_sweep(cons,tgt,Vs,Ve,Np,flt=None,job=None,on_point=None,vapp=None,refine
         if not ok: return
         for k in range(ih-1,good[0],-1): drop(k)          # the failed points across the knee
         ih=good[0]+1; ins=list(reversed(ok))
-        for kk in R:
-            add=[]
-            for k in ins:
-                if kk in T: add.append(T[kk][k])
-                elif kk=="K": add.append(np.full_like(np.asarray(R["K"][ih],float),np.nan))
-                elif kk=="capm": add.append(-1)
-                else: add.append(float("nan"))
-            R[kk][ih:ih]=add
-        idrv[ih:ih]=[True]*len(ins); trc[0]=ih
+        put(T,ins,ih)
+        # a point just before the knee whose current the trace reaches at a lower voltage is the false,
+        # unsettled state of the ill-conditioned knee (an I-V without snapback below the knee rises with |V|):
+        # the traced points cover its voltage, so it goes
+        tV=np.abs(np.array([float(R["V"][k]) for k in range(ih,ih+len(ins))]))
+        tI=np.abs(np.array([Iof(R_at(k)) for k in range(ih,ih+len(ins))]))
+        while ih-1>0 and not idrv[ih-1] and R["conv"][ih-1]:
+            Vj=abs(float(R["V"][ih-1])); Ij=abs(Iof(R_at(ih-1)))
+            if not np.any((tV<Vj-1e-3)&(tI>10.*Ij+4.*Fof(R_at(ih-1)))): break
+            drop(ih-1); ih-=1; nfalse[0]+=1
+        trc[0]=ih
     for k,Vt in enumerate(Vv):
         if job is not None:
             if job.stop: break
@@ -6832,20 +6934,45 @@ def run_sweep(cons,tgt,Vs,Ve,Np,flt=None,job=None,on_point=None,vapp=None,refine
         else:
             rec=solve_at(Vt,guess_at(Vt))
         idrv.append(False)
-        if trace and trc[0]<0 and abs(Vt)>=3. and good[0]>=0 and not (job is not None and job.stop):
+        g0=good[0]
+        if trace and abs(Vt)>=3. and good[0]>=0 and not (job is not None and job.stop):
             if not rec["conv"]:
                 fr=R_at(len(R["V"])-1); drop(len(R["V"])-1)  # (the failed record, set aside)
                 r2=retry(Vt)
+                if r2 is None and trc[0]<0 and nover[0]<2:
+                    nover[0]+=1; r2=overshoot(Vt)
+                if (r2 is None and trc[0]<0 and nback[0]<1 and gst[0] is not None and 0<=gk[0]<good[0]
+                        and not (job is not None and job.stop)):
+                    # the smaller steps reached a state from which nothing goes on (an unsettled solution the
+                    # knee's ill-conditioning let through): those steps go, and the climb starts again from the
+                    # grid's last good point with another first step
+                    nback[0]+=1
+                    for kk_ in range(len(R["V"])-1,gk[0],-1): drop(kk_)
+                    good[0]=gk[0]
+                    for c in tgt: api_setV(c,float(R["V"][gk[0]]))
+                    set_state(gst[0])
+                    r2=retry(Vt,0.1)
+                    if r2 is None: r2=overshoot(Vt)
+                if r2 is None and trc[0]<0 and not climbed[0]:
+                    climbed[0]=True; r2=climb(Vt)
                 if r2 is not None: rec=r2
                 else:
                     for kk in R: R[kk].append(fr[kk])
                     idrv.append(False)
-            if rec["conv"]:
+            if rec["conv"] and trc[0]<0:
                 lo=R_at(good[0])
                 if abs(Iof(rec))>100.*max(abs(Iof(lo)),Fof(lo)):
                     knee(len(R["V"])-1)
                     if trc[0]<0: trc[0]=0                    # (tried: once per sweep)
-        if rec["conv"]: good[0]=len(R["V"])-1
+                    elif abs(float(rec["V"])-Vt)>1e-6*max(1.,abs(Vt)) and not (job is not None and job.stop):
+                        # the smaller steps landed past the knee short of the grid's point (still on the steep
+                        # part): on up to it by a current drive from there, then the point itself by voltage
+                        r3=climb(Vt,gi=len(R["V"])-1,keep=True)
+                        if r3 is not None: rec=r3
+            if rec["conv"]: fill(g0,len(R["V"])-1)
+        if rec["conv"]:
+            good[0]=len(R["V"])-1
+            if trace and trc[0]<0 and abs(Vt)>=3.: gk[0]=good[0]; gst[0]=get_state()
         nfail=0 if rec["conv"] else nfail+1
         # (while a knee is still to be traced, two more points: a step past the knee lands on the high-current
         # branch, which is well posed, and the trace then fills the knee from there)
@@ -6871,6 +6998,7 @@ def run_sweep(cons,tgt,Vs,Ve,Np,flt=None,job=None,on_point=None,vapp=None,refine
         out={k:v[o] for k,v in out.items()}
     out["conv"]=out["conv"].astype(bool) if len(out["conv"]) else np.zeros(0,bool)
     out["traced"]=trc[0] if trc[0]>0 else -1
+    out["false_dropped"]=nfalse[0]; out["refilled"]=nfill[0]; out["trace_dir"]=tdir[0]
     out["stop_fail"]=stop_fail
     return out
 
@@ -17220,8 +17348,17 @@ class App(tk.Tk):
         if tr>=0 and np.any(R["conv"]&idv):
             kk=np.where(R["conv"]&idv)[0]; gi=group_of(cons,m["tkey"])
             Ia,Ib=(float(np.sum(np.asarray(R["I"][j])[gi])) for j in (kk[0],kk[-1]))
-            self._log(f"The sweep jumped the avalanche knee near {float(R['V'][tr]):.4g} V: traced it with a current drive, "
-                      f"{len(kk)} points from {Ia:.3g} to {Ib:.3g} A")
+            if R.get("trace_dir")=="up":
+                self._log(f"Every voltage step into the avalanche knee near {float(R['V'][tr]):.4g} V stalled: climbed it with a "
+                          f"current drive, {len(kk)} points from {Ia:.3g} to {Ib:.3g} A")
+            else:
+                self._log(f"The sweep jumped the avalanche knee near {float(R['V'][tr]):.4g} V: traced it with a current drive, "
+                          f"{len(kk)} points from {Ia:.3g} to {Ib:.3g} A")
+        if int(R.get("false_dropped",0) or 0)>0:
+            self._log(f"{int(R['false_dropped'])} point(s) just before the knee dropped: the trace reaches their current at a "
+                      "lower voltage (a false, unsettled solution of the ill-conditioned knee)")
+        if int(R.get("refilled",0) or 0)>0:
+            self._log(f"{int(R['refilled'])} failed point(s) solved again from the next converged point, downwards")
         self.cv2.set(f"sweep {nc}/{n} converged · {r['dt']:.1f} s")
         self.sv.set(f"Sweep {state}: {nc} of {n} points converged in {r['dt']:.1f} s (fields show the last point)")
         self._log(f"Sweep {state}: {nc}/{n} converged, {r['dt']:.1f} s")

@@ -22,9 +22,12 @@
   are solved with the generation's exact derivatives in the Newton Jacobian
   (lagged, a leakage at the current floor let an unsettled multiplication
   pass, and no step into the knee converged from it); a failed point is
-  solved again in smaller steps; once a point lands past the knee, the knee
-  is traced back down from there by a current drive and put in order before
-  it. The I-V tab reads BV where that current is 100 times its value before
+  solved again in smaller steps, and where those stall too, by a jump past
+  the knee and a voltage step back; once a point lands past the knee, the
+  knee is traced back down from there by a current drive and put in order
+  before it, and a converged point just before it whose current the trace
+  reaches at a lower voltage (a false, unsettled state) is dropped; a failed
+  point followed by a converged one is solved again from that one. The I-V tab reads BV where that current is 100 times its value before
   the knee: the p+n template 51.8 V against the ionisation integral's 51.9 V
   (it used to stop with failed points and extrapolate ~52 V); the 1N4148
   template now sweeps to −121 V, 82 points all converged, BV 115.9 V (the 1-D

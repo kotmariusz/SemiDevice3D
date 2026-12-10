@@ -313,8 +313,9 @@ their theory comparison and caveats, and never changes the program's source.
   drift)`, `Circuit: double-pulse test, Si power MOSFET, soft-recovery diode`.
 - `run` with impact ionisation or band-to-band tunnelling on goes through an avalanche knee: steps
   towards breakdown are solved with the generation coupled into Newton, a failed point again in
-  smaller steps, and a knee the sweep jumped is traced back down by a current drive.
-  `params.json`: `sweep.traced_points`; the arrays in `results.npz` carry `idrv` (True at the
+  smaller steps (or by a jump past the knee and back), and a knee the sweep jumped is traced back
+  down by a current drive; the run log names false states dropped before the knee and failed
+  points solved again from above. `params.json`: `sweep.traced_points`; the arrays in `results.npz` carry `idrv` (True at the
   current-driven points) and `traced` (the first one's index); `metrics.BV_how` says "the knee
   traced by a current drive" when BV comes from those points (the current 100 x its value before
   the knee), and `metrics.extras.drive` names the drive.

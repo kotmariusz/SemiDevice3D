@@ -2653,8 +2653,17 @@ def run_device(spec, out=None, sweep=True, point=True, amr=False, threads=None, 
                             max_fail=2 if bd else 0, cap=capd, trace=bd)
             tr = int(R.get("traced", -1))
             if tr >= 0:
-                log(f"sweep {tkey}: jumped the avalanche knee near {float(R['V'][tr]):.4g} V; traced it with a current "
-                    f"drive ({int(np.sum(R['idrv']))} points)")
+                if R.get("trace_dir") == "up":
+                    log(f"sweep {tkey}: every voltage step into the avalanche knee near {float(R['V'][tr]):.4g} V stalled; "
+                        f"climbed it with a current drive ({int(np.sum(R['idrv']))} points)")
+                else:
+                    log(f"sweep {tkey}: jumped the avalanche knee near {float(R['V'][tr]):.4g} V; traced it with a current "
+                        f"drive ({int(np.sum(R['idrv']))} points)")
+            for kk_, txt_ in (("false_dropped", "point(s) before the knee dropped: the trace reaches their current at a "
+                               "lower voltage (a false, unsettled state)"),
+                              ("refilled", "failed point(s) solved again from the next converged one, downwards")):
+                if int(R.get(kk_, 0) or 0) > 0:
+                    log(f"sweep {tkey}: {int(R[kk_])} {txt_}")
         dt = time.time() - t0
         A = [M.api_conA(c) for c in range(nc)]
         info = dict(tkey=tkey, fkey=fkey if flt else None, okey=sw.get("out") or "auto", bv=float(sw.get("bv", 0.) or 0.),
