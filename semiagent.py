@@ -2917,7 +2917,10 @@ def _load_run(spec):
             raise AgentError(f"{spec}: no params.json - run it with semiagent.py run first")
         with open(pp, encoding="utf-8") as f:
             P = json.load(f)
-        d, _ = load_device(os.path.join(spec, "device.json"))
+        dp = os.path.join(spec, "device.json")
+        if not os.path.isfile(dp) and P.get("source") and os.path.isfile(str(P["source"])):
+            dp = P["source"]                             # (an ac folder written before 0.3.2)
+        d, _ = load_device(dp)
         return P, d, spec
     if spec.lower().endswith(".npz"):
         res = M.read_results(spec); d = res["device"]
@@ -2953,6 +2956,231 @@ def _load_run(spec):
     raise AgentError(f"{spec}: give a run folder (semiagent.py run) or a results file (.npz)")
 
 
+def _face_area_cm2(t, c):
+    """Area (cm², per simulated cell) of a face contact; None for a Box contact."""
+    if c.face == 6:
+        return None
+    L = dict(x=t["Lx"], y=t["Ly"], z=t["Lz"])
+    a, b = {0: "yz", 1: "yz", 2: "xz", 3: "xz", 4: "xy", 5: "xy"}[c.face]
+    return abs(c.i1p - c.i0p) * L[a] * abs(c.j1p - c.j0p) * L[b] * 1e-14
+
+
+# the junction temperature that parts of each material are usually rated for (K)
+_T_RATED = {"Si": 423., "Ge": 373., "GaAs": 423., "InP": 423., "4H-SiC": 448., "GaN": 448.}
+
+
+def _assess_selfheat(R, sh, t):
+    """A self-heated bias point (phase 1): settling, runaway, the energy
+    balance, the thermal loop gain, R_th against the heat sinks' own, the
+    temperature against the material's usual rating."""
+    if sh.get("Tmax") is None:
+        R.add("error", "selfheat.map", f"Self-heating is on but there is no heat map: {sh.get('why') or 'no solution'}.",
+              "Check the sinks (solver.selfheat.sinks) and that the mesh is rectangular.")
+        return
+    P = float(sh.get("P_VI") or 0.); its = int(sh.get("its") or 0)
+    Tmax, Tamb, Tdev = float(sh["Tmax"]), float(sh["Tamb"]), float(sh.get("T_dev") or sh["Tamb"])
+    if sh.get("runaway"):
+        R.add("error", "selfheat.runaway", f"Thermal runaway: {sh.get('runaway_why') or 'the temperature kept rising'}. "
+              "At this bias and with these heat sinks the device has no stable temperature: the power grows with T "
+              "faster than the sinks take it away.",
+              "Lower the bias, a better heat sink (smaller R_th) or a current limit in the circuit.")
+    elif not sh.get("ok", True):
+        R.add("warn", "selfheat.settle", f"The self-heated bias point did not settle: {sh.get('why') or 'the heat map'}; "
+              "its temperature is the last pass's.")
+    else:
+        R.add("ok", "selfheat.settle", f"The device temperature settled at {Tdev:.2f} K in {its} electrical solve"
+              f"{'s' if its != 1 else ''}" + ("" if sh.get("feedback", True) else " (no feedback: one pass at the "
+                                                 "ambient, the electrical solution is isothermal)") + ".")
+    # the energy balance: every watt V I turns into heat, and in a steady state it all leaves through the sinks
+    if P > 0:
+        H = float(sh.get("P_joule") or 0.) + float(sh.get("P_rec") or 0.); e1 = abs(H / P - 1.)
+        Po = sh.get("P_out"); e2 = abs(float(Po) / P - 1.) if Po else None
+        R.add("ok" if e1 < 0.01 and (e2 is None or e2 < 0.01) else "warn", "selfheat.energy",
+              f"Energy balance: Joule + recombination heat {H:.4g} W against ΣV·I {P:.4g} W ({e1 * 100:.2g} %)"
+              + (f"; into the heat sinks {float(Po):.4g} W ({e2 * 100:.2g} %)" if e2 is not None else "") + ".",
+              None if e1 < 0.01 else "A heat term the current does not carry: report it with the device file.")
+    # the thermal loop gain dT_out/dT_in: below 1 stable; a rise is amplified by 1/(1-g)
+    g = sh.get("gain")
+    if g is not None and g == g:
+        if g >= 1.:
+            R.add("error", "selfheat.gain", f"Thermal loop gain {g:+.2f} ≥ 1: each kelvin of heating brings more than a "
+                  "kelvin more - no stable operating point (runaway).")
+        elif g > 0.5:
+            R.add("warn", "selfheat.gain", f"Thermal loop gain {g:+.2f}: stable, but close to runaway - a rise of the "
+                  f"ambient or of the bias is amplified {1. / (1. - g):.1f}× (the current rises with T).",
+                  "A better heat sink, or a bias where the current falls with T (above the zero-temperature-"
+                  "coefficient point of a MOSFET).")
+        elif abs(g) < 0.005:
+            R.add("ok", "selfheat.gain", f"Thermal loop gain {g:+.1e}: the current barely changes with the temperature "
+                  "- a stable bias point.")
+        elif g < 0.:
+            R.add("ok", "selfheat.gain", f"Thermal loop gain {g:+.2f}: the current falls as the device heats (the "
+                  "mobility) - a stable bias point; current shares evenly between parallel cells.")
+        else:
+            R.add("ok", "selfheat.gain", f"Thermal loop gain {g:+.2f}: the current rises a little with T, but the loop "
+                  f"is stable (rises amplified {1. / (1. - g):.2f}×).")
+    # R_th against the heat sinks' own: T_max - T_amb >= P / sum(A_i / R_i)
+    cons = t["cons"]; sk = sh.get("sink_Rth") or {}
+    Gs = 0.; areas = True
+    for nm, r in sk.items():
+        cc = [c for c in cons if c.label == nm or (getattr(c, "net", "") == nm and nm)]
+        A = [_face_area_cm2(t, c) for c in cc]
+        if not cc or any(a is None for a in A):
+            areas = False; break
+        if float(r) <= 0.:
+            Gs = float("inf"); break
+        Gs += sum(A) / float(r)
+    Rth = float(sh.get("Rth") or float("nan"))
+    if areas and sk and Gs != float("inf") and Gs > 0 and Rth == Rth:
+        Rsk = 1. / Gs
+        R.add("ok" if Rth >= 0.98 * Rsk else "warn", "selfheat.Rth",
+              f"R_th {Rth:.4g} K/W per cell against the heat sinks' own {Rsk:.4g} K/W (Σ A/R_th of the sink contacts): "
+              f"the sinks take {min(Rsk / Rth, 9.99) * 100:.0f} %, the semiconductor's spreading from the hot spot the rest.",
+              None if Rth >= 0.98 * Rsk else "The hottest node is cooler than the sink contact itself: report it.")
+    elif Rth == Rth:
+        R.add("info", "selfheat.Rth", f"R_th {Rth:.4g} K/W per cell: the semiconductor's own (the sinks are ideal, held at "
+              "the ambient) - the package and the board add theirs in series: give the sinks their R_th (K·cm²/W).")
+    # the hottest node against the temperature parts of this material are rated for
+    semis = sorted(set(r.mat for r in t["regs"] if is_semi(r.mat)))
+    mat = semis[0] if semis else "Si"
+    Tr = _T_RATED.get(mat, 423.)
+    lvl = "ok" if Tmax <= Tr else ("info" if Tmax <= Tr + 25. else "warn")
+    R.add(lvl, "selfheat.Tmax", ("When the run stopped, the hottest node " if sh.get("runaway") else "Hottest node ")
+          + f"{Tmax:.1f} K ({Tmax - 273.15:.0f} °C), device {Tdev:.1f} K, ambient "
+          f"{Tamb:.0f} K: " + ("within" if Tmax <= Tr else "above") + f" the {Tr - 273.15:.0f} °C junction temperature "
+          f"{mat} parts are usually rated for" + ("." if Tmax <= Tr else
+                                                   " - lifetime and leakage suffer; a real part would be derated here."))
+    P0 = sh.get("P_iso")
+    if P0 and its > 1 and P > 0:
+        ch = P / float(P0) - 1.
+        R.add("info", "selfheat.power", f"Self-heating changed the power by {ch * 100:+.1f} % (to {P:.4g} W from the "
+              f"isothermal {float(P0):.4g} W)" + (": it matters at this bias - sweeps and transients stay isothermal "
+                                                  "in phase 1, so read their currents as the cold device's."
+                                                  if abs(ch) > 0.05 else "."))
+
+
+def _assess_ac(R, P, d, t, T):
+    """A small-signal AC run (semiagent.py ac): convergence, f_T against
+    the quasi-static g_m / 2πC_in, g_m / I against the thermionic limit
+    1/V_T, f_T against the transit limit v_sat / 2πL, C_in against the
+    gate oxide's C_ox A, a one-port's conductance and capacitance."""
+    rows = P.get("points") or []
+    ok = [r for r in rows if r.get("converged")]
+    bad = [r["bias"] for r in rows if not r.get("converged")]
+    R.facts.update(ac_input=P.get("input"), ac_output=P.get("output") or "(one-port)",
+                   ac_common="+".join(P.get("common") or []))
+    if not ok:
+        R.add("error", "ac.dc", "No DC point converged: there is no small-signal result.", "semiagent.py diagnose <device>")
+        return
+    if bad:
+        R.add("warn", "ac.dc", f"{len(bad)} of {len(rows)} DC points did not converge ({', '.join(bad[:4])}): skipped.",
+              "semiagent.py diagnose <device> --bias ... at those points.")
+    else:
+        R.add("ok", "ac.dc", f"Every DC point converged ({len(rows)}).")
+    nac = [r["bias"] for r in ok if not r.get("ac_ok", True)]
+    if nac:
+        R.add("warn", "ac.solve", f"The AC system did not solve at some frequencies ({', '.join(nac[:4])}): gaps in the "
+              "curves there.", "A smaller --f1, or a finer mesh near the junctions.")
+    else:
+        R.add("ok", "ac.solve", "The AC system solved at every frequency.")
+    VT = KQ * T; cons = t["cons"]; groups = dict(M.con_groups(cons))
+    inp, outp = P.get("input"), P.get("output")
+
+    def I_of(r, key):
+        return sum(float((r.get("currents_A") or {}).get(cons[i].label, 0.)) for i in groups.get(key, []))
+    gates = [cons[i] for i in groups.get(inp, []) if cons[i].bc == 2]
+    Ag = [_face_area_cm2(t, c) for c in gates]
+    Cox_A = None
+    if gates and all(a is not None for a in Ag):
+        Cox_A = sum(3.9 * EPS0 / (c.eot() * 1e-7) * a for c, a in zip(gates, Ag))
+    two = [r for r in ok if "fT_Hz" in r]
+    if two:
+        # the extraction against the quasi-static estimate f_T = g_m / 2 pi C_in (|h21| = |y21| / |y11|)
+        qs = []
+        for r in two:
+            if r.get("fT_Hz") and r.get("Cin_F", 0) > 0 and abs(r.get("gm_S", 0)) > 0:
+                est = abs(r["gm_S"]) / (2 * math.pi * r["Cin_F"]); qs.append((r["fT_Hz"] / est, r, est))
+        if qs:
+            q, r, est = max(qs, key=lambda x: abs(math.log(x[0])))
+            good = 0.7 <= q <= 1.3
+            R.add("ok" if good else "warn", "ac.fT_qs", f"f_T {_si(r['fT_Hz'], 'Hz')}"
+                  + (" (extrapolated)" if r.get("fT_extrapolated") else "") + f" against the quasi-static "
+                  f"g_m/2πC_in = {_si(est, 'Hz')} ({r['bias']}" + (f", the worst of {len(qs)}" if len(qs) > 1 else "")
+                  + f"): ratio {q:.3f}" + (" - the device follows the charge-control picture up to f_T." if good else
+                                           " - not a quasi-static two-port up to f_T: a non-quasi-static channel or "
+                                           "base, C_in that changes with frequency, or C_gd feeding through; read "
+                                           "|h21| in ac.png."))
+        # g_m / I against the thermionic limit q/kT (no device without avalanche or tunnelling beats it)
+        gi = []
+        for r in two:
+            Io = abs(I_of(r, outp)) if outp else 0.
+            if Io > 0 and r.get("gm_S"):
+                gi.append((abs(r["gm_S"]) * VT / Io, r, Io))
+        if gi:
+            e, r, Io = max(gi, key=lambda x: x[0])
+            R.add("ok" if e <= 1.05 else "warn", "ac.gm_limit", f"g_m/I = {e / VT:.4g} /V at {r['bias']} (I = "
+                  f"{_si(Io, 'A')}): {e:.3f} of the thermionic limit q/kT = {1 / VT:.4g} /V"
+                  + (" - " + ("a bipolar transistor's g_m = I_C/V_T, the ideal." if not gates and e > 0.8 else
+                              "subthreshold, near the limit." if gates and e > 0.5 else
+                              "above threshold (the gate's overdrive lowers it)." if gates else
+                              "below I_C/V_T: high injection or series resistance.") if e <= 1.05 else
+                     " - ABOVE it: avalanche multiplication, tunnelling or a DC point that is not converged."))
+        # f_T against the channel transit limit v_sat / 2 pi L (drift-diffusion has no velocity overshoot)
+        if gates:
+            chk = check_device(d)
+            gf = [g for g in (chk.facts.get("gates") or []) if g.get("L_nm")
+                  and g["gate"] in [c.label for c in gates]] or [g for g in (chk.facts.get("gates") or []) if g.get("L_nm")]
+            if gf:
+                g = gf[0]; car = "n" if g["body"].startswith("p") else "p"
+                lim = vsat(g["semiconductor"], car, T) / (2 * math.pi * g["L_nm"] * 1e-7)
+                fT = max(r["fT_Hz"] for r in two if r.get("fT_Hz"))
+                q = fT / lim
+                R.add("ok" if q <= 1.1 else "warn", "ac.fT_transit", f"Highest f_T {_si(fT, 'Hz')} = {q * 100:.0f} % of "
+                      f"the channel transit limit v_sat/2πL = {_si(lim, 'Hz')} (L {g['L_nm']:.0f} nm, {car}-channel)"
+                      + (": the carriers' mean velocity stays below v_sat, and the overlap and fringe capacitance "
+                         "add to C_in." if q <= 1.1 else
+                         ": ABOVE it - drift-diffusion has no velocity overshoot, so the channel is shorter than the "
+                         "gate (L) or the mesh is too coarse along it."))
+        if Cox_A:
+            r = max(two, key=lambda x: x.get("Cin_F", 0.)); q = r["Cin_F"] / Cox_A
+            R.add("ok" if q <= 1.05 else "warn", "ac.Cox", f"C_in {_si(r['Cin_F'], 'F')} = {q:.3f} × C_ox·A_gate "
+                  f"({_si(Cox_A, 'F')}) at {r['bias']}" + (": in saturation about 2/3 of the channel's oxide "
+                                                           "capacitance plus the overlaps." if q <= 1.05 else
+                                                           ": ABOVE the oxide capacitance - the gate couples to "
+                                                           "something outside its own area (a contact too close)."))
+        fm = [r for r in two if r.get("fmax_Hz") and r.get("fT_Hz")]
+        if fm:
+            r = max(fm, key=lambda x: x["fmax_Hz"])
+            R.add("info", "ac.fmax", f"f_max {_si(r['fmax_Hz'], 'Hz')}" + (" (extrapolated)" if r.get("fmax_extrapolated")
+                                                                             else "")
+                  + f" = {r['fmax_Hz'] / r['fT_Hz']:.2g} × f_T at {r['bias']}: the simulated electrodes have no "
+                  "resistance, so this is the intrinsic device's ceiling - a real gate or base resistance R_g brings it "
+                  "down to about √(f_T / 8πR_g C_gd).")
+    one = [r for r in ok if "C_lowf_F" in r]
+    for r in one[:1] + one[-1:] if len(one) > 1 else one:
+        Ii = abs(I_of(r, inp)); G = r.get("G_lowf_S", 0.); C0, C1 = r.get("C_lowf_F", 0.), r.get("C_highf_F", 0.)
+        if Ii > 0 and G > 0 and not gates:
+            e = G * VT / Ii
+            R.add("ok" if e <= 1.05 else "info", "ac.G_limit", f"{r['bias']}: low-frequency conductance {_si(G, 'S')} = "
+                  f"{e:.3f} × I/V_T (I = {_si(Ii, 'A')})" + (": a diode's dI/dV = I/nV_T with n ≥ 1, or ohmic "
+                                                              "below that." if e <= 1.05 else
+                                                              ": steeper than any diffusion or thermionic current - "
+                                                              "avalanche multiplication or tunnelling (or a bias "
+                                                              "near 0 V, where I/V_T means nothing)."))
+        if C0 > 0 and C1 > 0 and C0 > 1.5 * C1:
+            R.add("info", "ac.Cdiff", f"{r['bias']}: C falls from {_si(C0, 'F')} to {_si(C1, 'F')} over the band - "
+                  "stored minority charge (diffusion capacitance, an inversion layer) stops following above about "
+                  "1/2πτ; the high-frequency value is the depletion's.")
+        if Cox_A and C0 > 0:
+            q = max(C0, C1) / Cox_A
+            R.add("ok" if q <= 1.05 else "warn", "ac.Cox", f"{r['bias']}: C {_si(max(C0, C1), 'F')} = {q:.3f} × "
+                  f"C_ox·A_gate ({_si(Cox_A, 'F')})" + (" - the oxide is the series limit." if q <= 1.05 else
+                                                        " - ABOVE the oxide capacitance."))
+    R.add("info", "next.reality", "Small-signal results of the intrinsic device per simulated cell: ideal "
+          "electrodes (no gate or base resistance, no pads, no package), isothermal; multiply by the cells of "
+          "the die for the part's values.")
+
+
 def assess(spec):
     """Judge a run: convergence, resolution, the numbers against closed-form
     theory for this very device, physical limits, typical values of real
@@ -2961,6 +3189,9 @@ def assess(spec):
     t, solver, models, T, graded = unpack(d)
     R = Report(f"Assessment: {P.get('device')}", "assess")
     R.facts.update(device=P.get("device"), temperature_K=T, models=models_text(models))
+    if P.get("kind") == "ac":
+        _assess_ac(R, P, d, t, T)
+        return R
     if P.get("transient"):
         _assess_transient(R, P, d, t, models)
         cs = (P["transient"].get("settings") or {}).get("circ") or {}
@@ -2982,6 +3213,8 @@ def assess(spec):
         else:
             R.add("error", "run.bias", "The bias point did NOT converge: its fields and currents are those of the last "
                   "converged state, not of the bias asked for.", "semiagent.py diagnose <device> finds out why.")
+        if bp.get("self_heating"):
+            _assess_selfheat(R, bp["self_heating"], t)
     swp = P.get("sweep"); m = P.get("metrics") or {}; ex = m.get("extras") or {}
     if swp:
         n, c = swp["points"], swp["converged"]
@@ -4270,7 +4503,8 @@ def ac(spec, inp=None, outp=None, f0=None, f1=None, ppd=None, bias=None, sweep=N
             raise AgentError("no coupled Newton for this device (too large for a direct solver)")
         m = R["m"]; Rlast = R
         row = dict(bias=lab, V=None if pt is None else pt[1], converged=True, ac_ok=bool(R["ok"]),
-                   seconds=round(time.time() - t0, 2), currents_A={c.label: float(M.api_conI(k)) for k, c in enumerate(cons)})
+                   seconds=round(time.time() - t0, 2), currents_A={c.label: float(M.api_conI(k)) for k, c in enumerate(cons)},
+                   bias_V={k: float(va[idx[0]]) for k, idx in groups})
         if m["kind"] == "two":
             row.update(fT_Hz=m["fT"], fT_extrapolated=m["fT_extrap"], fmax_Hz=m["fmax"], fmax_extrapolated=m["fmax_extrap"],
                        gm_S=m["gm"], gout_S=m["gout"], Cin_F=m["Cin0"], Cout_F=m["Cout0"], Crss_F=m["Crss0"])
@@ -4281,6 +4515,7 @@ def ac(spec, inp=None, outp=None, f0=None, f1=None, ppd=None, bias=None, sweep=N
         csv_parts.append(f"# {lab}\n" + M.ac_csv_text(R))
     with open(os.path.join(out, "ac.csv"), "w", encoding="utf-8") as fh:
         fh.write("\n".join(csv_parts))
+    save_device(d, os.path.join(out, "device.json"))      # (semiagent.py assess reads it)
     P = dict(kind="ac", device=name, source=src, program=M.VERSION, toolkit=AGENT_VERSION, models=models_text(models),
              input=inp, output=outp, common=[k for k in keys if k not in (inp, outp)], f_Hz=[float(x) for x in f],
              points=rows, seconds=round(time.time() - tic, 1), out=os.path.abspath(out),

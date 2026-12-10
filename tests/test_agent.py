@@ -600,11 +600,46 @@ def t_031():
     check("six 65 nm templates, each with an A/B variant", len(names) == 6 and all(k in M.TEMPLATE_VARIANTS for k in names),
           ", ".join(names))
 
+def t_032():
+    section("18. Assessments of AC and self-heated runs, the soft-recovery diode (0.3.2)")
+    exe = [sys.executable, os.path.join(HERE, "semiagent.py")]
+
+    def codes(folder):
+        r = subprocess.run(exe + ["assess", os.path.join(TMP, folder), "--json"], capture_output=True, text=True,
+                           encoding="utf-8")
+        try:
+            return {f["code"]: f["level"] for f in json.loads(r.stdout)["findings"]}, r.stderr.strip()[-200:]
+        except Exception as e:
+            return {}, str(e) + r.stderr.strip()[-200:]
+    c, err = codes("cli_ac")                     # (t_ac's NMOS run: device.json is written with it now)
+    want = ("ac.dc", "ac.solve", "ac.fT_qs", "ac.gm_limit", "ac.fT_transit", "ac.Cox")
+    check("assess an ac folder (NMOS): f_T vs g_m/2πC_in, g_m/I vs q/kT, f_T vs v_sat/2πL, C_in vs C_ox A - all ok",
+          all(c.get(k) == "ok" for k in want), str(c)[:300] + err)
+    c, err = codes("cli_ac1")
+    check("... a one-port (PN Diode at its 0.6 V): the run checks ok, no two-port checks", c.get("ac.dc") == "ok"
+          and "ac.fT_qs" not in c, str(c)[:300] + err)
+    c, err = codes("sh_run")
+    want = ("selfheat.settle", "selfheat.energy", "selfheat.gain", "selfheat.Tmax")
+    check("assess a self-heated bias point (NMOS, Bulk=0): settled, energy balance, loop gain, T_max - all ok",
+          all(c.get(k) == "ok" for k in want), str(c)[:300] + err)
+    nl = M.parse_netlist("V1 a 0 1\nR1 a k 1\nD1 k 0 model=lm tau=1u tm=200n is=1e-12 n=1\ndevice Anode=k Cathode=0\n")
+    d = ([e for e in nl["elems"] if e["name"] == "D1"] or [None])[0]
+    check("netlist: D ... model=lm tau= tm= parses to a Lauritzen-Ma diode", bool(d and d.get("lm") and
+          abs(d["tau"] - 1e-6) < 1e-12 and abs(d["tm"] - 2e-7) < 1e-12), str(d)[:200])
+    f = M.lm_fit(10., 1e8, 24.047, 166.67e-9)
+    check("lm_fit: τ and T_M back from I_RM and τ_rr of a known diode (1 µs, 200 ns)", f is not None and
+          abs(f["tau"] / 1e-6 - 1) < 0.01 and abs(f["tm"] / 2e-7 - 1) < 0.02, str(f))
+    names = [k for k in M.TEMPLATES if "PiN recovery, snappy" in k or "PiN recovery, soft" in k
+             or "soft-recovery diode" in k]
+    check("three soft-recovery templates (snappy and soft PiN, MOSFET double-pulse with the LM diode)", len(names) == 3,
+          ", ".join(names))
+
+
 if __name__ == "__main__":
     t0 = time.time()
     try:
         for fn in (t_materials, t_mobility, t_breakdown, t_templates, t_families, t_pn_physics, t_derive, t_grid,
-                   t_waveform, t_transient, t_cli, t_029, t_0210, t_ac, t_fd, t_selfheat, t_031):
+                   t_waveform, t_transient, t_cli, t_029, t_0210, t_ac, t_fd, t_selfheat, t_031, t_032):
             fn()
     finally:
         shutil.rmtree(TMP, ignore_errors=True)

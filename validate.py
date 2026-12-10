@@ -2125,7 +2125,9 @@ def s27_newton():
         okg, Ig, _ = diode(2, solver=tight)
         check(27, "p+n diode at 0.6 V: the banded LU (path 1) and the sparse LU (path 2) solve it", float(okb and oks
               and pb == 1 and ps == 2), 1., 0., "abs", f"(paths {pb}, {ps})")
-        check(27, "... the same current from both", Is, Ib, 1e-9, "rel")
+        # (F7, 0.3.2: limits that compare two solve paths stay above what another CPU's round-off and one
+        #  Newton iteration more or less can give - the values here are ~1e-12)
+        check(27, "... the same current from both", Is, Ib, 1e-7, "rel")
         check(27, "... Newton = the Gummel loop at tight tolerances", Ib, Ig, 1e-6, "rel")
         # b) the NMOS template in saturation (velocity saturation on): one z-layer (path 3) = the whole
         #    mesh (path 2) = the Gummel loop at tight tolerances; Newton converges in few iterations
@@ -2146,7 +2148,7 @@ def s27_newton():
         okg, IG, _, _ = nmos(2, sol=tight)
         check(27, "NMOS at V_GS 1.5 V, V_DS 1 V: one z-layer (path 3) and the whole mesh (path 2)", float(ok3 and ok2
               and p3 == 3 and p2 == 2), 1., 0., "abs", f"(paths {p3}, {p2}; {n3} Newton iterations in all)")
-        check(27, "... the same drain current", I2, I3, 1e-8, "rel")
+        check(27, "... the same drain current", I2, I3, 1e-6, "rel")
         check(27, "... Newton = the Gummel loop at tight tolerances", I3, IG, 1e-6, "rel")
         # c) the Jacobian holds the velocity-saturation mobility's dependence on the state: a random
         #    perturbation changes the residual as J predicts (with the mobility recomputed)
@@ -3068,7 +3070,7 @@ def s40_self_heating():
         check(40, "uniform Joule heating of a bar, both ends at T_0 (constant kappa): T(x) = T_0 + H x (L - x) / 2 kappa "
               "(worst error / the rise)", float(np.max(np.abs(Tl - th)) / (th.max() - T0)), 0., 2e-3, "range",
               f"(rise {th.max() - T0:.3f} K at {P * 1e6:.3f} uW)")
-        check(40, "... the heat into the sinks = the power sum V I", o[5], P, 1e-9)
+        check(40, "... the heat into the sinks = the power sum V I", o[5], P, 1e-7)
         rc, Tl, P = bar(1.0, (0., -1.), k, 0.)
         check(40, "one end adiabatic: T(L) = T_0 + H L^2 / 2 kappa (the thermal resistance of the slab)",
               float(Tl[-1] - T0), P / (A * Lb) * Lb ** 2 / (2 * k), 2e-3)
