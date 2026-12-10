@@ -212,6 +212,8 @@ typedef struct {
                                      image force, barrier tunnelling): its
                                      semiconductor nodes keep psi fixed but
                                      solve for n, p (set by prepare)          */
+    int    net;                   /* the first contact of its net (contacts wired
+                                     together outside the cell; itself if none) */
 } Con;
 
 typedef struct { double *c,*xm,*xp,*ym,*yp,*zm,*zp; } Sten;
@@ -4213,7 +4215,23 @@ static volatile double g_prog[8];
      (currents evaluated here, exactly conservative) -> phi_n*,phi_p* ->
      Poisson -> psi* ;  g(x_k)=(psi*,phi_n*,phi_p*) -> Anderson mix -> x_{k+1}.
    The accepted state is psi_k with its own continuity solution. */
-static int gummel(Dev *d, const double *Va, int maxit, double gtol, int *iters, double *res){
+/* The flux magnitude of each contact's net (0.3.2).  The members of a net are one terminal: a member
+   whose own current is far below the net's resolution - a Schottky finger of a JBS rectifier at
+   1e-23 A beside its ohmic p+ fingers at 1e-18 A, both under reverse bias - has settled once it moves
+   less than the net's floor.  Its own flux sum asked for 1e-14 of a trace current fed by thermionic
+   emission and tunnelling, which the continuity solves never reach: the C4D template's reverse sweep
+   stalled at -3.6 V with its real contact models. */
+static void net_S(const Dev *d, const double *S, double *Sn){
+    int nc=d->n_cons;
+    for(int c=0;c<nc;c++){
+        double s=0.;
+        for(int e=0;e<nc;e++) if(d->cons[e].net==d->cons[c].net) s+=S[e];
+        Sn[c]=s;
+    }
+}
+/* last: the step that ends a continuation (or a transient step); a Fermi-Dirac sub-step before it
+   is accepted once its potentials converged (see fdq below) */
+static int gummel(Dev *d, const double *Va, int maxit, double gtol, int last, int *iters, double *res){
     size_t N=NN(d); int nc=d->n_cons;
     double lo=d->vlo-QF_MARGIN, hi=d->vhi+QF_MARGIN, nt0=newton_tol(d,Va);
     double I[NC_MAX],S[NC_MAX],Iold[NC_MAX]; int haveI=0;
@@ -4237,6 +4255,15 @@ static int gummel(Dev *d, const double *Va, int maxit, double gtol, int *iters, 
     /* start from a Poisson-consistent potential for the predicted phi_n,p */
     poisson_newton(d,Va,fmax(nt0,1e-6),100);
     int it, conv=0, it_mark=0, stall=0, ntight=0, loose=0; double dpsi=1.,dq=1., best=1e300, prev=1., best_mark=1e300;
+    /* Fermi-Dirac (0.3.2): the densities come from the F_1/2 table and its inverse, resolved to
+       ~1e-12 rather than the 1e-14 of exp(): the potentials settle at ~1e-12 V and the flux out of a
+       degenerate contact region (a small difference of drift and diffusion terms of order S) wanders
+       by ~S r/V_T between iterations - far above the 3e-14 S floor of the Boltzmann case.  So with
+       Fermi-Dirac a terminal current counts as settled within S max(3e-14, 4 r/V_T) once the loop
+       stopped making progress, and a sub-step before the last needs no settled currents at all
+       (the next sub-step starts from its potentials).  Before: the LM2940 template stalled at 60 mV. */
+    const int fdq=(d->models&4096)!=0;
+    double VTq=d->n_mats>0 ? d->mats[0].VT : 0.025852, dIS=0.;
     for(it=1;it<=maxit;it++){
         if(g_stop) break;
         double t0=wtime();
@@ -4274,9 +4301,12 @@ static int gummel(Dev *d, const double *Va, int maxit, double gtol, int *iters, 
         terminal_currents(d,I,S);
         d->t_cur+=wtime()-t2;
         int icv=haveI, icl=haveI;               /* icl: stable to 1e-4 (metal-contact noise floor) */
+        dIS=haveI ? 0. : 1.;
+        double Sn[NC_MAX]; net_S(d,S,Sn);
         if(haveI) for(int c=0;c<nc;c++){
-            if(fabs(I[c]-Iold[c])>fmax(itol*fabs(I[c]),3e-14*S[c])) icv=0;
-            if(fabs(I[c]-Iold[c])>fmax(fmax(itol,1e-4)*fabs(I[c]),3e-14*S[c])) icl=0;
+            if(Sn[c]>0.){ double e=(fabs(I[c]-Iold[c])-itol*fabs(I[c]))/Sn[c]; if(e>dIS) dIS=e; }
+            if(fabs(I[c]-Iold[c])>fmax(itol*fabs(I[c]),3e-14*Sn[c])) icv=0;
+            if(fabs(I[c]-Iold[c])>fmax(fmax(itol,1e-4)*fabs(I[c]),3e-14*Sn[c])) icl=0;
         }
         if(iion && !iiok){                      /* generation below the current resolution: nothing to converge */
             double Sm=0.; for(int c=0;c<nc;c++) if(S[c]>Sm) Sm=S[c];
@@ -4306,6 +4336,9 @@ static int gummel(Dev *d, const double *Va, int maxit, double gtol, int *iters, 
         double r=fmax(dpsi,dq);
         g_prog[1]=it; g_prog[2]=r; g_prog[5]=(double)(d->gummel_its+it);
         if(dq<gtol && dpsi<gtol && icv && iiok && pok){   /* accept psi_k + its carriers */
+            memcpy(d->phi,xk,N*sizeof(double)); conv=1; break;
+        }
+        if(fdq && !last && it>1 && dq<gtol && dpsi<gtol && iiok && pok){   /* (Fermi-Dirac sub-step) */
             memcpy(d->phi,xk,N*sizeof(double)); conv=1; break;
         }
         /* Poisson failed and nothing moved: the next iteration would repeat
@@ -4351,7 +4384,7 @@ static int gummel(Dev *d, const double *Va, int maxit, double gtol, int *iters, 
            quasi-Fermi level double precision cannot pin any tighter. */
         if(r<0.5*best_mark){ best_mark=r; it_mark=it; }
         if(iion && ii_rel<0.5*ii_best){ ii_best=ii_rel; it_mark=it; }   /* slow multiplication is progress */
-        if(it-it_mark>20 && r<=1e3*gtol && icv && iiok && pok){
+        if(it-it_mark>20 && r<=1e3*gtol && (icv || (fdq && dIS<=fmax(3e-14,4.*r/VTq))) && iiok && pok){
             memcpy(d->phi,xk,N*sizeof(double)); conv=1;
             if(d->verbose) fprintf(stderr,"semisim: accepted at noise floor (res %.2e)\n",r);
             break;
@@ -5675,7 +5708,7 @@ int api3_add_contact_ex(int face,int i0,int i1,int j0,int j1,int k0,int k1,
                         int bc,double V,double pm,double tox,double Nox){
     if(gdev.n_cons>=NC_MAX) return -1;
     Con *c=&gdev.cons[gdev.n_cons];
-    memset(c,0,sizeof(*c));
+    memset(c,0,sizeof(*c)); c->net=gdev.n_cons;
     c->face=face<0?0:(face>6?6:face);
     c->i0=i0;c->i1=i1;c->j0=j0;c->j1=j1;c->k0=k0;c->k1=k1;
     c->bc=bc<0?0:(bc>2?2:bc); c->V=V; c->phi_m=pm;
@@ -5690,6 +5723,10 @@ void api3_add_contact(int face,int i0,int i1,int j0,int j1,int bc,double V,doubl
     (void)api3_add_contact_ex(face,i0,i1,j0,j1,0,0,bc,V,pm,10e-9,0.);
 }
 void api3_clear_contacts(void){ gdev.n_cons=0; mark_changed(&gdev); }
+/* contacts wired together outside the cell (0.3.2): cid belongs to the net whose first contact is net */
+void api3_set_contact_net(int cid,int net){
+    if(cid>=0 && cid<gdev.n_cons) gdev.cons[cid].net = (net>=0 && net<gdev.n_cons) ? net : cid;
+}
 /* Layer stack of a face (Robin) gate for tunnelling, semiconductor side
    first: material indices (api3_add_material) and thicknesses (m).
    nl = 0 removes it (no tunnelling through that gate). */
@@ -7631,8 +7668,9 @@ static int nw_solve_p(Dev *d, double *Va, int np, const unsigned *pm, const doub
             nw_qf(d); terminal_currents(d,Ik,Sk);
             double Smx=0.; if(circ) for(int c=0;c<nc;c++) Smx=fmax(Smx,Sk[c]);   /* (a port: its voltage's
                                                         noise moves every terminal's current alike) */
+            double Snk[NC_MAX]; net_S(d,Sk,Snk);
             if(!haveI) icv=0;
-            else for(int c=0;c<nc;c++) if(fabs(Ik[c]-Ip[c])>fmax(itol*fabs(Ik[c]),3e-14*fmax(Sk[c],Smx))) icv=0;
+            else for(int c=0;c<nc;c++) if(fabs(Ik[c]-Ip[c])>fmax(itol*fabs(Ik[c]),3e-14*fmax(Snk[c],Smx))) icv=0;
             memcpy(Ip,Ik,sizeof(double)*nc); haveI=1;
         }
         if(d->verbose>1) fprintf(stderr,"  newton %2d dpsi=%.3e dc=%.3e lam=%.3f |F|=%.2e Vc=%.6g path=%d%s%s\n",it,ep,ec,lam,fres,Vc[0],g_nw.path,
@@ -7723,7 +7761,7 @@ static int dc_step(Dev *d, const double *Va, int maxg, double gtol, int last, in
         failed=1;
     }
     d->dc_used = tried ? 4 : 2;
-    int ok=gummel(d,Va,maxg,gtol,its,res);
+    int ok=gummel(d,Va,maxg,gtol,last,its,res);
     /* Newton failed where the Gummel loop did not, twice in a row: leave
        the next steps to the Gummel loop (then try Newton again) */
     if(ok && failed && ++d->nw_fails>=2){ d->nw_skip=6; d->nw_fails=0; }
@@ -8844,7 +8882,7 @@ static int tr_solve(double dt, int order, int guess, double vscale, unsigned drv
         else ok=nw_solve(d,Va,drv,circ,Gc,Sc,40,gtol,&its,&res);
         tot=its;
     } else {
-        ok=gummel(d,Va,maxg,gtol,&its,&res); tot=its;
+        ok=gummel(d,Va,maxg,gtol,1,&its,&res); tot=its;
         if(!ok && !g_stop){
             /* fall back: continuation in the terminal voltages from the newest
                held level (the storage terms stay: a homotopy of this step) */
