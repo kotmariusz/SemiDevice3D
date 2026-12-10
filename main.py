@@ -2124,22 +2124,22 @@ def T_jfet():
 # ══════════════════════════════════════════════════════════════
 
 def T_rw_diode_1n4148():
-    """RW: Si diode 100V (1N4148) - a 100 V small-signal switching diode, swept from +1 V to -113 V.
+    """RW: Si diode 100V (1N4148) - a 100 V small-signal switching diode, swept from +1 V through breakdown.
 
     Device: p+ anode (1e19 cm-3, 0.4 um) / n drift (3e15, 7 um) / n+ cathode (1e19), vertical; a 1 x 1
     um cell. The drift is sized for a 116 V breakdown, above the 100 V rating.
-    Run: Run solves 0 V; Sweep runs the anode from +1 to -113 V in 58 points (2 V steps), impact
-    ionisation on.
+    Run: Run solves 0 V; Sweep runs the anode from +1 to -121 V in 62 points (2 V steps), impact
+    ionisation on (about 1.5 minutes).
     Look at: I-V (the leakage turning up as the multiplication sets in), Field & Mobility (the
     triangular field across the drift), 3D Slicer log10 G avalanche.
     Expect: 1.8e4 A/cm2 at +1 V, the sweep's one forward point; -2.9e-8 A/cm2 at -21 V, -6.9e-8 at
-    -75 V; multiplication quadruples the current from 99 to 113 V; the 1-D ionisation integral puts
-    the breakdown at 116 V.
+    -75 V; multiplication quadruples the current from 99 to 113 V; the sweep jumps the knee and
+    traces it back down by current: BV 115.9 V at 0.05 A/cm2 (the 1-D ionisation integral: 116 V),
+    then 620 A/cm2 at -121 V (space-charge-limited).
     Try: Sweep 0 to 1 V for the forward curve; Solver page background tau0 = 4e-9 s, a gold-doped
     lifetime like the real part's (t_rr 4 ns): the leakage rises with it.
-    Limits: the breakdown knee (~118 V) does not converge with any drive, as the solvers lag the
-    avalanche generation (a voltage step past it lands on the space-charge-limited branch); default
-    lifetimes; no contacts or package.
+    Limits: inside the knee (5e-14 to 1e-6 A within 0.6 V) a fixed voltage is ill-conditioned, so
+    those points come from the current drive; default lifetimes; no contacts or package.
     Sources: Sze and Ng 2007 (ch. 2); 1N4148 data sheet."""
     # Design notes (the description before 0.3.0):
     # Si small-signal switching diode, 100 V class (1N4148-like).
@@ -2147,9 +2147,10 @@ def T_rw_diode_1n4148():
     Lx,Ly,Lz = 1000., 8000., 1000.; Nx,Ny,Nz = 8, 150, 6
     # 0.3.0: drift 3e15 x 7 um (was 4.3e15 x 6 um: the ionisation integral put its BV at 90.5 V, below the
     # 100 V rating) and impact ionisation on; the sweep from +1 V to -113 V (2 V steps) ends before the
-    # breakdown knee (~118 V), where no drive converges: the generation is lagged in both solvers, so
-    # near M -> infinity they stall (a voltage step past the knee lands on the space-charge-limited
-    # branch, 1800 A/cm2 at -130 V)
+    # breakdown knee (~118 V), where no drive converged: the generation was lagged in both solvers, so
+    # near M -> infinity they stalled (a voltage step past the knee lands on the space-charge-limited
+    # branch, 1800 A/cm2 at -130 V). 0.3.2: to -121 V - the sweep couples the generation into Newton
+    # on steps towards breakdown and traces the knee by current (run_sweep's trace)
     regs=[
         Reg("Si",0,0,0,Lx,Ly,Lz,        "n",3e15, "n drift (100V)"),
         Reg("Si",0,0,0,Lx,400,Lz,       "p",1e19, "p+ anode"),
@@ -2157,7 +2158,7 @@ def T_rw_diode_1n4148():
     ]
     cons=[con_full(2,0,0.,"Anode"), con_full(3,0,0.,"Cathode")]
     return dict(Lx=Lx,Ly=Ly,Lz=Lz,Nx=Nx,Ny=Ny,Nz=Nz,regs=regs,cons=cons,
-                ivc=0,ivS=1.0,ivE=-113.,ivN=58,bv_thr=0.05,models=M_DEFAULT|M_II,
+                ivc=0,ivS=1.0,ivE=-121.,ivN=62,bv_thr=0.05,models=M_DEFAULT|M_II,
                 dense_x=[],dense_y=[],dense_z=[],
                 desc="Si switching diode, 100 V class (1N4148-like) - p+/n/n+, sweep into avalanche breakdown")
 
@@ -3073,12 +3074,13 @@ def T_fx_avalanche_diode():
     Run: Run solves 0 V; Sweep is the anode from 0 to -56 V (1 V steps).
     Look at: I-V (BV in the parameter list), 3D Slicer log10 G avalanche (where the pairs are made).
     Expect: the leakage stays flat (below the resolution floor, grey) until the multiplication
-    takes off a few volts below breakdown; the solver then stops converging and the I-V tab reads
-    BV where 1/I extrapolates to zero: ~52 V. Theory: the ionisation integral reaches 1 at 51.9 V;
-    Baliga's closed form 5.34e13 N^-3/4 gives 53.4 V.
+    takes off a few volts below breakdown; the sweep jumps the knee at 52 V and traces it back
+    down by current (every point converges): BV 51.8 V, where the current is 100 x its leakage.
+    Theory: the ionisation integral reaches 1 at 51.9 V; Baliga's closed form 5.34e13 N^-3/4 gives
+    53.4 V.
     Variants: B has impact ionisation off: the current never runs away (I-V tab, A/B compare).
     Try: Sweep page: Drive = current (follows the curve through breakdown); n side 3e16.
-    Limits: the failed points at breakdown are expected; local ionisation model; isothermal.
+    Limits: local ionisation model; isothermal.
     Sources: Baliga 2019; Sze and Ng 2007 (ch. 2)."""
     # Design notes (the description before 0.3.0):
     # Avalanche breakdown: Si p+/n junction (BV ~ 52 V).
@@ -3899,20 +3901,21 @@ def T_rw_sic_mosfet_900v():
 def T_rw_sic_jbs_1200v():
     """RW: C4D class - a 1200 V 4H-SiC junction-barrier Schottky (JBS) rectifier.
 
-    Device: Schottky metal (barrier 1.2 eV) on an n- drift (1.2e16 cm-3, 12 um) between three p+
-    stripes (1e18, 0.5 x 0.5 um, ohmic), one net, Anode; n+ substrate. A 4 x 14.5 um section.
-    Run: Run solves 0 V; Sweep runs the anode from -1400 to +2 V in 33 points (about 30 minutes on
+    Device: Schottky metal (barrier 1.2 eV; thermionic emission and barrier tunnelling) on an n-
+    drift (1.2e16 cm-3, 12 um) between three p+ stripes (1e18, 0.5 x 0.5 um, ohmic), one net, Anode;
+    n+ substrate. A 4 x 14.5 um section.
+    Run: Run solves 0 V; Sweep runs the anode from -1400 to +2 V in 33 points (about 40 minutes on
     4 cores).
     Look at: Field & Mobility (the stripes pinch off the Schottky gaps from ~4 V reverse), Current
     (forward), I-V.
-    Expect: 1030 A/cm2 at +2 V, no minority carriers (no recovery charge); the reverse current at the
-    floor (below 1e-7 A/cm2) up to 1.4 kV; at -1400 V a peak field of 3.3 MV/cm at the stripes'
-    bottom corners (1-D, plane junction: 2.5 MV/cm, breakdown at 1.69 kV).
+    Expect: 1020 A/cm2 at +2 V, no minority carriers (no recovery charge); the reverse current at the
+    resolution floor (2e-7 A/cm2 or less) up to 1.4 kV; at -1400 V a peak field of 3.3 MV/cm at the
+    stripes' bottom corners (1-D, plane junction: 2.5 MV/cm, breakdown at 1.69 kV).
     Try: Sweep 0 to +2 V in 21 points: the forward curve in seconds (ideality 1.01, 100 A/cm2 at
     1.1 V).
-    Limits: ideal Schottky contacts: with thermionic emission and barrier tunnelling on (Solver page)
-    the reverse sweep stalls near -3.6 V (for 0.3.1). No impact ionisation. The check's band-to-band
-    warnings (12.6 MV/cm) treat each stripe's side as a 1-D junction across the full voltage.
+    Limits: no impact ionisation; no image-force lowering of the barrier, so the leakage of the
+    pinched Schottky gaps is far below a real part's. The check's band-to-band warnings (12.6 MV/cm)
+    treat each stripe's side as a 1-D junction across the full voltage.
     Sources: Baliga 2019 (JBS rectifiers); Kimoto and Cooper 2014; data sheets."""
     # Design notes (the description before 0.3.0):
     # 4H-SiC Junction Barrier Schottky rectifier, 1200 V (C4D-class).
@@ -3938,13 +3941,15 @@ def T_rw_sic_jbs_1200v():
     cons+=[con_part(2,(cx-pp_w/2)/Lx,(cx+pp_w/2)/Lx,0.,1.,0,0.,f"p+ ohmic {k+1}",net="Anode")
            for k,cx in enumerate(cxs)]
     cons.append(con_full(3,0,0.,"Cathode"))
-    # 0.3.0: ideal Schottky contacts (the barrier fixes the carrier densities at the metal). With
-    # thermionic emission and barrier tunnelling on, the reverse sweep stalls near -3.6 V (the SiC JBS
-    # Diode template's does not; the cause is still open, for 0.3.1)
+    # 0.3.0-0.3.1: ideal Schottky contacts (the barrier fixed the carrier densities at the metal): with
+    # thermionic emission and barrier tunnelling the reverse sweep stalled near -3.6 V. Cause (0.3.2):
+    # the Schottky fingers carry ~1e-23 A each in reverse, and each was judged settled against its
+    # own flux (~1e-23) where their net, Anode, carries 1e-2 - the core now judges contacts of one net
+    # against the net's flux (api3_set_contact_net)
     return dict(Lx=Lx,Ly=Ly,Lz=Lz,Nx=Nx,Ny=Ny,Nz=Nz,regs=regs,cons=cons,
-                ivc=0,ivS=-1400.,ivE=2.,ivN=33,bv_thr=0.05,models=M_DEFAULT&~(M_TE|M_SBT),
+                ivc=0,ivS=-1400.,ivE=2.,ivN=33,bv_thr=0.05,models=M_DEFAULT,
                 dense_x=[],dense_y=[],dense_z=[],
-                desc="4H-SiC JBS rectifier 1200V (C4D-class) - phi_B~1.2 eV, ideal Schottky contacts")
+                desc="4H-SiC JBS rectifier 1200V (C4D-class) - phi_B~1.2 eV, thermionic-emission Schottky contacts")
 
 def T_rw_gan_hemt_rf():
     """RW: CGH40010 class - a 28 V, 10 W GaN RF power HEMT (depletion mode), at its RF bias.
@@ -6034,6 +6039,14 @@ def _addcon(*a):
     if r<0: raise ValueError(f"too many contacts: the solver core holds at most {MAX_CONTACTS}")
     return r
 
+def _con_net(cid, con, cons):
+    """Tell the core which contacts are one net (0.3.2: a member's current then settles to the
+    net's resolution, not to 1e-14 of its own trace current)."""
+    n=(getattr(con,"net","") or "").strip()
+    if n:
+        first=next((k for k,c in enumerate(cons) if (getattr(c,"net","") or "").strip()==n),cid)
+        api_cnet(cid,first)
+
 def _gate_stack(cid, con, mids, T):
     """Layer stack of a Robin gate for tunnelling (ignored unless tunnelling is on)."""
     lay=con.layers(); ids=[]
@@ -6199,6 +6212,7 @@ def setup_device(t, solver=(2000,1000,500,1e-8,1e-6,1.,1.), models=7, T=300., gr
         bc_c,pm_c,_=contact_core(con,t["regs"],L3,models)
         cid=_addcon(con.face,i0,i1,j0,j1,k0,k1,bc_c,V,pm_c,tox*1e-9,con.nox*1e4)
         if robin and cid>=0: _gate_stack(cid,con,mids,T)
+        if cid>=0: _con_net(cid,con,t["cons"])
         if cid>=0 and getattr(con,"shape",None) is not None:
             # shaped box contact: its nodes as a list (staircase of the outline)
             if P3 is None: P3=np.meshgrid(np.asarray(zs)*1e9,np.asarray(ys)*1e9,np.asarray(xs)*1e9,indexing="ij")
@@ -6354,6 +6368,7 @@ def _setup_tri(t, solver, models, T, volt):
         tox=con.eot() if rob else con.tox
         bc_c,pm_c,_=contact_core(con,t["regs"],L3,models)
         cid=_addcon(con.face,0,0,0,0,0,0,bc_c,V,pm_c,tox*1e-9,con.nox*1e4)
+        _con_net(cid,con,t["cons"])
         nodes,areas=pm.contact_nodes(con)
         api_cnodes(cid,len(nodes),_ip(nodes),_dp(areas))
         if rob:
@@ -6464,6 +6479,7 @@ api_unstop  = _opt("api3_clear_stop",V)
 api_prog    = _opt("api3_get_progress",V,DP)       # 8 doubles, see core
 api_Vsol    = _opt("api3_get_contact_Vsolved",D,I,default=float("nan"))
 api_threads = _opt("api3_set_threads",V,I)
+api_cnet    = _opt("api3_set_contact_net",V,I,I)     # contact id, its net's first contact (0.3.2)
 api_aa      = _opt("api3_get_aa_depth",I,default=0)
 api_gstack  = _opt("api3_set_gate_stack",I,I,I,IP,DP,default=0)   # cid,nl,mat idx,t(m)
 api_ntp     = _opt("api3_get_ntp",I,I,default=0)                   # tunnelling paths (-1: all)
@@ -6638,7 +6654,8 @@ def solve_floating(fidx,V0,lo,hi,job=None,slope=None,vtol=1e-9,maxev=40,max_bad=
         if x2!=x1 and (f2-f1)/(x2-x1)>0: sl=(f2-f1)/(x2-x1)
     return xr,fx,found,len(hist),(sl or slope)
 
-def run_sweep(cons,tgt,Vs,Ve,Np,flt=None,job=None,on_point=None,vapp=None,refine=True,max_fail=0,cap=None):
+def run_sweep(cons,tgt,Vs,Ve,Np,flt=None,job=None,on_point=None,vapp=None,refine=True,max_fail=0,cap=None,
+              trace=False):
     """Sweep the node `tgt` (contact indices, driven together) from Vs to Ve in
     Np points, continuing from the present C state (setup_device first).
     Every point also records the electron and hole charge stored in the
@@ -6659,8 +6676,36 @@ def run_sweep(cons,tgt,Vs,Ve,Np,flt=None,job=None,on_point=None,vapp=None,refine
     > 0: the small-signal one at f Hz, cap_matrix_ac - a high-frequency C-V) (K,
     points x n x n, F per cell; capm/capr/capn: meeting edges, reciprocity
     and charge-conservation errors - see cap_matrix); not with flt.
+    trace: the avalanche knee (with impact ionisation or band-to-band
+    tunnelling on).  There the current rises by decades within a fraction
+    of a volt (a 1N4148: 5e-14 to 7e-7 A between 115.5 and 116.5 V); at a
+    fixed voltage inside it the problem is so ill-conditioned that the
+    solvers, which lag the generation, stall.  So (|V| >= 3 V, not with
+    flt; while no knee is traced, max_fail allows two more failed points:
+    a step past the knee lands on the well-posed high-current branch): (0)
+    steps away from 0 V are solved with the avalanche generation's
+    exact derivatives in the Newton Jacobian (api_nwiij(2): lagged, the
+    multiplication of a leakage at the current floor is accepted before it
+    settles, and from such a state no step into the knee converges; a
+    point whose current fell is solved again without them); (1) a point
+    that fails is solved again in smaller steps from the last good one (a
+    quarter of the way first, halved after a failure, x1.5 after a success,
+    at most 14 solves): the voltage climbs the knee in steps where a whole
+    step stalls (a point is accepted only if its current did not fall: off
+    the knee a tiny update can still mean a large residual); (2) when a
+    point after the last good one carries over 100 x its current (the
+    sweep jumped the knee), the
+    knee is traced back down from there by a current drive (run_sweep_circuit
+    mode 'I', log steps to 10 x the last good current, at least 100 of its
+    resolution floors; it ends at the first current it cannot reach) and
+    put before that point in rising order; the failed points in between
+    are dropped, and the sweep goes on from the high-current point.  Once
+    per sweep.
     Returns a dict of numpy arrays ordered along the sweep (+ 'stop_fail':
-    the voltage where max_fail stopped it, NaN if it did not)."""
+    the voltage where max_fail stopped it, NaN if it did not; 'idrv': True
+    at the current-driven points; 'traced': the index of the first of them,
+    -1 if none).  A traced sweep keeps the order it was solved in (not sorted
+    by V: a knee with snapback is not single-valued in V)."""
     nc=len(cons); Np=max(1,int(Np))
     vapp=list(vapp) if vapp is not None else [c.V for c in cons]
     tgt=list(tgt); flt=[c for c in (flt or []) if c not in tgt]
@@ -6711,13 +6756,100 @@ def run_sweep(cons,tgt,Vs,Ve,Np,flt=None,job=None,on_point=None,vapp=None,refine
         return Vf[o[0]]
     dVmax=0.08*span; dVin_min=abs(Ve-Vs)/max(Np-1,1)/32.; budget=3*Np
     prev=None; nfail=0; stop_fail=float("nan")
+    trace=bool(trace) and not flt and int(api_dccirc(0,0.,0.,(D*4)()))>=0   # (the current drive needs the coupled Newton)
+    idrv=[]; trc=[-1]; good=[-1]                      # good: index of the last converged record
+    def Iof(rec): return sum(rec["I"][c] for c in tgt)
+    def Fof(rec): return sum(abs(rec["F"][c]) for c in tgt)
+    def R_at(i): return {kk:R[kk][i] for kk in R}
+    def drop(i):
+        for kk in R: del R[kk][i]
+        del idrv[i]
+    def retry(Vt):
+        """a failed point again in smaller steps from the last good one, the avalanche generation coupled
+        into the Newton Jacobian (in smaller steps the voltage climbs the knee where a whole step stalls):
+        a quarter of the way first, a step that fails halved (to 1/64), one that converges x1.5; a point
+        below the knee stays (the last good one), the first above it (or Vt) is returned; at most 14 solves"""
+        old=int(api_nwiij(2))
+        try:
+            V0=float(R["V"][good[0]]); h=0.25*(Vt-V0); n=0
+            while n<14 and not (job is not None and job.stop):
+                Vg=float(R["V"][good[0]]); rest=Vt-Vg
+                if abs(rest)<1e-9: break
+                Vn=Vt if abs(h)>=abs(rest)*0.999 else Vg+h
+                r=solve_at(Vn,0.); idrv.append(False); i=len(R["V"])-1; lo=R_at(good[0]); n+=1
+                if r["conv"] and abs(Iof(r))>=abs(Iof(lo)):
+                    if Vn==Vt or abs(Iof(r))>100.*max(abs(Iof(lo)),Fof(lo)): return r
+                    good[0]=i; h*=1.5
+                else:
+                    drop(i); h*=0.5
+                    if abs(h)<abs(Vt-V0)/64.: break
+        finally: api_nwiij(old)
+        return None
+    def knee(ih):
+        """trace the knee down from the high-current record ih (the present state)"""
+        lo=R_at(good[0]); hi=R_at(ih); sg=1. if Iof(hi)>0 else -1.
+        I0=abs(Iof(hi)); I1=max(10.*abs(Iof(lo)),100.*Fof(lo),1e-30)
+        if not I0>3.*I1: return
+        stK=get_state(); Vh=float(hi["V"])
+        n=int(min(25,max(5,round(3.*math.log10(I0/I1))+1)))
+        try:
+            T=run_sweep_circuit(cons,tgt,"I",sg*I0,sg*I1,n,job=job,vapp=vapp,follow=False,max_fail=1)
+        except ValueError:
+            T=None
+        if job is not None: job.N=Np
+        for c in tgt: api_setV(c,Vh)
+        if stK is not None: set_state(stK)                # (the sweep goes on from the high-current point)
+        if T is None: return
+        ok=[k for k in range(1,len(T["V"])) if T["conv"][k]]          # (point 0: the high point itself again)
+        if not ok: return
+        for k in range(ih-1,good[0],-1): drop(k)          # the failed points across the knee
+        ih=good[0]+1; ins=list(reversed(ok))
+        for kk in R:
+            add=[]
+            for k in ins:
+                if kk in T: add.append(T[kk][k])
+                elif kk=="K": add.append(np.full_like(np.asarray(R["K"][ih],float),np.nan))
+                elif kk=="capm": add.append(-1)
+                else: add.append(float("nan"))
+            R[kk][ih:ih]=add
+        idrv[ih:ih]=[True]*len(ins); trc[0]=ih
     for k,Vt in enumerate(Vv):
         if job is not None:
             if job.stop: break
             job.k=k; job.ev=0
-        rec=solve_at(Vt,guess_at(Vt))
+        if trace and good[0]>=0 and abs(Vt)>=3. and abs(Vt)>abs(float(R["V"][good[0]])):
+            # towards breakdown: the avalanche generation coupled into the Newton Jacobian (with it lagged, the
+            # leakage below the knee sits at the current floor, so the Gummel loop accepts a multiplication that
+            # has not settled, and from that state no step into the knee converges); a state whose current fell
+            # is the ill-conditioned false solution the core's NW_IIJ note describes: solved again without it
+            st0=get_state(); Vg=float(R["V"][good[0]]); lo=R_at(good[0]); old=int(api_nwiij(2))
+            try: rec=solve_at(Vt,guess_at(Vt))
+            finally: api_nwiij(old)
+            if rec["conv"] and abs(Iof(rec))<0.5*abs(Iof(lo))-4.*Fof(lo) and st0 is not None:
+                for kk in R: del R[kk][-1]
+                for c in tgt: api_setV(c,Vg)
+                set_state(st0); rec=solve_at(Vt,guess_at(Vt))
+        else:
+            rec=solve_at(Vt,guess_at(Vt))
+        idrv.append(False)
+        if trace and trc[0]<0 and abs(Vt)>=3. and good[0]>=0 and not (job is not None and job.stop):
+            if not rec["conv"]:
+                fr=R_at(len(R["V"])-1); drop(len(R["V"])-1)  # (the failed record, set aside)
+                r2=retry(Vt)
+                if r2 is not None: rec=r2
+                else:
+                    for kk in R: R[kk].append(fr[kk])
+                    idrv.append(False)
+            if rec["conv"]:
+                lo=R_at(good[0])
+                if abs(Iof(rec))>100.*max(abs(Iof(lo)),Fof(lo)):
+                    knee(len(R["V"])-1)
+                    if trc[0]<0: trc[0]=0                    # (tried: once per sweep)
+        if rec["conv"]: good[0]=len(R["V"])-1
         nfail=0 if rec["conv"] else nfail+1
-        if max_fail and nfail>=max_fail and k<len(Vv)-1:
+        # (while a knee is still to be traced, two more points: a step past the knee lands on the high-current
+        # branch, which is well posed, and the trace then fills the knee from there)
+        if max_fail and nfail>=max_fail+(2 if trace and trc[0]<0 else 0) and k<len(Vv)-1:
             stop_fail=float(Vt); break
         if flt and refine and prev is not None:
             stack=[(prev,rec)]
@@ -6732,11 +6864,13 @@ def run_sweep(cons,tgt,Vs,Ve,Np,flt=None,job=None,on_point=None,vapp=None,refine
     if cap and R["V"] and not (job is not None and job.stop):
         api_resolve()              # currents and fields of the last point, not of its last C-V perturbation
     out={k:np.array(v) for k,v in R.items()}
-    if len(out["V"]):
+    out["idrv"]=np.array(idrv[:len(out["V"])]+[False]*(len(out["V"])-len(idrv)),bool)
+    if len(out["V"]) and trc[0]<=0:            # (a traced sweep stays in the order it was solved: snapback)
         o=np.argsort(out["V"],kind="stable")
         if Ve<Vs: o=o[::-1]
         out={k:v[o] for k,v in out.items()}
     out["conv"]=out["conv"].astype(bool) if len(out["conv"]) else np.zeros(0,bool)
+    out["traced"]=trc[0] if trc[0]>0 else -1
     out["stop_fail"]=stop_fail
     return out
 
@@ -6748,7 +6882,7 @@ def _sweep_drive_t(sw):
     return dict(ivdrive=dr,ivI0=float(sw.get("I0",1e-12)),ivI1=float(sw.get("I1",1e-5)),ivR=float(sw.get("R",1e6)))
 
 def run_sweep_circuit(cons,tgt,mode,S0,S1,Np,Rload=0.,job=None,on_point=None,vapp=None,log=None,vmax=None,
-                      max_fail=3,v0=None):
+                      max_fail=3,v0=None,follow=True,vstop=None):
     """A DC sweep with the terminal `tgt` (contact indices, driven together)
     in a circuit, solved by the coupled Newton with the terminal's voltage as
     one more unknown (api3_dc_circuit):
@@ -6765,7 +6899,11 @@ def run_sweep_circuit(cons,tgt,mode,S0,S1,Np,Rload=0.,job=None,on_point=None,vap
       simulated cell): the operating point slides along V + R I = V_s.
     The other contacts stay at vapp (default their Con.V); v0: the
     terminal's voltage to start from (reached by voltage steps; None: the
-    present state).  A failed point is retried in halves of its step (down
+    present state); follow=False: no voltage steps towards S0, the current
+    drive goes there at once (run_sweep's trace: next to a knee where the
+    voltage steps have just failed, more of them only fail again); vstop:
+    the current drive ends once the voltage passes it (towards the
+    current's sign).  A failed point is retried in halves of its step (down
     to 1/64); max_fail targets in a row that fail end the sweep.  Returns run_sweep's dict in the order of
     the sweep (V: the terminal's voltage, I: every contact's current, F,
     conv, Qn, Qp ...) plus Vs (the source: A or V), mode and stop_fail."""
@@ -6805,8 +6943,8 @@ def run_sweep_circuit(cons,tgt,mode,S0,S1,Np,Rload=0.,job=None,on_point=None,vap
         # 1. follow the voltage until the current reaches S0
         vlim=float(vmax) if vmax else 1000.
         dv=0.05*sg; V=float(api_Vsol(tgt[0])); I=Iterm(); guard=0
-        if sg*I<abs(S0): record(float("nan"))
-        while sg*I<abs(S0) and abs(V)<vlim and guard<400:
+        if follow and sg*I<abs(S0): record(float("nan"))
+        while follow and sg*I<abs(S0) and abs(V)<vlim and guard<400:
             guard+=1
             if job is not None and job.stop: break
             st=get_state(); Vt=V+dv
@@ -6841,7 +6979,9 @@ def run_sweep_circuit(cons,tgt,mode,S0,S1,Np,Rload=0.,job=None,on_point=None,vap
         if job is not None:
             if job.stop: break
             job.k=k; job.ev=0
-        if reach(float(x),0): nfail=0
+        if reach(float(x),0):
+            nfail=0
+            if mode=="I" and vstop is not None and sg*(float(api_Vsol(tgt[0]))-float(vstop))>=0: break
         else:
             nfail+=1
             if nfail>=max_fail: stop_fail=float(x); break
@@ -8920,7 +9060,7 @@ def fmt_time(t):
     return f"{t:g} s"
 
 # ── sweep analysis (GUI-independent; the I-V tab and validate.py use these) ──
-def avalanche_bv(V,J,conv,thr=0.,vmin=3.,floor=None):
+def avalanche_bv(V,J,conv,thr=0.,vmin=3.,floor=None,knee=None):
     """Breakdown voltage of a sweep solved with impact ionisation: where the
     current runs away.  V: swept voltage, J: |current density| (A/cm^2) of
     the observed terminal, conv: converged flags, floor: the current
@@ -8939,6 +9079,10 @@ def avalanche_bv(V,J,conv,thr=0.,vmin=3.,floor=None):
          series resistance can keep the solver converging past breakdown),
          counted from at least 4 floors (just above the floor a current is
          still mostly round-off).
+    knee: True at the points of a knee traced by a current drive (run_sweep's
+    trace): after 1., BV is where the traced current reaches 100 x the last
+    voltage-driven point's before it (at least 4 floors) - a multiplication
+    of 100; within a fraction of a volt of the vertical asymptote.
     Only points with |V| >= vmin count (a forward-biased junction's current
     rises steeply too)."""
     V=np.asarray(V,float); J=np.abs(np.asarray(J,float)); cv=np.asarray(conv,bool)
@@ -8953,6 +9097,19 @@ def avalanche_bv(V,J,conv,thr=0.,vmin=3.,floor=None):
             if big[b] and J[a]<thr<=J[b]:
                 la,lb=np.log(J[a]),np.log(J[b]); f=(np.log(thr)-la)/(lb-la) if lb>la else 1.
                 return float(V[a]+f*(V[b]-V[a])),f"|J| reaches {thr:g} A/cm²"
+    kn=np.asarray(knee,bool) if knee is not None and len(knee)==n else np.zeros(n,bool)
+    kk=np.where(kn&cv)[0]
+    if len(kk):
+        pre=[k for k in range(kk[0]) if cv[k] and not kn[k]]
+        if pre:
+            k0=pre[-1]; ref=max(J[k0] if np.isfinite(J[k0]) else 0.,
+                                4.*float(np.asarray(floor,float)[k0]) if floor is not None else 0.,1e-300)
+            hit=[k for k in kk if J[k]>=100.*ref and big[k]]
+            if hit:
+                b=hit[0]; a=([k0]+[k for k in kk if k<b])[-1]
+                la,lb=np.log(max(J[a],1e-300)),np.log(J[b]); f=(np.log(100.*ref)-la)/(lb-la) if lb>la else 1.
+                f=min(max(f,0.),1.)
+                return float(V[a]+f*(V[b]-V[a])),"the knee traced by a current drive: the current 100 x its value before it"
     conv_idx=np.where(cv)[0]
     fail=[k for k in range(n) if not cv[k] and big[k] and np.any(conv_idx<k)]
     if fail:
@@ -10126,7 +10283,7 @@ def cmp_metrics(R,info):
     if tkey==okey and Aok>0 and np.max(np.abs(V))>=3.:
         Ja=a/Aok
         if aval:
-            bvv,how=avalanche_bv(V,Ja,cv,thr=float(info.get("bv") or 0.),floor=Fo/Aok)
+            bvv,how=avalanche_bv(V,Ja,cv,thr=float(info.get("bv") or 0.),floor=Fo/Aok,knee=R.get("idrv"))
             if bvv is not None: m.update(BV=abs(float(bvv)),BV_how=how)
             elif cv.any():
                 m["BV_above"]=float(np.max(np.abs(V[cv])))
@@ -11205,7 +11362,7 @@ import queue, json, copy, textwrap
 import tkinter.font as tkfont
 from matplotlib.ticker import FuncFormatter
 
-VERSION="0.3.1"
+VERSION="0.3.2"
 # the settings file: SEMISIM_SETTINGS (a file path) wins - the tests use it;
 # on Windows os.path.expanduser ignores HOME, so HOME cannot redirect it there
 SETTINGS_FILE=os.environ.get("SEMISIM_SETTINGS") or os.path.join(os.path.expanduser("~"),".semisim3d.json")
@@ -13619,10 +13776,10 @@ class App(tk.Tk):
                     return fm.winfo_rootx()+fm.winfo_reqwidth()<=right
                 def cut(r):                                        # r characters off each (5 at least,
                     for w in ents:                                 # 20 for a text box)
-                        lo=20 if isinstance(w,tk.Text) else 5
+                        lo=20 if isinstance(w,tk.Text) else 4
                         nw=max(min(lo,w._w0),w._w0-r)
                         if int(w.cget("width"))!=nw: w.configure(width=nw)
-                r=max(w._w0-int(w.cget("width")) for w in ents); top=max(w._w0 for w in ents)-5
+                r=max(w._w0-int(w.cget("width")) for w in ents); top=max(w._w0 for w in ents)-4
                 if fits():
                     while r>0:                                     # room again: give characters back
                         cut(r-1)
@@ -13634,19 +13791,47 @@ class App(tk.Tk):
                         if fits(): break
             notes()
         except Exception: pass
+        try:                                                       # (0.3.2) the page's width follows what
+            self.update_idletasks(); sf._sync()                    # it now needs: a page left as wide as an
+        except Exception: pass                                     # earlier, wider layout pushed rows past the edge
 
+    @staticmethod
+    def _avail(fr):
+        """The width fr may use: its own, but never past the visible edge of the drawer page
+        (a page wider than its viewport would otherwise let a row grow with it)."""
+        W=fr.winfo_width()
+        if W<=1: W=10**6
+        m=fr
+        while m is not None and not isinstance(m,ScrollFrame): m=getattr(m,"master",None)
+        if m is not None and m.canvas.winfo_width()>50:
+            W=min(W,m.canvas.winfo_rootx()+m.canvas.winfo_width()-12-fr.winfo_rootx())
+        return W
+    def _btn_grid(self,bf,items,ncols):
+        """A row of buttons as a grid of up to ncols equal columns - fewer (more rows) when
+        the drawer is too narrow for them (0.3.2: they ran past its edge below ~400 px)."""
+        bs=[self._btn(bf,t2,cmd,bg=bg) for t2,cmd,bg in items]; last=[0]
+        def lay(_=None):
+            try:
+                need=max(b.winfo_reqwidth() for b in bs)+4
+                n=max(1,min(ncols,int(self._avail(bf)//need)))
+                if n==last[0]: return
+                last[0]=n
+                for b in bs: b.grid_forget()
+                for c in range(ncols): bf.columnconfigure(c,weight=0,uniform="")
+                for k,b in enumerate(bs): b.grid(row=k//n,column=k%n,padx=2,pady=2,sticky="ew")
+                for c in range(n): bf.columnconfigure(c,weight=1,uniform="b")
+            except Exception: pass
+        bf.bind("<Configure>",lay,add="+")
+        self._flows=getattr(self,"_flows",[])+[lay]
+        lay()
+        return bs
     def _flow(self,fr,ws,padx=4):
         """Widgets side by side in fr; those that do not fit the drawer's width go to the
         next row (instead of running past its edge)."""
         rows=[tk.Frame(fr,bg=C["panel"]) for _ in ws]; last=[None]
         def lay(_=None):
             try:
-                W=fr.winfo_width()
-                if W<=1: W=10**6
-                m=fr
-                while m is not None and not isinstance(m,ScrollFrame): m=getattr(m,"master",None)
-                if m is not None and m.canvas.winfo_width()>50:
-                    W=min(W,m.canvas.winfo_rootx()+m.canvas.winfo_width()-12-fr.winfo_rootx())
+                W=self._avail(fr)
                 ri=[]; r=x=0
                 for w in ws:
                     need=w.winfo_reqwidth()+2*padx
@@ -13691,9 +13876,9 @@ class App(tk.Tk):
                         variable=self.use_graded).grid(row=2,column=0,columnspan=7,sticky="w",padx=4,pady=3)
         self._L(fm,"Mesh",3,0)
         mf_=tk.Frame(fm,bg=C["panel"]); mf_.grid(row=3,column=1,columnspan=6,sticky="w")   # (not in the entries'
-        for txt,val in (("Rectangular","rect"),("Triangular (prisms)","tri")):              # columns: they would
-            ttk.Radiobutton(mf_,text=txt,variable=self.mesh_type,value=val,                 # widen them)
-                            command=self._mesh_changed).pack(side=tk.LEFT,padx=2)
+        self._flow(mf_,[ttk.Radiobutton(mf_,text=txt,variable=self.mesh_type,value=val,     # columns: they would
+                                        command=self._mesh_changed)                         # widen them)
+                        for txt,val in (("Rectangular","rect"),("Triangular (prisms)","tri"))],padx=2)
         self._L(fm,"Prism axis",4,0)
         cb=self._CB(fm,self.prism_ax,["auto","x","y","z"],4,1,w=6,columnspan=2)
         cb.bind("<<ComboboxSelected>>",lambda e:self._mesh_changed())
@@ -13757,9 +13942,7 @@ class App(tk.Tk):
                ("⧉ Duplicate",self._dupreg,"#0e7490"),("✕ Delete",self._delreg,"#a3243b"),
                ("▲ Up",self._regup,C["border"]),("▼ Down",self._regdn,C["border"]),
                ("Fill domain",self._fillreg,"#4f46e5"),("Clear all",self._clrreg,"#444")]
-        for k,(t2,cmd,bg) in enumerate(items):
-            self._btn(bf,t2,cmd,bg=bg).grid(row=k//4,column=k%4,padx=2,pady=2,sticky="ew")
-        for c in range(4): bf.columnconfigure(c,weight=1)
+        self._btn_grid(bf,items,4)
         self._hint(fr2,"Select a row to load it into the form, edit, then Update. Coordinates in nm; "
                        "'i' = intrinsic. Insulators (SiO2, Al2O3) ignore the doping.")
         fr3=self._sec(p,"Doping profiles (implants, diffusions)")
@@ -13768,36 +13951,35 @@ class App(tk.Tk):
         tf.pack(fill=tk.BOTH,expand=True,padx=4,pady=4)
         self.itree.bind("<<TreeviewSelect>>",lambda _:self._loadimp())
         fm=tk.Frame(fr3,bg=C["panel"]); fm.pack(fill=tk.X,padx=4,pady=4)
-        self._L(fm,"Type",0,0); self._CB(fm,self.ib_dt,["n","p"],0,1,w=3)
-        self._L(fm,"Kind",0,2); self._CB(fm,self.ib_kind,list(Implant.KINDS),0,3,w=6)
-        self._L(fm,"Face",0,4); cb=self._CB(fm,self.ib_face,list(Implant.FACES),0,5,w=4)
+        # (0.3.2: a label and at most three fields a row - six columns did not fit a narrow drawer)
+        self._L(fm,"Type / kind",0,0); self._CB(fm,self.ib_dt,["n","p"],0,1,w=3)
+        self._CB(fm,self.ib_kind,list(Implant.KINDS),0,2,w=6,columnspan=2)
+        self._L(fm,"Face",1,0); cb=self._CB(fm,self.ib_face,list(Implant.FACES),1,1,w=4)
         cb.bind("<<ComboboxSelected>>",lambda _:self._imp_axes())
-        self._L(fm,"Peak (cm⁻³)",1,0); self._E(fm,self.ib_peak,1,1,9,columnspan=2)
-        self._L(fm,"Lv / Rp (nm)",1,3); self._E(fm,self.ib_Lv,1,4,6); self._E(fm,self.ib_Rp,1,5,6)
-        self._L(fm,"Lateral r",2,0); self._E(fm,self.ib_lat,2,1,6)
-        self.ia_lbl=self._L(fm,"x from / to",3,0); self._E(fm,self.ib_a0,3,1,8,columnspan=2); self._E(fm,self.ib_a1,3,3,8,columnspan=2)
-        self.ib_lbl2=self._L(fm,"z from / to",4,0); self._E(fm,self.ib_b0,4,1,8,columnspan=2); self._E(fm,self.ib_b1,4,3,8,columnspan=2)
-        self._L(fm,"Label",5,0); self._E(fm,self.ib_lbl,5,1,26,columnspan=5)
+        self._L(fm,"Peak (cm⁻³)",2,0); self._E(fm,self.ib_peak,2,1,9,columnspan=2)
+        self._L(fm,"Lv / Rp (nm)",3,0); self._E(fm,self.ib_Lv,3,1,6); self._E(fm,self.ib_Rp,3,2,6)
+        self._L(fm,"Lateral r",4,0); self._E(fm,self.ib_lat,4,1,6)
+        self.ia_lbl=self._L(fm,"x from / to",5,0); self._E(fm,self.ib_a0,5,1,8); self._E(fm,self.ib_a1,5,2,8)
+        self.ib_lbl2=self._L(fm,"z from / to",6,0); self._E(fm,self.ib_b0,6,1,8); self._E(fm,self.ib_b1,6,2,8)
+        self._L(fm,"Label",7,0); self._E(fm,self.ib_lbl,7,1,26,columnspan=3)
         # 0.3.1: the process: recipe, tilt and rotations, the gate shadow, the anneal
-        self._L(fm,"Recipe: ion",6,0)
-        self._CB(fm,self.ib_sp,["","B","BF2","In","P","As","Sb"],6,1,w=4)
-        self._L(fm,"keV / cm⁻²",6,2); self._E(fm,self.ib_E,6,3,6); self._E(fm,self.ib_dose,6,4,8,columnspan=2)
-        self._L(fm,"Tilt° / rot° / n",7,0); self._E(fm,self.ib_tilt,7,1,5); self._E(fm,self.ib_rot,7,2,5)
-        self._CB(fm,self.ib_nrot,["1","2","4"],7,3,w=3)
-        self._L(fm,"Masks",8,0); e=self._E(fm,self.ib_masks,8,1,26,columnspan=5)
+        self._L(fm,"Recipe: ion",8,0)
+        self._CB(fm,self.ib_sp,["","B","BF2","In","P","As","Sb"],8,1,w=4)
+        self._L(fm,"keV / cm⁻²",9,0); self._E(fm,self.ib_E,9,1,6); self._E(fm,self.ib_dose,9,2,8)
+        self._L(fm,"Tilt° / rot° / n",10,0); self._E(fm,self.ib_tilt,10,1,5); self._E(fm,self.ib_rot,10,2,5)
+        self._CB(fm,self.ib_nrot,["1","2","4"],10,3,w=3)
+        self._L(fm,"Masks",11,0); e=self._E(fm,self.ib_masks,11,1,26,columnspan=3)
         Tip(e,"Blocking boxes on the face - the gate stack: 'a0,a1,h' per mask (from, to along the face's\n"
               "first axis, the height above the face, nm), or 'a0,a1,b0,b1,h'; several with ';'.\n"
               "A tilted beam is shadowed behind each mask over h·tan(tilt).",self.F["small"])
-        self._L(fm,"Lateral σ (nm)",9,0); self._E(fm,self.ib_sigl,9,1,6)
-        self._L(fm,"Anneal °C / s / ×",10,0); self._E(fm,self.ib_aT,10,1,6); self._E(fm,self.ib_at,10,2,6)
-        self._E(fm,self.ib_af,10,3,5)
+        self._L(fm,"Lateral σ (nm)",12,0); self._E(fm,self.ib_sigl,12,1,6)
+        self._L(fm,"Anneal °C / s / ×",13,0); self._E(fm,self.ib_aT,13,1,6); self._E(fm,self.ib_at,13,2,6)
+        self._E(fm,self.ib_af,13,3,5)
         bf=tk.Frame(fr3,bg=C["panel"]); bf.pack(fill=tk.X,padx=4,pady=4)
         items=[("+ Add",self._addimp,"#0a8f5a"),("✎ Update",self._editimp,C["accent"]),
                ("⧉ Duplicate",self._dupimp,"#0e7490"),("✕ Delete",self._delimp,"#a3243b"),
                ("Whole face",self._fullimp,"#4f46e5"),("Clear all",self._clrimp,"#444")]
-        for k,(t2,cmd,bg) in enumerate(items):
-            self._btn(bf,t2,cmd,bg=bg).grid(row=k//3,column=k%3,padx=2,pady=2,sticky="ew")
-        for c in range(3): bf.columnconfigure(c,weight=1)
+        self._btn_grid(bf,items,3)
         self._hint(fr3,"A profile adds donors (n) or acceptors (p) to the regions' doping under a mask window "
                        "on one face (y0 = the top surface): 'gauss' = an implant, peak·exp(−((d − Rp)/Lv)²) at "
                        "depth d (Rp the projected range, Lv the straggle); 'erfc' = a diffusion from the surface, "
@@ -13815,7 +13997,7 @@ class App(tk.Tk):
 
     # ─── 0.3.1: process layers above the surface, strain ─────────
     def _page_layers(self,p):
-        fr=self._sec(p,"Process layers above the surface (gate stack, spacers, stress liners)")
+        fr=self._sec(p,"Process layers above the surface")
         cols=("#","Label","Material","Stress GPa","x (nm)","z (nm)","Above the surface (nm)")
         tf,self.ltree=self._tree(fr,cols,[30,170,70,70,110,110,140],height=4)
         tf.pack(fill=tk.BOTH,expand=True,padx=4,pady=4)
@@ -13834,14 +14016,13 @@ class App(tk.Tk):
         bf=tk.Frame(fr,bg=C["panel"]); bf.pack(fill=tk.X,padx=4,pady=4)
         items=[("+ Add",self._addlay,"#0a8f5a"),("✎ Update",self._editlay,C["accent"]),
                ("✕ Delete",self._dellay,"#a3243b"),("Clear all",self._clrlay,"#444")]
-        for k,(t2,cmd,bg) in enumerate(items):
-            self._btn(bf,t2,cmd,bg=bg).grid(row=0,column=k,padx=2,pady=2,sticky="ew")
-        for c in range(4): bf.columnconfigure(c,weight=1)
+        self._btn_grid(bf,items,4)
         sf=tk.Frame(fr,bg=C["panel"]); sf.pack(fill=tk.X,padx=4,pady=(6,2))
-        tk.Label(sf,text="Strain",bg=C["panel"],fg=C["sub"],font=self.F["uib"]).pack(side=tk.LEFT,padx=(2,6))
+        ws=[tk.Label(sf,text="Strain",bg=C["panel"],fg=C["sub"],font=self.F["uib"])]
         for v,t2 in (("computed","computed"),("typed","typed σxx, σyy, σzz (GPa)"),("off","off")):
-            ttk.Radiobutton(sf,text=t2,variable=self.strain_mode,value=v).pack(side=tk.LEFT,padx=3)
-        ef=tk.Frame(sf,bg=C["panel"]); ef.pack(side=tk.LEFT,padx=2); self._E(ef,self.strain_typed,0,0,14)
+            ws.append(ttk.Radiobutton(sf,text=t2,variable=self.strain_mode,value=v))
+        ef=tk.Frame(sf,bg=C["panel"]); self._E(ef,self.strain_typed,0,0,14); ws.append(ef)
+        self._flow(sf,ws,padx=3)
         self._hint(fr,"Layers above the silicon (y < 0, heights measured up from the surface) are mechanical "
                       "only: they are not meshed for the electrical solve, but the stress solver includes them "
                       "with the regions - SiGe (a Si region with a Ge fraction) pushes on the channel, a stressed "
@@ -13936,9 +14117,7 @@ class App(tk.Tk):
         items=[("+ Add",self._addcon,"#0a8f5a"),("✎ Update",self._editcon,C["accent"]),
                ("⧉ Duplicate",self._dupcon,"#0e7490"),("✕ Delete",self._delcon,"#a3243b"),
                ("Full face",self._full_face,C["border"]),("Clear all",self._clrcon,"#444")]
-        for k,(t2,cmd,bg) in enumerate(items):
-            self._btn(bf,t2,cmd,bg=bg).grid(row=k//3,column=k%3,padx=2,pady=2,sticky="ew")
-        for c in range(3): bf.columnconfigure(c,weight=1)
+        self._btn_grid(bf,items,3)
         self._hint(fr2,"Ranges are % of the face's two in-plane axes (Box: % of X, Y and Z). "
                        "Ohmic = charge-neutral contact; Schottky uses φm; Metal: the contact is made of that "
                        "metal - its measured Schottky barrier on the semiconductor underneath (or the Cowley-Sze "
@@ -13980,7 +14159,8 @@ class App(tk.Tk):
         self._L(fm,"Axis",3,2); self.df_axis_cb=self._CB(fm,self.df_axis,["x","y","z"],3,3,w=3)
         self._L(fm,"Centre x / y / z",4,0)
         self.df_ce=[self._E(fm,v,4,1+k,8) for k,v in enumerate((self.df_x,self.df_y,self.df_z))]
-        self._btn(fm,"centre",self._def_centre,bg=C["border"]).grid(row=4,column=4,padx=2,sticky="w")
+        b=self._btn(fm,"◎",self._def_centre,bg=C["border"]); b.grid(row=4,column=4,padx=2,sticky="w")
+        Tip(b,"The centre of the device (half of Lx, Ly, Lz)",self.F["small"])
         self.df_sz_lbl=self._L(fm,"Size (nm)",5,0)
         self.df_se=[self._E(fm,v,5,1+k,8) for k,v in enumerate((self.df_a,self.df_b,self.df_c))]
         self.df_sz_txt=tk.Label(fm,text="",bg=C["panel"],fg=C["sub"],font=self.F["small"],anchor="w")
@@ -14013,9 +14193,7 @@ class App(tk.Tk):
                ("⧉ Duplicate",self._dupdef,"#0e7490"),("✕ Delete",self._deldef,"#a3243b"),
                ("▲ Up",self._defup,C["border"]),("▼ Down",self._defdn,C["border"]),
                ("Clear all",self._clrdef,"#444")]
-        for k,(t2,cmd,bg) in enumerate(items):
-            self._btn(bf,t2,cmd,bg=bg).grid(row=k//4,column=k%4,padx=2,pady=2,sticky="ew")
-        for c in range(4): bf.columnconfigure(c,weight=1)
+        self._btn_grid(bf,items,4)
         self._hint(fr2,"Pick a category and a defect: the library values (literature, editable) fill the form. "
                        "Geometry in nm (y = depth); the centre is ignored by 'everywhere'. Size: sphere = "
                        "diameter; box = dx, dy, dz; cylinder = diameter and length along its axis (0 = through the "
@@ -14037,7 +14215,8 @@ class App(tk.Tk):
         for k,ax in enumerate("xyz"):
             self._L(fm,f"{ax}0 / {ax}1",2+k,0)
             self._E(fm,self.sc_box[2*k],2+k,1,8); self._E(fm,self.sc_box[2*k+1],2+k,2,8)
-        self._btn(fm,"whole device",self._def_sc_whole,bg=C["border"]).grid(row=2,column=3,columnspan=2,padx=2,sticky="w")
+        b=self._btn(fm,"whole",self._def_sc_whole,bg=C["border"]); b.grid(row=2,column=3,columnspan=2,padx=2,sticky="w")
+        Tip(b,"The box = the whole device",self.F["small"])
         bf=tk.Frame(fr3,bg=C["panel"]); bf.pack(fill=tk.X,padx=4,pady=2)
         self._btn(bf,"⁘ Scatter the form's defect",self._def_scatter,bg="#7a3fc4").pack(side=tk.LEFT,padx=2)
         gf=tk.Frame(fr3,bg=C["panel"]); gf.pack(fill=tk.X,padx=4,pady=2)
@@ -14655,7 +14834,10 @@ class App(tk.Tk):
         key=next((d for d,kk in self._gmap.items() if k in group_of(self.cons,kk)),None)
         if key is None: return
         sg=-1. if (I0<0 or (I0==0 and Vt<0)) else 1.
-        a=max(abs(I0)*2.,1e-18); b=max(a*1e4,(A0*1e4 if A0>0 else 1e-8)*10.)
+        try: fl=sum(abs(api_conF(c)) for c in group_of(self.cons,key))
+        except Exception: fl=0.
+        # (from 300 resolution floors: a current drive started at round-off level cannot follow its own current)
+        a=max(abs(I0)*2.,300.*fl,1e-18); b=max(a*1e4,(A0*1e4 if A0>0 else 1e-8)*10.)
         self.run_mode.set("sweep"); self._run_mode_changed()
         self.iv_tgt.set(key); self.iv_flt.set("(none)"); self.iv_cap.set(False)
         self.iv_drive.set("current"); self.iv_I0.set(float(f"{sg*a:.3g}")); self.iv_I1.set(float(f"{sg*b:.3g}"))
@@ -16997,8 +17179,9 @@ class App(tk.Tk):
             elif drive=="arc length":
                 R=run_sweep_arclength(cons,tgt,Vs,Ve,I1,Np,job=job,on_point=pt,vapp=vapp)
             else:
+                bd=bool(models&(M_II|M_BTB))
                 R=run_sweep(cons,tgt,Vs,Ve,Np,flt,job,on_point=pt,
-                            vapp=vapp,refine=refine,max_fail=2 if models&(M_II|M_BTB) else 0,cap=cap)
+                            vapp=vapp,refine=refine,max_fail=2 if bd else 0,cap=cap,trace=bd)
             self._c_ok=True
             A=np.array([api_conA(c) for c in range(len(cons))])
             s=pull()
@@ -17028,10 +17211,17 @@ class App(tk.Tk):
                       light=m.get("light"),drive=m.get("drive") or "voltage",Rload=m.get("Rload"))
         n=len(R["V"]); nc=int(np.sum(R["conv"])) if n else 0
         state="STOPPED" if r["stopped"] else "done"
-        sf=R.get("stop_fail",float("nan"))
+        sf=R.get("stop_fail",float("nan")); tr=int(R.get("traced",-1))
         if sf==sf:
             self._log(f"Sweep ended early at V = {sf:g} V: the last points did not converge"
                       +(" (breakdown)" if (m.get("models") or 0)&(M_II|M_BTB) else ""))
+        idv=np.asarray(R.get("idrv",np.zeros(n,bool)),bool)
+        if len(idv)!=n: idv=np.zeros(n,bool)
+        if tr>=0 and np.any(R["conv"]&idv):
+            kk=np.where(R["conv"]&idv)[0]; gi=group_of(cons,m["tkey"])
+            Ia,Ib=(float(np.sum(np.asarray(R["I"][j])[gi])) for j in (kk[0],kk[-1]))
+            self._log(f"The sweep jumped the avalanche knee near {float(R['V'][tr]):.4g} V: traced it with a current drive, "
+                      f"{len(kk)} points from {Ia:.3g} to {Ib:.3g} A")
         self.cv2.set(f"sweep {nc}/{n} converged · {r['dt']:.1f} s")
         self.sv.set(f"Sweep {state}: {nc} of {n} points converged in {r['dt']:.1f} s (fields show the last point)")
         self._log(f"Sweep {state}: {nc}/{n} converged, {r['dt']:.1f} s")
@@ -19730,10 +19920,17 @@ class App(tk.Tk):
         a=np.abs(Io); okp=good&(a>0)
         box=lambda ax,txt: ax.text(0.03,0.97,txt,transform=ax.transAxes,va="top",fontsize=8,color=C["yellow"],
                                    bbox=dict(boxstyle="round,pad=0.4",facecolor=C["panel"],edgecolor=C["border"],alpha=0.9))
-        if P.get("drive") in ("current","load line","arc length") and tkey in gI:
+        Rr=P.get("R") or {}
+        tr=int(Rr.get("traced",-1)) if P.get("drive")=="voltage" else -1
+        idv=np.asarray(Rr.get("idrv",np.zeros(len(V),bool)),bool) if tr>=0 else np.ones(len(V),bool)
+        if len(idv)!=len(V): idv=np.ones(len(V),bool)
+        if (P.get("drive") in ("current","load line","arc length") or tr>=0) and tkey in gI:
             if P["drive"]=="load line" and P.get("Rload"):
                 par.append(f"Load line: V + R·I = V_source, R = {P['Rload']:.4g} Ω per cell")
-            sb=snapback_points(V[cv],gI[tkey][cv],floor=gF[tkey][cv])
+            cvt=cv&idv
+            if tr>=0: par.append(f"The avalanche knee traced by a current drive from {float(V[tr]):.4g} V ({int(idv.sum())} "
+                                 "points): the sweep's fixed voltages jumped it")
+            sb=snapback_points(V[cvt],gI[tkey][cvt],floor=gF[tkey][cvt])
             if sb:
                 par.append(f"Snapback: trigger V_t1 = {sb['Vt1']:.4g} V at I_t1 = {sb['It1']:.3g} A per cell; "
                            f"holding V_h = {sb['Vh']:.4g} V at I_h = {sb['Ih']:.3g} A per cell")
@@ -19744,8 +19941,9 @@ class App(tk.Tk):
                         aL.plot([x],[y/aL._iv_sc] if hasattr(aL,"_iv_sc") else [y],marker="D",ms=7,mfc="none",
                                 color=C["yellow"],ls="none")
                         aL.annotate(f" {lab} {x:.3g} V",(x,y/getattr(aL,"_iv_sc",1.)),color=C["yellow"],fontsize=8)
-            elif P["drive"] in ("current","arc length"):
-                par.append(f"{P['drive'].capitalize()}: no snapback in the traced range (the voltage rises with the current)")
+            elif P["drive"] in ("current","arc length") or tr>=0:
+                par.append(f"{'Current' if tr>=0 else P['drive'].capitalize()}: no snapback in the traced range "
+                           "(the voltage rises with the current)")
         lt=P.get("light")
         if (lt or {}).get("on") and P.get("L") and tkey in gI and not gate.get(tkey,False):
             sm=solar_metrics(V,gI[tkey],lt,P["L"],conv=cv)
@@ -19853,7 +20051,8 @@ class App(tk.Tk):
             Ja=np.abs(Io)/Aok_cm2                    # (failed points: their partial state)
             Vbd=None; how=""
             if aval:
-                Vbd,how=avalanche_bv(V,Ja,cv,thr=bv,floor=np.asarray(Fo)/Aok_cm2)
+                Vbd,how=avalanche_bv(V,Ja,cv,thr=bv,floor=np.asarray(Fo)/Aok_cm2,
+                                     knee=(P.get("R") or {}).get("idrv") if P.get("drive")=="voltage" else None)
                 if Vbd is not None:
                     par.append(f"Avalanche breakdown BV = {abs(Vbd):.4g} V ({how}; impact ionisation on)")
                     put("Breakdown voltage BV (avalanche)",float(abs(Vbd)),"V","p")

@@ -10,7 +10,8 @@ the first that works, with the `derive` command that applies it. Then read this 
 | Symptom | Likely cause | What to do |
 |---|---|---|
 | Bias point NOT CONVERGED, large forward bias or gate + drain both high | one continuation from equilibrium is too far | sweep up to it (the sweep's continuation predictor converges), or `diagnose` (small steps / gates first) |
-| Sweep stops after two failed points with impact ionisation on | avalanche breakdown reached - expected | read BV in params.json (`BV`, `BV_how`); steps ≤ BV/40 for a clean value |
+| Sweep stops after two failed points with impact ionisation on | avalanche breakdown reached and the knee could not be traced (floating terminal, no coupled Newton on this mesh) | read BV in params.json (`BV`, `BV_how`); steps ≤ BV/40 for a clean value, or Drive = current |
+| Sweep has more points than asked, `traced_points` > 0 | 0.3.2: the knee was traced by a current drive (expected) | BV from `BV_how` "the knee traced ..."; the extra points have `idrv` True in results.npz |
 | Wide-gap (SiC/GaN) blocking sweep stalls, current still below the floor | breakdown shows only as a stall (no carriers to multiply) | `BV_stall` in params.json; refine the steps there; a shorter `tau0` lifts the leakage above the floor |
 | Points fail at high current (> ~1e3 A/cm²) | strong high injection: Gummel converges slowly | stop the sweep earlier or use smaller steps; accept fewer points there |
 | Isolated failed points in a smooth curve | step too large for the continuation | more points |

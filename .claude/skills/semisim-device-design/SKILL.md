@@ -31,7 +31,7 @@ python3 semiagent.py info       # version, core, CPU threads (builds the core on
    what the user wants to learn (an I-V curve, breakdown, a comparison, a trend). Ask only
    when a wrong guess is expensive; otherwise state your reading and proceed.
 2. **Start from the closest thing that already works.**
-   - `python3 semiagent.py templates --search "<words>"` - 97 tested templates (diodes,
+   - `python3 semiagent.py templates --search "<words>"` - 100 tested templates (diodes,
      a Zener, BJTs, MOSFETs, FinFET/GAA, CMOS, 65 nm planar CMOS from process implants with
      halo and strain, JFET, HEMTs, VDMOS/LDMOS/trench/superjunction/IGBT, SiC/GaN power, solar
      cells and photodiodes under light, LEDs, defects, circuits, self-heating); `show "<name>"` explains one: what it is (Device), what Run and Sweep do,
@@ -242,13 +242,26 @@ die with space between its devices). Phase 1 has no thermal transients (Z_th).
   model overrates it). Ageing's K and n are placeholders until fitted to measured ΔV_th; say so.
 - Bands or fields along a curve: `semiagent.py cut DEVICE --path 'x,y,z; ...'` (nm) -> CSV.
 
+## Recovery, breakdown knee, contact nets (0.3.2)
+
+- A compact diode that recovers like a simulated one: run the transient, read `lm_tau`, `lm_tm`
+  in its metrics (or `assess`: `compact.lm`), then `D1 a k model=lm tau=... tm=...` in a netlist.
+  Snappy vs soft: the `Transient: PiN recovery, ...` templates (softness 0.68 vs 2.6).
+- A voltage sweep with impact ionisation on goes through the knee by itself: params.json
+  `sweep.traced_points` > 0 and `BV_how` "the knee traced by a current drive" (BV at M = 100).
+  If it still stops with failed points (a floating terminal, the coupled Newton not available
+  on the mesh), BV comes from the 1/I extrapolation, as before.
+- Contacts on one net (a JBS anode's Schottky fingers and p+ stripes) are one terminal for the
+  solver's settled-current test: thermionic-emission contacts on such nets now work.
+
 ## Habits that prevent wrong answers
 
 - Run `check` before every new device and after every structural `derive`.
 - Read the sweep's `kind` and `okey` (the observed terminal) in params.json before quoting
   V_th/SS/BV/R_on - a quantity extracted from the wrong curve type is meaningless.
 - Currents below `floor` (the resolution) are noise; the plots mark them.
-- A breakdown sweep needs impact ionisation on, steps ≤ BV/40, and an end beyond ~1.1·BV;
+- A breakdown sweep needs impact ionisation on and an end beyond ~1.05·BV (0.3.2 traces the knee;
+  without the trace, steps ≤ BV/40);
   in 4H-SiC/GaN breakdown may show only as a solver stall (`BV_stall`).
 - Don't change several things between two runs you compare.
 - Keep files you make in a folder of their own; don't overwrite the user's files.

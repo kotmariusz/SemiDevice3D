@@ -472,16 +472,39 @@ generation is a source in both continuity equations, updated every Gummel
 iteration, and enters the balance of floating regions. The 3D Slicer
 quantity `log10 G avalanche` shows where the pairs are made.
 
-Close to breakdown the multiplication grows without bound (~10-50) and the
-Gummel iteration, which solves the equations one after the other, stops
-converging. The I-V tab reports BV where 1/I, extrapolated from the last
-converged points, reaches zero (1/I falls to zero at breakdown, for a
-junction and for an open-base transistor alike) - or, with `BV knee` > 0,
-where the current density reaches that value. Past breakdown the current is
-held back only by the series resistance and the space charge of the
-avalanche carriers; the solver may converge again on that high-current
-branch (a jump in the curve). With impact ionisation on, a sweep ends after
-two failed points in a row. Checked in validate.py section 17.
+Close to breakdown the multiplication grows without bound and the current
+rises by decades within a fraction of a volt (the 1N4148 template: 5e-14 to
+7e-7 A between 115.5 and 116.5 V). A fixed voltage inside that knee is so
+ill-conditioned that a solver which lags the generation stalls; past it the
+current is held back only by the series resistance and the space charge of
+the avalanche carriers, and the solver converges again on that high-current
+branch. So a voltage sweep with impact ionisation (or band-to-band
+tunnelling) on (since 0.3.2; the Sweep button and `semiagent.py run`):
+
+* solves its steps towards breakdown (|V| ≥ 3 V, away from 0 V) with the
+  generation's exact derivatives in the Newton Jacobian - lagged, the
+  multiplication of a leakage at the current's resolution floor is accepted
+  before it settles, and from such a state no step into the knee converges
+  (a step whose current falls, the false state of an ill-conditioned
+  point, is solved again the old way);
+* solves a point that fails again in smaller steps from the last good one
+  (a quarter of the way first, halved after a failure; at most 10 solves);
+* when a point carries over 100× the current of the last good one (the
+  sweep jumped the knee), traces the knee back down from there with a
+  current drive, log steps to ten times the last good current, and puts
+  those points before it in rising order (the Results log and the I-V
+  parameters say so; device files and results keep them with the sweep,
+  `idrv` marks them). Once per sweep.
+
+The I-V tab reports BV where the traced current is 100× its value before
+the knee (a multiplication of 100: within a fraction of a volt of the
+vertical asymptote; the p+n template 51.8 V against the ionisation
+integral's 51.9 V), or, with `BV knee` > 0, where the current density
+reaches that value. Without a trace (the knee not reached, a floating
+terminal), BV is where 1/I, extrapolated from the last converged points,
+reaches zero (1/I falls to zero at breakdown, for a junction and for an
+open-base transistor alike), and a sweep ends after two failed points in a
+row. Checked in validate.py sections 17 and 44.
 
 **Current drive, load lines and arc length (snapback).** Sweep page →
 `Drive` (device files `sweep.drive`, `I0`, `I1`, `R`). `current`: a
@@ -1059,6 +1082,7 @@ SPICE suffixes (100n, 4.7k, 2.2u); `*` and `;` start comments.
 | `Rname a b value` · `Cname a b value [ic=V]` · `Lname a b value [ic=A]` | resistor, capacitor, inductor (ic: start value) |
 | `Vname + - value\|wave` · `Iname + - value\|wave` | voltage, current source (A from + through it to -); waves `pulse(v0 v1 td tr tf pw [per])`, `sin(off ampl f [td])`, `step(v0 v1 td [ramp])`, `pwl(t1 v1 ...)` |
 | `Dname a k [is= n= cj= tt=]` | compact diode (Shockley, junction capacitance, diffusion charge) |
+| `Dname a k model=lm tau= tm= [is= n= cj=]` | soft-recovery diode (Lauritzen-Ma, 0.3.2): the stored charge q_E + q_M with the internal node q_M/T_M, so the reverse-recovery current tails off with τ T_M/(τ + T_M); its DC is the plain diode's |
 | `Sname a b ctrl=wave [ron= roff=]` | switch: closed at 1, open at 0; its resistance moves logarithmically in between |
 | `Ename + - c+ c- gain` · `Fname + - Vname gain` | voltage-controlled voltage source, current-controlled current source |
 | `Mname + - r= l= e=` or `r= l= k= j= [b= tl= w0=]` | DC motor: armature R, L and a constant back-EMF, or the EMF k·ω with J dω/dt = k·i − b·ω − T_load (speed: node M.w) |
@@ -1432,8 +1456,8 @@ sets the defaults and your choices override them.
 
 ## Validation
 
-`python3 validate.py` runs 439 checks against closed-form theory (about 34 min
-on two cores); `--templates` adds section 9: all 536 checks in about 38 min.
+`python3 validate.py` runs 452 checks against closed-form theory (about 34 min
+on two cores); `--templates` adds section 9: all 552 checks in about 38 min.
 `python tests/check_release.py` runs the release checks on your computer
 (sections 42-43, every section's first checks, the agent and platform tests,
 the GUI smoke test's main steps, the 65 nm templates' numbers; about 25 min,
@@ -1452,7 +1476,7 @@ example of driving the core without the interface. The references are in
 | 6 | MOS capacitor: flat band, ψₛ(V_T) = 2φ_F, inversion charge | 0.06 mV; dQ/dV = 0.96 C_ox |
 | 7 | Long-channel NMOS, linear region: I_D vs μQ_inv V_DS/L | +1.25 % |
 | 8 | 2-D BJT (band-gap narrowing, τ(N)): base current vs Gummel number | within 0.45 % |
-| 9 | (`--templates`) all 97 templates converge at their default bias | all converge |
+| 9 | (`--templates`) all 100 templates converge at their default bias | all converge |
 | 10 | CMOS inverter, FinFET | V_T ±0.48 vs ±0.46 V; V_M 1.14 V; SS 67 mV/dec, DIBL 28 mV/V |
 | 11 | Gate tunnelling: Tsu-Esaki kernel, thin SiO2, high-k, Fowler-Nordheim | kernel 0.01 %; 81 A/cm² at 1 V (1.2 nm); FN slope 2.25e10 V/m |
 | 12 | MLDA quantum confinement, Lombardi mobility | ΔV_th +57 mV, centroid 0.82 nm; universal curve within 18 % |
@@ -1484,9 +1508,10 @@ example of driving the core without the interface. The references are in
 | 38 | Small-signal AC: a long p⁺/n diode's admittance (G0 √(1 + jωτ) coth), the DC limit, Kirchhoff, reverse C against the quasi-static C and the depletion formula; MOS capacitor at 1 MHz (depletion, inversion against C_ox in series with ε/W, C_min, flatness, LF back near C_ox); NMOS g_m, g_ds, f_T, C_gg, C_gd; a deep level's admittance spectroscopy | DC limit 1e-4; Re Y within 1 %; Kirchhoff 1e-4; C_min within 3 %; f_T within 25 % of g_m/2πC_gg; G_p/ω peak at ω = 2.00 e_n |
 | 39 | Fermi-Dirac statistics: F_1/2 and its derivative against quadrature, the inverse, Joyce-Dixon, the non-degenerate limit, an n++/n junction's built-in potential, a degenerate bar's current | 2e-14; 8e-15 kT; 4e-5; 6 µV; exact (1e-4 V); 1e-6 |
 | 40 | Self-heating: a bar's uniform Joule heating against the exact parabola, a slab's R_th, a heat sink's R_th, κ(T) against the Kirchhoff-transform solution, κ → ∞, the energy balance of a diode and an NMOS, the feedback | 2e-11; exact; 1e-6; 3e-6; 1.5e-7 K; 1e-9; the heated I_D = the isothermal I_D at T_dev (1e-6) |
-| 41 | Regressions of the 0.3.0 final round: the 4H-SiC PiN template swept from −1200 V into forward bias (no false convergence), the 1N4148 template's sweep to −113 V with impact ionisation, the self-heating templates' device temperatures and the runaway, runs back from past breakdown (the PN Diode from a failed −25 V to −5 V) and from a snapback's high-current branch (to 0 V) | every point converged (41 and 58 points); J(+4 V) 2.708e5 A/cm² (−0.001 %), rising from 2.5 V; leakage at −1200 V 9e-9 A/cm²; T_dev 384.3, 319.1, 303.2, 388.5 K (the descriptions' values), runaway reported; −5 V and 0 V reached |
+| 41 | Regressions of the 0.3.0 final round: the 4H-SiC PiN template swept from −1200 V into forward bias (no false convergence), the 1N4148 template's sweep through its knee to −121 V with impact ionisation (0.3.2), the self-heating templates' device temperatures and the runaway, runs back from past breakdown (the PN Diode from a failed −25 V to −5 V) and from a snapback's high-current branch (to 0 V) | every point converged (41 and 58 points); J(+4 V) 2.708e5 A/cm² (−0.001 %), rising from 2.5 V; leakage at −1200 V 9e-9 A/cm²; T_dev 384.3, 319.1, 303.2, 388.5 K (the descriptions' values), runaway reported; −5 V and 0 V reached |
 | 42 | Fields, paths, implants (0.3.1): a p-n junction's peak field against the depletion approximation, the breakdown estimate from one solution, a straight path cut against the nodal values, implant dose with tilt, rotations and an anneal, a gate's shadow, the active limit, an open mask edge | −6.9 % (tol 25 %); 19.7 V (simulated 20.8 V); 2e-15 eV; dose within 0.7 %; 0.2 % of the dose in the shadow, 100 % beyond; 3e20 |
 | 43 | Strain, hot carriers, 65 nm (0.3.1): a SiGe film's biaxial stress, piezoresistance at 100 MPa, the damage law and V_th extraction, the 65 nm NMOS / PMOS numbers, halo, liner and eSiGe, the energy-capped substrate current | σxx −1.621 GPa (exact), μ within 0.003 %; V_th 0.36 V, 517 µA/µm, halo +0.32 V, liner +4.7 %, eSiGe +18 %; I_sub/I_D 4.6e-6 |
+| 44 | 0.3.2: the Lauritzen-Ma fit (τ and T_M back from a known diode's recovery), the snappy and soft PiN recovery templates and their fitted diodes, the LM2940 cell with Fermi-Dirac statistics on the Gummel loop, the C4D with thermionic-emission contacts (a net of contacts), a p+n diode's avalanche knee traced in its voltage sweep | τ, T_M exact; I_RM −22.18 A, S 0.68, τ 391 ns, T_M 42.6 ns; soft S 2.63; β 26.0; 9/9 points; 84/84 points, BV 51.84 V (integral 51.9 V) |
 
 ## Device templates
 
@@ -1503,8 +1528,8 @@ through that terminal. y is depth: the top surface is y = 0 in every template.
 | NPN / PNP BJT | Vertical BJT with p⁺ extrinsic base | V_BE 0.7, V_CE 2 V | Base (Gummel plot of all terminals) |
 | **Lateral PNP (bipolar IC)** | Junction-isolated lateral PNP (µA741-style): emitter and collector ring side by side in the n-epi, 2 µm lateral base, n⁺ buried layer against the parasitic vertical PNP | V_EB 0.7, collector −2 V, substrate −5 V | Emitter 0.3…0.8 V: β 40-50 falling to ~30 at high injection, substrate current ~2 % of I_C (~14 % without the buried layer) |
 | **SOI lateral NPN** | Symmetric lateral NPN in a 60 nm SOI film (IBM-style CMOS-compatible bipolar), 100 nm base contacted through a p⁺ poly extrinsic base | V_CE 1 V | V_BE 0.5…1.0 V: ideal collector current, β 16-17 |
-| NMOS / PMOS | 7 nm oxide MOSFETs, L = 320 nm, V_th ≈ 0.6 / −0.52 V; MLDA + Lombardi on | V_GS = V_DS = ±1.5 V | Drain 0…±3 V |
-| **CMOS Inverter (0.25um)** | Twin-well NMOS + PMOS with STI; gates on net `Vin`, drains on net `Out` | Vin 0 V, Out floating | Vin 0…2.5 V with Out floating: transfer curve, gain ≈ 21, V_M ≈ 1.06 V |
+| NMOS / PMOS | 7 nm oxide MOSFETs, L = 320 nm, V_th ≈ 0.6 / −0.52 V; MLDA + Lombardi on; since 0.3.2 an A/B variant built from implants (0.25 µm process: halo, LDD, spacers) | V_GS = V_DS = ±1.5 V | Drain 0…±3 V |
+| **CMOS Inverter (0.25um)** | Twin-well NMOS + PMOS with STI; gates on net `Vin`, drains on net `Out`; an A/B variant from implants (0.3.2) | Vin 0 V, Out floating | Vin 0…2.5 V with Out floating: transfer curve, gain ≈ 21, V_M ≈ 1.06 V |
 | **65nm NMOS / PMOS / CMOS inverter**, tensile-liner NMOS, eSiGe PMOS, strained inverter (0.3.1) | 65 nm planar CMOS from its process implants (halo, extensions, spacers, deep S/D, spike anneal), 1.9 nm SiON, L = 45 nm; strain from liners and SiGe (see *65 nm planar CMOS*) | V_G = V_D = ±1.2 V; inverters V_in = 0 | Transfer curve at V_D = ±1.2 V; inverters V_in 0…1.2 V, Out floating |
 | **FinFET (bulk tri-gate)** | 22 nm class: 10 nm fin, L_g 30 nm, 0.5 nm SiO2 + 2.5 nm HfO2, metal gate on three sides | V_G = V_D = 0.8 V | Gate 0…0.8 V: SS 67 mV/dec, I_on 48 µA/fin, I_on/I_off 3e6 |
 | **FinFET (tapered, rounded fin)** | The same FinFET with a tapered fin and rounded corners, on the triangular mesh | V_G = V_D = 0.8 V | Gate 0…0.8 V |
@@ -1521,7 +1546,7 @@ through that terminal. y is depth: the top surface is y = 0 in every template.
 | GaN HEMT | AlGaN/GaN polarisation 2DEG, Schottky gate | V_D 5 V | Drain 0…10 V |
 | n-JFET | 0.8 µm channel between tied p⁺ gates | V_GS −0.5, V_DS 3 V | Drain 0…5 V |
 | SiC / Si Trench MOS | Trench MOSFETs | on-state | Drain output curve |
-| RW: 1N4148, 1N5819 (Mo barrier, φB 0.68 eV), 1N4733A, C4D | Rectifiers, Schottky, Zener (tunnelling + avalanche: 5.12 V at 49 mA, +0.022 %/K), SiC JBS (ideal Schottky contacts) | 0 V | Reverse to rating … forward (1N4148: +1…−113 V, just below its avalanche knee) |
+| RW: 1N4148, 1N5819 (Mo barrier, φB 0.68 eV), 1N4733A, C4D | Rectifiers, Schottky, Zener (tunnelling + avalanche: 5.12 V at 49 mA, +0.022 %/K), SiC JBS (thermionic-emission Schottky contacts since 0.3.2) | 0 V | Reverse to rating … forward (1N4148: +1…−121 V through its avalanche knee, BV 115.9 V) |
 | RW: BPW34, Ge 1550 nm photodiodes | PIN photodiodes under 1 mW/cm² at 850 / 1550 nm (0.55 / 0.83 A/W) | reverse bias | Anode sweep |
 | RW: AlGaAs IR LED, PERC cell | DH emitter, thin-wafer PERC cell under AM1.5G (32.3 mA/cm², 0.60 V, 83 %, 15.9 %) | 0 V | Forward positive |
 | RW: BC547 | Small-signal NPN | V_BE 0.7, V_CE 3 V | Base |
@@ -1533,6 +1558,8 @@ through that terminal. y is depth: the top surface is y = 0 in every template.
 | RW: GaN RF HEMT 28 V, GaN HEMT 650 V (GS66508) | RF HEMT; e-mode p-GaN gate | V_D 28 / 1 V | Drain / gate |
 | RW: Thyristor 800 V (BT151) | 4-layer pnpn; latching near V_G ≈ 0.65 V | V_AK 2 V | Gate 0…1 V |
 | **Transient: Si PiN reverse recovery (t_rr)** | 600 V PiN diode (10 mm², τ = 1 µs), Sweep page in Transient mode: 10 A, then the source ramps to −300 V through 1.9 Ω | Source 20 V | Transient: I_RM −11.1 A, t_rr 615 ns, Q_rr 3.44 µC - see *Transient* |
+| **Transient: PiN recovery, snappy (40 µm drift) / soft (100 µm drift)** (0.3.2) | The 600 V class PiN (1e14, τ = 1 µs) with a thin drift that punches through at 300 V, or a thick one that keeps plasma at the cathode; 10 A, a 1 µs ramp to −300 V through 1.9 Ω and 100 nH (A/B twins) | Source 20 V | Snappy: I_RM −22 A, t_rr 257 ns, softness 0.68, fitted Lauritzen-Ma τ 391 ns, T_M 43 ns; soft: −20 A, 516 ns, S 2.6, τ 966 ns, T_M 324 ns |
+| **Circuit: double-pulse test, Si power MOSFET, soft-recovery diode** (0.3.2) | The MOSFET double-pulse test with its freewheeling diode as a Lauritzen-Ma model (τ 10 ns, T_M 5 ns: the plain diode's stored charge, leaving with a tail) | - | E_on 7.05 µJ, I_D peak 34.7 A (plain diode: 7.53 µJ, 40.7 A); A/B twin with the plain diode (~6 min) |
 | **Transient: Si PiN rectifier vs frequency** | The same diode on a ±100 V sine through 10 Ω | - | Transient (3 periods of 100 kHz): η = 0.894 |
 | **Transient: Si PiN half-wave rectifier with capacitor** | The same diode on a ±100 V, 100 kHz sine through 5 Ω into 5 µF ∥ 200 Ω, stabilized cycles | - | Stable after 15 cycles: V_load 79.0 V, ripple 0.92 V |
 | **Circuit: double-pulse test, PiN as the DUT** | The same diode in a circuit netlist: 400 V, 100 µH load, a switch with 1 µs ramps, 100 nH stray, RC snubber | - | ~9.5 A at the second turn-on: I_RM −42.7 A at 184 A/µs, t_rr 197 ns, Q_rr 4.3 µC - see *Circuit netlist* |
@@ -1747,24 +1774,18 @@ In short:
   (no dead space) multiplies too much in junctions thinner than ~50 nm, so a
   2-3 V Zener's temperature coefficient comes out near −0.03 %/K where real
   ones show −0.05 to −0.08 %/K.
-* **A fixed voltage at the avalanche knee does not converge**: the
-  generation is lagged in both solvers, so where the multiplication runs
-  away (M → ∞) they stall - a voltage step past the knee lands on the
-  space-charge-limited branch. Breakdown sweeps end a few volts below the
-  knee (the 1N4148 template) or drive a current (the PN Diode's `Trace
-  breakdown`).
-* **Metal contacts on SiC JBS diodes**: with thermionic emission and barrier
-  tunnelling on, the C4D template's reverse sweep stalls near −3.6 V, so the
-  template uses ideal Schottky contacts (to be fixed in 0.3.1).
+* **A fixed voltage inside the avalanche knee** is still ill-conditioned:
+  a sweep traces the knee with a current drive once it has jumped it (see
+  *Impact ionisation*), but a bias point (Run) asked for inside the knee
+  can fail - the red strip's `Trace breakdown` drives a current through it.
+  A sweep with a floating terminal is not traced.
 * **Currents near avalanche** are converged to their resolution floor; when
   the multiplied current is below ~1e-16 A per cell it can still move by a
   few per cent between solves (the floor in the results says by how much).
 * **Fermi-Dirac statistics are a switch (off by default); incomplete ionisation in 4H-SiC only.**
   Off, degenerate n++/p++ layers, GaAs above ~4e17 cm⁻³ and HEMT channels are
   approximate; on, the degeneracy is a factor of the densities of states (no band
-  non-parabolicity), double-counted in part with band-gap narrowing, and a large
-  degenerate device solved by the Gummel loop alone can stall (the LM2940 template
-  at ~40 mV). Incomplete ionisation (Solver page, on
+  non-parabolicity), double-counted in part with band-gap narrowing. Incomplete ionisation (Solver page, on
   by default) covers 4H-SiC (N on its two sites, Al) in steady state; there
   is no Mott transition, so n+/p+ SiC stays partly ionised. p-GaN (Mg) and
   the other materials are fully ionised (p-GaN is far too conductive).

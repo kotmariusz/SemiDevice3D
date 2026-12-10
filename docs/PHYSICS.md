@@ -304,7 +304,37 @@ flowchart LR
 * **Terminal currents** are the flux balance of each contact's nodes.
   They add up to zero over all terminals; each terminal reports the better
   resolved of its own flux and minus the sum of the others, with a
-  round-off resolution floor (currents below it are marked as noise).
+  round-off resolution floor (currents below it are marked as noise). A
+  solve has settled when no terminal current moves by more than its floor
+  between iterations. Contacts that share a net (the Schottky fingers and
+  p⁺ stripes of a JBS anode) are one terminal: since 0.3.2 each is judged
+  against the flux of its whole net - a finger carrying 1e-23 A next to
+  stripes that carry 1e-2 A jitters by 1e-26 A, which is nothing to the
+  terminal but failed against the finger's own flux (the C4D template's
+  stall at −3.6 V with thermionic-emission contacts).
+* **Fermi-Dirac statistics on the Gummel loop** (0.3.2): the degeneracy
+  factors follow the densities at every iteration, so in a large degenerate
+  device the potentials settle to round-off while the currents keep moving
+  by ~1e-12 of their flux - about the 4·r/V_T that the factors' own
+  rounding allows. When the potentials and densities have settled, an
+  intermediate continuation step is accepted on them, and the last step on
+  currents settled to that level (the LM2940 cell, which stalled at 40 mV,
+  now converges in 37 iterations).
+* **The avalanche knee** (0.3.2): near breakdown the current rises by
+  decades within a fraction of a volt, and a fixed voltage inside the knee
+  is so ill-conditioned that an iteration which lags the generation
+  stalls; worse, below the knee the leakage sits at the current's
+  resolution floor, so a lagged multiplication is accepted before it has
+  settled, and from such a state no step into the knee converges. A
+  voltage sweep with impact ionisation (or band-to-band tunnelling) on
+  therefore solves its steps towards breakdown with the generation's exact
+  derivatives in the Newton Jacobian, retries a failed point in smaller
+  steps, and once a point lands past the knee (over 100× the last good
+  current) traces the knee back down from there with a current drive -
+  a current source is well posed where a voltage source is not. A step
+  whose current falls is solved again with the generation lagged: with the
+  exact derivatives a point close to breakdown can accept a state that is
+  no solution (a tiny update no longer means a small residual).
 
 Each frame below is one converged solve of this loop: a 1-D silicon p-n
 junction (10¹⁷ cm⁻³ on both sides) with the anode stepped from −2 V to
@@ -572,9 +602,9 @@ parameter table and the Transient tab.
 ## 7. How it is checked
 
 `python3 validate.py` runs the core against closed-form theory and exact
-solutions: 439 checks in 42 sections (about 34 minutes on two cores);
-`--templates` adds section 9, every one of the 97 templates at its default
-bias: 536 checks. Each check prints its value, the reference and the
+solutions: 452 checks in 43 sections (about 34 minutes on two cores);
+`--templates` adds section 9, every one of the 100 templates at its default
+bias: 552 checks. Each check prints its value, the reference and the
 tolerance. Some of them:
 
 | Check | Agreement |

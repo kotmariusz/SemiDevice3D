@@ -1,4 +1,4 @@
-# SemiSim 3D — semiconductor device simulator (v0.3.1)
+# SemiSim 3D — semiconductor device simulator (v0.3.2)
 
 A 3-D drift-diffusion simulator for semiconductor devices with a desktop
 interface: build a device from blocks of material and doping, solve it, and
@@ -6,12 +6,12 @@ look at its bands, fields, current flow (flowlines, particles animated in
 the map and in 3-D)
 and I-V curves, extract MOSFET on-resistance and capacitances - and compare
 designs side by side, curves and a table of their parameters. A C core (OpenMP) does the numerics; the interface is
-Python/Tk. 97 ready-made devices are included: diodes, BJTs (among them
+Python/Tk. 100 ready-made devices are included: diodes, BJTs (among them
 comb-emitter power transistors, the lateral PNP of an LDO regulator, and
 small sections that show the Kirk effect, emitter current crowding, the
 Early effect, avalanche breakdown and snapback), MOSFETs, FinFETs, a CMOS inverter,
 JFETs, GaN HEMTs, Si and SiC power devices, solar cells, LEDs and
-photodiodes. New in 0.3.1: maps you can zoom with contour lines on all of them, the electric field on planes and each material's critical field, bands, field and current along a path you draw (straight or curved), a breakdown estimate from one solution; process implants (ion, energy, dose, a tilted beam in rotations shadowed by the gate, an anneal); strain from SiGe and stressed layers through an elastic solver (piezoresistive mobility, band shifts); hot carriers (the lucky-electron gate current and hot-carrier ageing); and six 65 nm planar CMOS templates built from their process, with a halo V_th roll-off grid. In 0.3.0: small-signal AC - the admittance matrix Y(f) at a
+photodiodes. New in 0.3.2: a soft-recovery (Lauritzen-Ma) diode for circuit netlists, fitted to any simulated recovery, with snappy and soft PiN templates and a double-pulse test; voltage sweeps that go through an avalanche knee (the knee traced by a current drive by itself, BV where the current is 100 times its leakage); real Schottky contact models on the SiC JBS template; Fermi-Dirac statistics on large Gummel-only devices; the agent judges AC and self-heated runs; the old 0.25 µm MOSFETs built from implants; a drawer that fits from 340 px. In 0.3.1: maps you can zoom with contour lines on all of them, the electric field on planes and each material's critical field, bands, field and current along a path you draw (straight or curved), a breakdown estimate from one solution; process implants (ion, energy, dose, a tilted beam in rotations shadowed by the gate, an anneal); strain from SiGe and stressed layers through an elastic solver (piezoresistive mobility, band shifts); hot carriers (the lucky-electron gate current and hot-carrier ageing); and six 65 nm planar CMOS templates built from their process, with a halo V_th roll-off grid. In 0.3.0: small-signal AC - the admittance matrix Y(f) at a
 bias point, f_T and f_max of a transistor, C(f) and G(f), with traps that
 answer at their own rates (admittance spectroscopy) - and high-frequency C-V
 (an MOS capacitor's inversion layer no longer follows at 1 MHz); Fermi-Dirac
@@ -57,7 +57,7 @@ lengths), comparison grids you build yourself (up to 6 × 6 devices side by
 side as field maps, curves and a table), results files, a light theme and
 adjustable plot colours. Since 0.2.5 it runs natively on Windows.
 
-> **v0.3.1 is an early public version and still a test version.** Its results
+> **v0.3.2 is an early public version and still a test version.** Its results
 > can be wrong - see [Status](#status).
 
 ![FinFET with a tapered, rounded fin on the triangular-prism mesh](docs/screenshots/finfet_structure.png)
@@ -234,7 +234,7 @@ maximise button). On a Mac, ⌘R runs and ⌘. stops.
 
 ## Status
 
-- The physics is checked against textbook theory (`validate.py`, 439
+- The physics is checked against textbook theory (`validate.py`, 452
   checks), not yet against measurements of real devices.
 - 0.3.1's process models are first versions: the implant range table is
   approximate (~15-20 %; type a profile by its peak and depth for exact

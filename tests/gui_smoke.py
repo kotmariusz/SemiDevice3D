@@ -746,6 +746,18 @@ try:
         app._hot_top.destroy(); pump(0.2)
     step("0.3.1 hot carriers: the lucky-electron gate current, a short ageing run", hot031)
 
+    def knee032():                       # 0.3.2: a voltage sweep through an avalanche knee, traced by current
+        app._load("Avalanche: Si p+n diode breakdown"); pump(0.4)
+        app._sweep(); wait(600)
+        R = (app.ivd or {}).get("R") or {}
+        assert int(R.get("traced", -1)) > 0 and all(R.get("conv", [])), (R.get("traced"), R.get("conv"))
+        assert not app.banner.winfo_ismapped(), app.ban_lbl.cget("text")
+        app.nb.select(app.ti); pump(0.5)
+        par = app.res_par.get("1.0", "end"); log = app.res_log.get("1.0", "end")
+        assert "knee traced by a current drive" in par and "BV = 51." in par, par[-600:]
+        assert "jumped the avalanche knee" in log, log[-400:]
+    step("0.3.2 an avalanche knee in a voltage sweep: traced by current, BV, no failed points", knee032)
+
     def buttons():
         b = app.b_run   # a toolbar button: disabled while busy, invokable when idle
         assert str(b.cget("state")) in ("normal", "active"), b.cget("state")

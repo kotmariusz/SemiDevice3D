@@ -1,5 +1,67 @@
 # Changelog
 
+## 0.3.2 (2026-12-10) - a soft-recovery diode; sweeps through the avalanche knee; real contacts on the SiC JBS; solver fixes
+
+- Soft-recovery diode in circuit netlists: `Dname a k model=lm tau= tm= [is= n= cj=]`
+  (Lauritzen and Ma 1991). The stored charge is split into q_E and q_M with an
+  internal node q_M/T_M, so the reverse-recovery current tails off with
+  τ T_M/(τ + T_M); its DC is the plain diode's. Every transient with a recovery
+  now also gives the Lauritzen-Ma diode that recovers like it (`lm_tau`,
+  `lm_tm`; `main.lm_fit` from I_F, di/dt, I_RM and the tail's decay), shown in
+  the Results log and in the agent's assessment (`compact.lm`). A netlist with
+  diodes and no device ports finds its operating point.
+- Templates (100 now): `Transient: PiN recovery, snappy (40 um drift)` (I_RM
+  −22 A, softness 0.68, fitted τ 391 ns, T_M 43 ns) and `... soft (100 um
+  drift)` (softness 2.6) as A/B twins; `Circuit: double-pulse test, Si power
+  MOSFET, soft-recovery diode` (E_on 7.05 µJ and a 34.7 A peak against 7.53 µJ
+  and 40.7 A with the plain diode of the same charge). `NMOS`, `PMOS` and
+  `CMOS Inverter (0.25um)` gain an A/B variant built from implants (halo, LDD,
+  spacers) by the 0.3.1 process tools.
+- Breakdown: a voltage sweep with impact ionisation or band-to-band
+  tunnelling on now goes through the avalanche knee. Steps towards breakdown
+  are solved with the generation's exact derivatives in the Newton Jacobian
+  (lagged, a leakage at the current floor let an unsettled multiplication
+  pass, and no step into the knee converged from it); a failed point is
+  solved again in smaller steps; once a point lands past the knee, the knee
+  is traced back down from there by a current drive and put in order before
+  it. The I-V tab reads BV where that current is 100 times its value before
+  the knee: the p+n template 51.8 V against the ionisation integral's 51.9 V
+  (it used to stop with failed points and extrapolate ~52 V); the 1N4148
+  template now sweeps to −121 V, 82 points all converged, BV 115.9 V (the 1-D
+  integral: 116 V). The red strip's `Trace breakdown` starts its current at
+  300 resolution floors at least (from round-off level a current drive cannot
+  follow its own current).
+- Contacts that share a net are judged settled against the net's flux, not
+  each its own: the C4D template's Schottky fingers (1e-23 A each next to
+  1e-2 A on the p⁺ stripes) stalled the reverse sweep at −3.6 V with
+  thermionic emission and barrier tunnelling on. The C4D template now uses
+  those real contact models: −1400 to +2 V, 33 of 33 points (about 40 minutes
+  on 4 cores), 1020 A/cm² at +2 V, ideality 1.01.
+- Fermi-Dirac statistics on the Gummel loop: in a large degenerate device the
+  potentials settled while the currents kept moving at the factors' rounding
+  (~1e-12 of the flux); such steps are now accepted. The LM2940 template with
+  Fermi-Dirac on converges (it stalled at 40 mV): the bias point in 37
+  iterations, the dropout sweep 21 of 21.
+- Agent: `assess` on an `ac` folder (f_T against g_m/2πC_in and against the
+  transit limit, g_m/I against q/kT, C_in against C_ox·A, f_max, a one-port's
+  conductance and diffusion capacitance) and on a self-heated bias point
+  (settling or runaway, the energy balance, the thermal loop gain, R_th
+  against the sinks, T_max against the material's rating). `ac` writes
+  device.json. `run` reports `sweep.traced_points`; results carry `idrv`.
+- The drawer fits its width from 340 px: button grids of regions, implants,
+  layers, contacts and defects flow into as many columns as fit, the implant
+  form has at most three fields a row, the mesh and strain rows wrap.
+- The rectangular-mesh failure of a shaped planar MOSFET reported on 0.3.1
+  did not show here (all 22 MOSFET templates run and sweep on the box mesh);
+  it waits for the device file.
+- validate.py: section 44 (13 checks: the Lauritzen-Ma fit, the two PiN
+  recovery templates and their fitted diodes, the LM2940 with Fermi-Dirac, the
+  C4D's contact net, a p+n diode's knee and BV); sections 27 and 40 compare two
+  solve paths to 1e-7 / 1e-6 instead of 1e-9 / 1e-8 (another CPU's round-off);
+  section 41 follows the 1N4148 through its knee. 452 checks (552 with the
+  templates). tests/check_release.py runs sections 27, 40-44 and reports the
+  1N4148's BV; tests/gui_smoke.py has a 0.3.2 step (the knee in the GUI).
+
 ## 0.3.1 (2026-12-09) - plots you can zoom; fields on planes and along paths; process implants, strain and hot carriers; 65 nm planar CMOS
 
 - Plots: the face-contact bars on the maps stay inside the plot after a zoom

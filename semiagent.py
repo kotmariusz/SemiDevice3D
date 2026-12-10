@@ -2485,12 +2485,15 @@ def analyse_sweep(t, d, R, info, groups, S=None):
         # current density at the end of the sweep
         if Ar > 0 and cv.any():
             j = int(np.where(cv)[0][-1]); ex["J_end_A_cm2"] = float(Io[j] / Ar)
-    # current drive / load line: snapback
-    if info.get("drive") in ("current", "load line", "arc length") and len(R.get("V", [])):
-        cvv = np.asarray(R["conv"], bool); Vv = np.asarray(R["V"], float); grp = M.group_of(t["cons"], info["tkey"])
+    # current drive / load line (or a voltage sweep traced on by a current drive past its knee): snapback
+    tr = int(R.get("traced", -1)) if info.get("drive") in (None, "voltage") else -1
+    if (info.get("drive") in ("current", "load line", "arc length") or tr >= 0) and len(R.get("V", [])):
+        cvv = np.asarray(R["conv"], bool).copy(); Vv = np.asarray(R["V"], float); grp = M.group_of(t["cons"], info["tkey"])
+        if tr >= 0:
+            cvv &= np.asarray(R["idrv"], bool)
         It = np.asarray(R["I"], float)[:, grp].sum(axis=1); Ft = np.abs(np.asarray(R["F"], float)[:, grp]).sum(axis=1)
         sb = M.snapback_points(Vv[cvv], It[cvv], floor=Ft[cvv])
-        ex["drive"] = info["drive"]
+        ex["drive"] = info["drive"] if tr < 0 else f"voltage; the knee from {Vv[tr]:.4g} V by current"
         if sb:
             ex["snapback"] = sb
     # C-V
@@ -2645,8 +2648,13 @@ def run_device(spec, out=None, sweep=True, point=True, amr=False, threads=None, 
         else:
             log(f"sweep {tkey}: {Vs:g} → {Ve:g} V, {Np} points"
                 f"{(' with C-V' + (' at ' + M.fmt_si(capd['f'], 'Hz') if capd.get('f') else '')) if capd else ''} ...")
+            bd = bool(models & (M.M_II | M.M_BTB))
             R = M.run_sweep(cons, tgt, Vs, Ve, Np, flt, None, on_point=on_point, vapp=vapp, refine=True,
-                            max_fail=2 if models & (M.M_II | M.M_BTB) else 0, cap=capd)
+                            max_fail=2 if bd else 0, cap=capd, trace=bd)
+            tr = int(R.get("traced", -1))
+            if tr >= 0:
+                log(f"sweep {tkey}: jumped the avalanche knee near {float(R['V'][tr]):.4g} V; traced it with a current "
+                    f"drive ({int(np.sum(R['idrv']))} points)")
         dt = time.time() - t0
         A = [M.api_conA(c) for c in range(nc)]
         info = dict(tkey=tkey, fkey=fkey if flt else None, okey=sw.get("out") or "auto", bv=float(sw.get("bv", 0.) or 0.),
@@ -2656,7 +2664,9 @@ def run_device(spec, out=None, sweep=True, point=True, amr=False, threads=None, 
         met = analyse_sweep(t, d, R, info, groups, S)
         cvf = np.asarray(R["conv"], bool)
         fails = [float(v) for v, c in zip(R["V"], cvf) if not c]
+        trk = int(R.get("traced", -1)) if drive == "voltage" else -1
         P["sweep"] = dict(terminal=tkey, drive=drive, Vs=Vs, Ve=Ve, points=int(len(R["V"])), converged=int(cvf.sum()),
+                          traced_points=(int(np.sum(R["idrv"])) if trk >= 0 else 0),
                           failed_at_V=fails, stopped_early_at=(None if R.get("stop_fail") != R.get("stop_fail") else
                                                                float(R["stop_fail"])), seconds=dt,
                           peak_field=[dict(V=v, Emax_MVcm=e, at_nm=p, Gii_log10=g) for v, e, p, g in keep["peaks"]])

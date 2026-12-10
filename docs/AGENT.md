@@ -303,6 +303,29 @@ their theory comparison and caveats, and never changes the program's source.
 - The six `65nm …` templates and the halo grid (`data/comparisons/halo_vth_rolloff_65nm.json`,
   results included; `grid-run` recomputes it).
 
+## New in 0.3.2: recovery, the knee, AC and self-heating assessed
+
+- Netlists take a soft-recovery diode, `D1 a k model=lm tau=391n tm=43n [is= n= cj=]`
+  (Lauritzen-Ma: its DC is the plain diode's; the stored charge leaves with a tail). Every
+  transient's metrics with a recovery carry `lm_tau`, `lm_tm` (s): the Lauritzen-Ma diode that
+  recovers like the simulated one (`main.lm_fit(IF, didt, IRM, tau_rr)`), and `assess` notes it
+  (`compact.lm`). Templates: `Transient: PiN recovery, snappy (40 um drift)`, `... soft (100 um
+  drift)`, `Circuit: double-pulse test, Si power MOSFET, soft-recovery diode`.
+- `run` with impact ionisation or band-to-band tunnelling on goes through an avalanche knee: steps
+  towards breakdown are solved with the generation coupled into Newton, a failed point again in
+  smaller steps, and a knee the sweep jumped is traced back down by a current drive.
+  `params.json`: `sweep.traced_points`; the arrays in `results.npz` carry `idrv` (True at the
+  current-driven points) and `traced` (the first one's index); `metrics.BV_how` says "the knee
+  traced by a current drive" when BV comes from those points (the current 100 x its value before
+  the knee), and `metrics.extras.drive` names the drive.
+- `assess` on an `ac` folder: `ac.dc`, `ac.solve`, `ac.fT_qs` (f_T against g_m / 2 pi C_in),
+  `ac.gm_limit` (g_m V_T / I <= 1), `ac.fT_transit` (against v_sat / 2 pi L), `ac.Cox`, `ac.fmax`,
+  one-ports `ac.G_limit`, `ac.Cdiff`. On a self-heated bias point: `selfheat.settle`,
+  `selfheat.runaway`, `selfheat.energy` (heat = sum V I = heat into the sinks), `selfheat.gain`,
+  `selfheat.Rth`, `selfheat.Tmax` (against the material's usual rating), `selfheat.power`.
+- `NMOS`, `PMOS` and `CMOS Inverter (0.25um)` have a variant built from implants (halo, LDD,
+  spacers): `show` lists it.
+
 ## For developers
 
 `semiagent.py` uses only GUI-independent functions of `main.py` (`template_device_json`,

@@ -3112,8 +3112,8 @@ def s40_self_heating():
 
 def s41_final_round():
     print("41. Regressions of the 0.3.0 final round: a 4H-SiC PiN swept from blocking into forward bias (no false "
-          "convergence), the 1N4148 sweep below its breakdown knee, the self-heating templates' numbers, steps back from "
-          "breakdown")
+          "convergence), the 1N4148 sweep through its breakdown knee (0.3.2), the self-heating templates' numbers, steps "
+          "back from breakdown")
     import tempfile, csv, io, contextlib
     import semiagent as A
     tmp = tempfile.mkdtemp(prefix="semisim_final_")
@@ -3138,8 +3138,8 @@ def s41_final_round():
           1, 0, "abs")
     check(41, "... the blocking current at -1200 V stays below 1 uA/cm2", abs(c[0][1]), 0., 1e-6, "range")
     t = time.time(); P, out = run("RW: Si diode 100V (1N4148)"); c = curve(out, "J Anode (A/cm2)")
-    check(41, "1N4148 template, +1 V to -113 V with impact ionisation: every point converged", sum(x[2] for x in c),
-          len(c), 0, "abs", f"[{time.time() - t:.0f} s]")
+    check(41, "1N4148 template, +1 V to -121 V with impact ionisation (0.3.2: the knee traced by current): every "
+          "point converged", sum(x[2] for x in c), len(c), 0, "abs", f"({len(c)} points) [{time.time() - t:.0f} s]")
     for name, lo, hi in [("Self-heating: Si power MOSFET on-state (IRLZ44N)", 380., 388.),
                          ("Self-heating: Si PiN diode at high forward current", 317., 321.),
                          ("Self-heating: NPN at fixed V_BE, good heat sink", 302.7, 303.7),
@@ -3300,6 +3300,79 @@ def s43_strain_hot_65nm():
     check(43, "... and the gate current far below it (I_g / I_sub < 1e-4)", h["Ig"] / h["Isub"], 0., 1e-4, "range")
     print(f"   [{time.time() - t:.0f} s]")
 
+def s44_recovery_contacts_fd_trace():
+    print("44. 0.3.2: the soft-recovery (Lauritzen-Ma) diode fitted to the PiN recovery templates, Schottky and ohmic "
+          "contacts in one net (the C4D with thermionic emission), Fermi-Dirac in the Gummel loop (the LM2940), the "
+          "avalanche knee in a voltage sweep (a p+n diode: the generation coupled into Newton, the knee traced by a "
+          "current drive)")
+    import tempfile, io, contextlib
+    import semiagent as A
+    tmp = tempfile.mkdtemp(prefix="semisim_032_")
+    t = time.time()
+    # (1) lm_fit: tau and T_M back from the recovery of a known Lauritzen-Ma diode (tau 1 us, T_M 200 ns, 10 A at
+    # 100 A/us): I_RM = q_M(t_s)/T_M at t_s = (I_F + I_RM)/a and the tail tau T_M/(tau + T_M)
+    tau, tm, IF, a = 1e-6, 2e-7, 10., 1e8
+    def g(x):
+        ts = (IF + x) / a
+        return (tau * (IF - a * ts) + a * tau * tau * (-np.expm1(-ts / tau))) / tm - x
+    lo, hi = 1e-9 * IF, 100. * IF
+    for _ in range(200):
+        mid = 0.5 * (lo + hi)
+        if g(mid) > 0: lo = mid
+        else: hi = mid
+    IRM = 0.5 * (lo + hi)
+    f = M.lm_fit(IF, a, abs(IRM), tau * tm / (tau + tm))
+    check(44, "lm_fit: tau of a known Lauritzen-Ma diode back from its I_RM and tail", f["tau"] if f else 0., tau, 1e-6,
+          "rel", f"(I_RM {abs(IRM):.4g} A)")
+    check(44, "... and T_M", f["tm"] if f else 0., tm, 1e-6, "rel")
+
+    def tr(name):
+        with contextlib.redirect_stdout(io.StringIO()):
+            P = A.transient(name, out=os.path.join(tmp, name[-6:-1].replace(" ", "_")), plot=False)
+        return P["transient"]["metrics"]
+    t = time.time(); m = tr("Transient: PiN recovery, snappy (40 um drift)")
+    check(44, "snappy PiN (40 um drift, 10 A, -145 A/us): I_RM (A) as its description", m.get("IRM", 0.), -22.2, 0.03,
+          "rel", f"[{time.time() - t:.0f} s]")
+    check(44, "... softness (t_b / t_a) below 1: a snap", m.get("S", 9.), 0.55, 0.8, "range")
+    check(44, "... the fitted Lauritzen-Ma tau (ns)", m.get("lm_tau", 0.) * 1e9, 391., 0.05, "rel")
+    check(44, "... and T_M (ns)", m.get("lm_tm", 0.) * 1e9, 43., 0.10, "rel")
+    t = time.time(); m = tr("Transient: PiN recovery, soft (100 um drift)")
+    check(44, "soft PiN (100 um drift): softness above 1.5 (the plasma lasts to the end)", m.get("S", 0.), 1.5, 4.,
+          "range", f"[{time.time() - t:.0f} s]")
+    # (2) Fermi-Dirac in the Gummel loop: the LM2940 cell (triangular mesh, so no coupled Newton) stalled at ~40 mV
+    t = time.time()
+    d, _ = A.load_device("RW: Si lateral PNP LDO 1A (LM2940)"); d["solver"]["fermi_dirac"] = True
+    with contextlib.redirect_stdout(io.StringIO()):
+        P = A.run_device(d, out=os.path.join(tmp, "lm2940_fd"), sweep=False, plot=False)
+    b = P["bias_point"]; It = {x["terminal"]: x["I_A"] for x in b["terminals"]}
+    check(44, "LM2940 cell with Fermi-Dirac statistics: the bias point converges (the Gummel loop alone)",
+          float(bool(b["converged"])), 1, 0, "abs", f"[{time.time() - t:.0f} s]")
+    check(44, "... beta = I_C / I_B as without them (~26)", abs(It["Collector"] / It["Base"]), 22., 30., "range")
+    # (3) contacts that share a net: the C4D's Schottky fingers carry ~1e-23 A each in reverse, against 1e-2 of the
+    # anode's flux; each judged against its own flux, their round-off failed the settled-current test (-3.6 V stall)
+    t = time.time(); tp = M.TEMPLATES["RW: SiC JBS 1200V (C4D)"](); mo = tp["models"] | M.M_TE | M.M_SBT
+    M.setup_device(tp, models=mo); cons = tp["cons"]
+    an = [k for k, c in enumerate(cons) if getattr(c, "net", "") == "Anode"]
+    R = M.run_sweep(cons, an, 0., -8., 9, vapp=[c.V for c in cons], refine=False)
+    check(44, "C4D with thermionic emission and barrier tunnelling: 0 to -8 V, every point converged",
+          float(np.sum(R["conv"])), 9, 0, "abs", f"[{time.time() - t:.0f} s]")
+    # (4) the avalanche knee: the p+ (1e19) / n (1e16) diode swept into breakdown with the GUI's and the agent's
+    # settings (max_fail 2, trace): the generation coupled into Newton on steps towards breakdown, the knee traced
+    # back down by a current drive; BV where the current is 100 x its leakage, against the ionisation integral
+    t = time.time(); tp = M.TEMPLATES["Avalanche: Si p+n diode breakdown"](); cons = tp["cons"]
+    M.setup_device(tp, models=tp["models"]); M.run_point(cons, [], None, [0. for _ in cons])
+    R = M.run_sweep(cons, [0], 0., -56., 57, vapp=[0. for _ in cons], max_fail=2, trace=True)
+    A_ = M.api_conA(0) * 1e4; J = np.abs(np.asarray(R["I"])[:, 0]) / A_; F = np.abs(np.asarray(R["F"])[:, 0]) / A_
+    bv, how = M.avalanche_bv(R["V"], J, R["conv"], floor=F, knee=R["idrv"])
+    check(44, "p+n diode (1e16) into avalanche: every point converged, the knee traced by current",
+          float(R["conv"].all() and R["traced"] > 0), 1, 0, "abs",
+          f"({len(R['V'])} points, {int(np.sum(R['idrv']))} traced) [{time.time() - t:.0f} s]")
+    check(44, "... BV (the current 100 x its leakage) against the ionisation integral's 51.9 V", abs(bv or 0.), 51.9,
+          0.01, "rel", f"({how})")
+    check(44, "... the traced current rises at every point (one branch, no false states)",
+          float(np.all(np.diff(J[np.asarray(R["idrv"], bool)]) > 0)), 1, 0, "abs")
+
+
 SECTIONS = {1: s1_equilibrium, 2: s2_reverse, 3: s3_forward, 4: s4_sic_blocking, 5: s5_hetero,
             6: s6_mos, 7: s7_nmos, 8: s8_bjt, 9: s9_templates, 10: s10_cmos_finfet,
             11: s11_tunnelling, 12: s12_mlda_lombardi, 13: s13_prism_mesh, 14: s14_metal_contacts,
@@ -3310,7 +3383,8 @@ SECTIONS = {1: s1_equilibrium, 2: s2_reverse, 3: s3_forward, 4: s4_sic_blocking,
             27: s27_newton, 28: s28_bjt_design, 29: s29_circuits, 30: s30_switching, 31: s31_netlist_cycles,
             32: s32_tune_calibrate, 33: s33_btbt, 34: s34_light, 35: s35_weighted_currents,
             36: s36_trap_dynamics, 37: s37_current_drive, 38: s38_small_signal_ac, 39: s39_fermi_dirac, 40: s40_self_heating,
-            41: s41_final_round, 42: s42_fields_implants, 43: s43_strain_hot_65nm}
+            41: s41_final_round, 42: s42_fields_implants, 43: s43_strain_hot_65nm,
+            44: s44_recovery_contacts_fd_trace}
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -3320,7 +3394,7 @@ if __name__ == "__main__":
                     help="only the first checks of every section (a smoke test of the physics, a few minutes)")
     a = ap.parse_args()
     QUICK = 2 if a.quick else 0
-    sel = [int(s) for s in a.only.split(",") if s.strip()] or [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43] + ([9] if a.templates else [])
+    sel = [int(s) for s in a.only.split(",") if s.strip()] or [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44] + ([9] if a.templates else [])
     T0 = time.time(); times = []
     for s in sel:
         t = time.time()
