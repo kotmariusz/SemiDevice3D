@@ -1391,6 +1391,7 @@ def T_nmos():
     Expect: 122 uA/um at V_G = V_D = 1.5 V; V_A = 13 V. A transfer sweep gives V_th = 0.59 V (V_D =
     0.05 V, max g_m), SS = 84 mV/dec (theory 60 (1 + C_dep/C_ox) = 80), 1.3e-13 A/um off at V_D = 1.5 V
     (I_on/I_off 9e8) and a DIBL of 19 mV/V (constant-current V_th).
+    Variants: A/B built from implants (halo, LDD, spacers): V_th 0.63 V, 100 uA/um (LDD resistance).
     Try: Sweep = Gate, 0 to 1.5 V, for the transfer curve; Solver page: Lombardi off (~30 % more
     current) or quantum confinement off (V_th ~25 mV lower).
     Limits: drift-diffusion with velocity saturation (no ballistic or hot-carrier transport); currents
@@ -1430,6 +1431,7 @@ def T_pmos():
     Expect: 58 uA/um at V_G = V_D = -1.5 V, 48 % of the NMOS: holes lose about half of their bulk
     mobility to the surface; V_A = 10 V. A transfer sweep gives V_th = -0.52 V (V_D = -0.05 V, max g_m)
     and SS = 84 mV/dec.
+    Variants: A/B built from implants (halo, LDD, spacers): |V_th| 0.53 V, 59 uA/um.
     Try: Sweep = Gate, 0 to -1.5 V, for the transfer curve; Solver page: Lombardi off and compare the
     PMOS/NMOS current ratio.
     Limits: drift-diffusion with velocity saturation; currents per 200 nm-deep cell (A/um = I / 0.2).
@@ -3244,6 +3246,11 @@ Rg    gd g   3.4
 device Gate=g Drain=d Source=0
 """
 
+# 0.3.2: the same test with a Lauritzen-Ma freewheeling diode holding the same stored charge
+# (tau I_F = tt I_F = 200 nC at 20 A) - the recovery then has a tail instead of a snap
+NL_DPT_MOS_LM=NL_DPT_MOS.replace("Dfw   sw dc  is=1e-9 n=1.5 rs=5m cj=300p tt=10n   ; the freewheeling diode (compact)",
+    "Dfw   sw dc  model=lm tau=10n tm=5n is=1e-9 n=1.5 rs=5m cj=300p   ; the freewheeling diode (Lauritzen-Ma)")
+assert NL_DPT_MOS_LM!=NL_DPT_MOS
 def _mos_switch_tpl(netlist,t_end,desc):
     """The IRLZ44N-like cell as a 4.6 mm^2 die (R_DS(on) ~25 mOhm at 5 V),
     its gates and sources joined, in a circuit netlist."""
@@ -3415,6 +3422,75 @@ def T_tr_pin_switching():
              desc="Time domain: reverse recovery of a Si PiN diode (600 V, 10 mm², τ = 1 µs): 10 A, then the "
                   "source ramps to −300 V (−50 A/µs) - t_rr, Q_rr, I_RM")
     return t
+def _tr_pin_drift(drift_um):
+    """The 600 V class PiN of the recovery templates with another n- drift
+    thickness (um, 1e14 cm-3, lifetime 1 us), turned off by a 1 us ramp to
+    -300 V through 1.9 Ohm and 100 nH of stray inductance (~-140 A/us)."""
+    t=_tr_pin(1e-6); Lx,Lz=t["Lx"],t["Lz"]; Ly=(10.+drift_um)*1000.
+    t.update(Ly=Ly,regs=[Reg("Si",0,0,0,Lx,Ly,Lz,"n",1e14,"n- drift"),Reg("Si",0,0,0,Lx,5000.,Lz,"p",1e19,"p+ anode"),
+                         Reg("Si",0,Ly-5000.,0,Lx,Ly,Lz,"n",1e19,"n+ cathode")],dense_y=[5000.,Ly-5000.],
+             run="transient",tran=dict(tgt="Anode",wave=dict(kind="step",v0=20.,v1=-300.,td=2e-7,tr=1e-6),
+                                       circ=dict(kind="RL",R=1.9,L=1e-7),t_end=3e-6,rtol=1e-3))
+    return t
+def T_tr_pin_snappy():
+    """Transient: PiN recovery, snappy - a thin drift that punches through: the current snaps off.
+
+    Device: the 600 V class PiN with a 40 um n- drift (1e14, lifetime 1 us), 10 A forward, then a 1 us
+    ramp to -300 V through 1.9 Ohm and 100 nH: the current falls at ~-145 A/us.
+    Run: Run starts the transient (seconds: 1-D).
+    Look at: Transient (I_RM, t_rr, Q_rr in the title; the softness and the fitted Lauritzen-Ma
+    diode in the Results log), the time slider with 3D Slicer log10(p) (the plasma runs out).
+    Expect: I_RM = -22 A, t_rr = 257 ns, softness 0.68, Q_rr = 3.1 uC; the Lauritzen-Ma fit tau =
+    391 ns, T_M = 43 ns (a short tail).
+    Variants: A/B with the soft 100 um drift (S = 2.6).
+    Try: Sweep page: L = 1 uH (the snap kicks the voltage beyond the supply; impact ionisation is off);
+    the fitted diode in a netlist: D1 a k model=lm tau=391n tm=43n.
+    Limits: impact ionisation off, so nothing clamps an overshoot; isothermal; 1-D.
+    Sources: Lutz et al. 2018; Lauritzen and Ma 1991; IEC 60747-2."""
+    t=_tr_pin_drift(40.)
+    t["desc"]=("Time domain: a snappy PiN recovery - 40 µm drift (punches through at 300 V), 10 A, -145 A/µs: "
+               "softness 0.68 and the fitted Lauritzen-Ma diode")
+    return t
+def T_tr_pin_soft():
+    """Transient: PiN recovery, soft - a thick drift keeps plasma to the end: the current tails off.
+
+    Device: the 600 V class PiN with a 100 um n- drift (1e14, lifetime 1 us): at -300 V the depletion
+    layer reaches only ~60 um, so stored plasma stays at the cathode side. Same circuit as the
+    snappy template: 10 A, then a 1 us ramp to -300 V through 1.9 Ohm and 100 nH.
+    Run: Run starts the transient (seconds: 1-D).
+    Look at: Transient (the recovery and its tail), the Results log (softness, the fitted
+    Lauritzen-Ma diode), the time slider with 3D Slicer log10(p).
+    Expect: I_RM = -20 A, t_rr = 516 ns, softness 2.6, Q_rr = 5.1 uC; the Lauritzen-Ma fit tau =
+    966 ns, T_M = 324 ns. The price of softness: more stored charge and a higher forward drop (0.88 V
+    against 0.83 V at 10 A).
+    Variants: A/B with the snappy 40 um drift.
+    Try: Solver page: SRH lifetime 3e-7 s (less charge, still soft); the fitted diode in a
+    netlist (Circuit: double-pulse test, Si power MOSFET, soft-recovery diode).
+    Limits: isothermal; 1-D; no edge termination.
+    Sources: Lutz et al. 2018; Lauritzen and Ma 1991; IEC 60747-2."""
+    t=_tr_pin_drift(100.)
+    t["desc"]=("Time domain: a soft PiN recovery - 100 µm drift (stored plasma stays at the cathode), 10 A, -137 A/µs: "
+               "softness 2.6 and the fitted Lauritzen-Ma diode")
+    return t
+def T_nl_dpt_mos_lm():
+    """Circuit: the MOSFET double-pulse test with a soft-recovery (Lauritzen-Ma) freewheeling diode.
+
+    Device: the double-pulse test of the IRLZ44N class cell (28 V, 20 A, 10 Ohm gate resistor, 5 nH
+    stray loop inductance, RC snubbers) with the freewheeling diode as a Lauritzen-Ma model: tau 10
+    ns, T_M 5 ns - the same stored charge (200 nC at 20 A) as the plain compact diode (tt 10 ns), but
+    the charge leaves with a tail instead of at once.
+    Run: Run starts with the current in the MOSFET: turn-off at 20 ns, turn-on at 100 ns. About 6
+    minutes.
+    Look at: Transient (the E_on window and the diode's current, Dfw, in the circuit's currents).
+    Expect: E_on 7.05 uJ and an I_D peak of 34.7 A at the turn-on, against 7.53 uJ and 40.7 A with the
+    plain diode: the same charge leaves over a tail, so the recovery peak is 6 A lower; E_off 7.7 uJ.
+    Variants: A/B with the plain compact diode (tt = 10 ns).
+    Try: tau=30n (a slower diode: more E_on); tm=1n (snappier) or tm=20n (softer).
+    Limits: as the double-pulse template; the diode is a compact model (no voltage overshoot from its
+    own physics, no avalanche).
+    Sources: Lauritzen and Ma 1991; Baliga 2019; Lutz et al. 2018."""
+    return _mos_switch_tpl(NL_DPT_MOS_LM,200e-9,"Circuit: double-pulse test - the Si power MOSFET with a soft-recovery "
+                           "(Lauritzen-Ma) freewheeling diode: E_on with a recovery tail (~6 min)")
 def T_tr_pin_smoothing():
     """Transient: a half-wave rectifier with a smoothing capacitor, run to its stabilized cycle.
 
@@ -4106,6 +4182,7 @@ def T_cmos_inverter():
     Expect: V_M = 1.07 V, a peak gain of ~22 and a short-circuit peak of 15 uA per cell at
     V_in = 1.09 V. V_th = +0.54 / -0.54 V; with equal widths the pull-up is weaker (holes' surface
     mobility ~1/2.5 of electrons'), so V_M sits below V_DD/2.
+    Variants: A/B built from implants (halo, LDD, spacers): V_M 1.11 V, gain ~21.
     Try: Regions page: n-well 2e17 (a smaller PMOS |V_th| moves V_M towards V_DD/2).
     Limits: an unloaded output (no load capacitance, so no delays); a sweep takes 1-3 minutes.
     Sources: Taur and Ning 2009; Lombardi et al. 1988."""
@@ -5260,7 +5337,20 @@ IMP65 = {"n": [("B", 7., 4e13, 30., 4, "off", "halo B 7 keV 4e13 30° ×4"),
                ("BF2", 2., 1e15, 0., 1, "off", "extension BF2 2 keV 1e15"),
                ("B", 2., 3e15, 0., 1, "sp", "deep S/D B 2 keV 3e15")]}
 
-def _imp65(pol, x0g, x1g, win=(0., 1e9), halo=True, p=N65, tag=""):
+# 0.3.2: the 0.25 um generation's process for the old NMOS/PMOS/CMOS templates' variants built
+# from implants (7 nm gate oxide, 200 nm poly, 15 nm offset and 70 nm spacers; one RTA)
+N025 = dict(L=320., sd=130., h=200., tox=7., Ly=400., well=3e17, VDD=1.5, T_ann=1000., t_ann=10.,
+            off_n=5., sp_n=70., off_p=5., sp_p=70.)
+# ... and its inverter: the old 'CMOS Inverter (0.25um)' template's L, oxide, wells and supply
+N025I = dict(N025, L=250., tox=5., well=5e17, VDD=2.5, sti=350., sti_d=300., Ly_inv=1000., well_d=800., name="0.25 um")
+IMP025 = {"n": [("B", 25., 1.5e13, 30., 4, "off", "halo B 25 keV 1.5e13 30° ×4"),
+                ("As", 15., 4e14, 0., 1, "off", "LDD As 15 keV 4e14"),
+                ("As", 40., 3e15, 0., 1, "sp", "deep S/D As 40 keV 3e15")],
+          "p": [("As", 80., 1.5e13, 30., 4, "off", "halo As 80 keV 1.5e13 30° ×4"),
+                ("BF2", 15., 4e14, 0., 1, "off", "LDD BF2 15 keV 4e14"),
+                ("BF2", 30., 3e15, 0., 1, "sp", "deep S/D BF2 30 keV 3e15")]}
+
+def _imp65(pol, x0g, x1g, win=(0., 1e9), halo=True, p=N65, tag="", tab=None):
     """The implant sequence of a 65 nm transistor whose gate runs x0g..x1g
     (nm), through the window win (x): halo (tilted 30°, four rotations,
     shadowed by the gate stack), source/drain extension (offset spacer),
@@ -5268,7 +5358,7 @@ def _imp65(pol, x0g, x1g, win=(0., 1e9), halo=True, p=N65, tag=""):
     off, sp, h = p["off_" + pol], p["sp_" + pol], p["h"]
     mk = dict(off=[(x0g - off, x1g + off, 0., 1e9, h)], sp=[(x0g - sp, x1g + sp, 0., 1e9, h)])
     out = []
-    for spc, E, D, tilt, nr, m, lbl in IMP65[pol]:
+    for spc, E, D, tilt, nr, m, lbl in (tab or IMP65)[pol]:
         if not halo and lbl.startswith("halo"):
             continue
         out.append(Implant(face="y0", a0=win[0], a1=win[1], species=spc, energy=E, dose=D, tilt=tilt, rot=0.,
@@ -5325,19 +5415,40 @@ def _mos65(pol="n", halo=True, sige=0., liner=0., L=None, p=N65, well=None, vd=N
         t["strain"] = dict(on=True, typed=None)
     return t
 
-def _inv65(strain=False, p=N65):
-    """A 65 nm CMOS inverter in one section: NMOS | STI | PMOS + n-well tap."""
+def _mos025(pol="n", halo=True, well=None):
+    """The old 320 nm NMOS/PMOS templates' transistor built from its process
+    (0.25 um generation): halo, LDD, spacers, deep source/drain, one RTA; a
+    2-D section 200 nm deep with the bulk contact at the bottom."""
+    p = N025; L, sd, sp = p["L"], p["sd"], p["sp_" + pol]
+    x0g = sd + sp; x1g = x0g + L; Lx = x1g + sp + sd; Ly, Lz = p["Ly"], 200.
+    sub = "p" if pol == "n" else "n"; sg = 1. if pol == "n" else -1.; V = sg * p["VDD"]
+    regs = [Reg("Si", 0, 0, 0, Lx, Ly, Lz, sub, p["well"] if well is None else well, f"{sub}-well")]
+    cons = [con_part(2, 0., (sd - 20.) / Lx, 0., 1., 0, 0., "Source"),
+            con_part(2, (Lx - sd + 20.) / Lx, 1., 0., 1., 0, V, "Drain"),
+            con_part(2, x0g / Lx, x1g / Lx, 0., 1., 2, V, "Gate " + ("(n+ poly)" if pol == "n" else "(p+ poly)"),
+                     4.1 if pol == "n" else 5.2, tox=p["tox"]),
+            con_full(3, 0, 0., "Bulk")]
+    return dict(Lx=Lx, Ly=Ly, Lz=Lz, Nx=56, Ny=36, Nz=3, regs=regs, cons=cons,
+                implants=_imp65(pol, x0g, x1g, halo=halo, p=p, tab=IMP025), layers=_lay65(pol, x0g, x1g, 0., p),
+                ivc=1, ivS=0., ivE=2 * V, ivN=31, wl=Lz / L, models=255,
+                dense_x=[x0g - sp, x0g, x1g, x1g + sp], dense_y=[0., 40., 150.], dense_z=[],
+                desc=f"{'N' if pol == 'n' else 'P'}-MOSFET, L = 320 nm, 7 nm oxide, built from its process implants "
+                     "(halo, LDD, spacers, deep S/D)" + ("" if halo else ", no halo"))
+
+def _inv65(strain=False, p=N65, tab=None):
+    """A 65 nm CMOS inverter in one section: NMOS | STI | PMOS + n-well tap
+    (p, tab: another process, such as N025I with IMP025)."""
     sd, h = p["sd"], p["h"]; spn, spp = p["sp_n"], p["sp_p"]; L = p["L"]
     n0g = sd + spn; n1g = n0g + L; nE = n1g + spn + sd            # NMOS 0..nE
-    sti = (nE, nE + 80.)
+    sti = (nE, nE + p.get("sti", 80.))
     pD0 = sti[1]; p0g = pD0 + sd + spp; p1g = p0g + L; pS1 = p1g + spp + sd
     tap = (pS1, pS1 + 50.); Lx = tap[1]; xm = 0.5 * (sti[0] + sti[1])
-    Ly, Lz, well = 400., 100., 300.
+    Ly, Lz, well = p.get("Ly_inv", 400.), 100., p.get("well_d", 300.)
     regs = [Reg("Si", 0, 0, 0, Lx, Ly, Lz, "p", 1e16, "p substrate"),
             Reg("Si", 0, 0, 0, xm, Ly, Lz, "p", p["well"], "p-well"),
             Reg("Si", xm, 0, 0, Lx, well, Lz, "n", p["well"], "n-well"),
             Reg("Si", tap[0], 0, 0, tap[1], 40., Lz, "n", 2e20, "n+ well tap"),
-            Reg("SiO2", sti[0], 0, 0, sti[1], 150., Lz, "i", 0., "shallow trench isolation")]
+            Reg("SiO2", sti[0], 0, 0, sti[1], p.get("sti_d", 150.), Lz, "i", 0., "shallow trench isolation")]
     if strain:
         regs += _sige65(p0g - spp, p1g + spp, pS1, Lz, 0.25, x_s0=pD0, tag=" (PMOS)")
     fx = lambda a, b: (a / Lx, b / Lx)
@@ -5349,14 +5460,15 @@ def _inv65(strain=False, p=N65):
             con_part(2, *fx(p0g, p1g), 0., 1., 2, 0., "Gate P (p+ poly)", 5.17, tox=p["tox"], net="Vin"),
             con_part(2, *fx(pS1 - sd + 10., tap[1]), 0., 1., 0, VDD, "VDD"),
             con_full(3, 0, 0., "Substrate", net="GND")]
-    ims = _imp65("n", n0g, n1g, win=(0., xm), p=p, tag=" (NMOS)") + _imp65("p", p0g, p1g, win=(xm, tap[0]), p=p, tag=" (PMOS)")
+    ims = (_imp65("n", n0g, n1g, win=(0., xm), p=p, tag=" (NMOS)", tab=tab) +
+           _imp65("p", p0g, p1g, win=(xm, tap[0]), p=p, tag=" (PMOS)", tab=tab))
     lay = (_lay65("n", n0g, n1g, 1.5 if strain else 0., p, 0., sti[0], " (NMOS)") +
            _lay65("p", p0g, p1g, -2.0 if strain else 0., p, sti[1], tap[1], " (PMOS)"))
     t = dict(Lx=Lx, Ly=Ly, Lz=Lz, Nx=110, Ny=40, Nz=3, regs=regs, cons=cons, implants=ims, layers=lay,
              ivc=1, ivS=0., ivE=VDD, ivN=25, ivnet="Vin", ivfloat="Out", ivout="VDD", models=255,
              dense_x=[n0g - spn, n0g, n1g, n1g + spn, sti[0], sti[1], p0g - spp, p0g, p1g, p1g + spp, tap[0]],
-             dense_y=[0., 20., 60., 150., well], dense_z=[],
-             desc="65 nm CMOS inverter (1.2 V) - halo, extensions, spacers" +
+             dense_y=[0., 20., 60., p.get("sti_d", 150.), well], dense_z=[],
+             desc=(p.get("name", "65 nm") + f" CMOS inverter ({VDD:g} V) - halo, extensions, spacers") +
                   (", dual stress liners + eSiGe" if strain else "") + "; transfer curve, floating output")
     if strain:
         t["strain"] = dict(on=True, typed=None)
@@ -5551,10 +5663,13 @@ TEMPLATES = {
     # ── time domain (Sweep page: Transient) ──────────────────────
     "Transient: Si PiN rectifier vs frequency":    T_tr_pin_rectifier,
     "Transient: Si PiN reverse recovery (t_rr)":   T_tr_pin_switching,
+    "Transient: PiN recovery, snappy (40 um drift)":  T_tr_pin_snappy,
+    "Transient: PiN recovery, soft (100 um drift)":   T_tr_pin_soft,
     "Transient: Si PiN half-wave rectifier with capacitor": T_tr_pin_smoothing,
     "Circuit: double-pulse test, PiN as the DUT":  T_nl_dpt,
     "Circuit: PWM motor drive, PiN freewheeling":  T_nl_motor,
     "Circuit: double-pulse test, Si power MOSFET": T_nl_dpt_mos,
+    "Circuit: double-pulse test, Si power MOSFET, soft-recovery diode": T_nl_dpt_mos_lm,
     "Circuit: gate charge, Si power MOSFET":       T_nl_qg_mos,
     "Circuit: switching times, Si power MOSFET":   T_nl_res_mos,
     # ── self-heating of the bias point (Run; 0.3.0) ──────────────
@@ -5569,6 +5684,18 @@ TEMPLATES = {
 }
 # Template variants for the A/B compare (I-V tab): label -> template dict
 TEMPLATE_VARIANTS = {
+    "NMOS": [("box source/drain (as drawn)",lambda:T_nmos()),
+             ("built from implants (halo, LDD, spacers)",lambda:_mos025("n"))],
+    "PMOS": [("box source/drain (as drawn)",lambda:T_pmos()),
+             ("built from implants (halo, LDD, spacers)",lambda:_mos025("p"))],
+    "CMOS Inverter (0.25um)": [("box source/drain (as drawn)",lambda:T_cmos_inverter()),
+             ("built from implants (halo, LDD, spacers)",lambda:_inv65(p=N025I,tab=IMP025))],
+    "Transient: PiN recovery, snappy (40 um drift)": [
+        ("40 um drift (snappy)",lambda:T_tr_pin_snappy()),("100 um drift (soft)",lambda:T_tr_pin_soft())],
+    "Transient: PiN recovery, soft (100 um drift)": [
+        ("100 um drift (soft)",lambda:T_tr_pin_soft()),("40 um drift (snappy)",lambda:T_tr_pin_snappy())],
+    "Circuit: double-pulse test, Si power MOSFET, soft-recovery diode": [
+        ("Lauritzen-Ma diode",lambda:T_nl_dpt_mos_lm()),("plain compact diode (tt)",lambda:T_nl_dpt_mos())],
     "RW: Si MOSFET 55V (IRLZ44N)": [
         ("box p-body and n+ source (as drawn)",lambda:T_rw_mosfet_irlz44n()),
         ("diffused p-body and n+ source",      lambda:T_rw_mosfet_irlz44n_diffused())],
@@ -5639,9 +5766,11 @@ TEMPLATE_GROUPS = [
         "Avalanche: Si p+n diode breakdown","Avalanche: NPN BV_CBO, BV_CES, BV_CEO",
         "Snapback: NPN, base shorted to emitter (current drive)"]),
     ("Time domain (transient)", ["Transient: Si PiN rectifier vs frequency",
-        "Transient: Si PiN reverse recovery (t_rr)", "Transient: Si PiN half-wave rectifier with capacitor",
+        "Transient: Si PiN reverse recovery (t_rr)", "Transient: PiN recovery, snappy (40 um drift)",
+        "Transient: PiN recovery, soft (100 um drift)", "Transient: Si PiN half-wave rectifier with capacitor",
         "Circuit: double-pulse test, PiN as the DUT", "Circuit: PWM motor drive, PiN freewheeling",
-        "Circuit: double-pulse test, Si power MOSFET", "Circuit: gate charge, Si power MOSFET",
+        "Circuit: double-pulse test, Si power MOSFET", "Circuit: double-pulse test, Si power MOSFET, soft-recovery diode",
+        "Circuit: gate charge, Si power MOSFET",
         "Circuit: switching times, Si power MOSFET"]),
     ("Self-heating (bias point)", ["Self-heating: Si power MOSFET on-state (IRLZ44N)",
         "Self-heating: Si PiN diode at high forward current", "Self-heating: NPN at fixed V_BE, good heat sink",
@@ -7376,6 +7505,8 @@ def parse_netlist(text):
       Rname a b value            Cname a b value [ic=V]      Lname a b value [ic=A]
       Vname + - value|wave       Iname + - value|wave (A, from + through the source to -)
       Dname anode cathode [is=1e-12 n=1 rs=0 cj=0 tt=0]   (rs: a series resistance)
+      Dname anode cathode model=lm tau=.. tm=.. [is= n= rs= cj=]   a power diode with reverse recovery
+             (Lauritzen and Ma 1991: tau the carrier lifetime, tm the transit time; see _NL.lm_qe)
       Sname a b ctrl=wave [ron=1m roff=1meg]   (closed while the wave is 1, open at 0)
       Ename + - c+ c- gain       Fname + - Vname|Lname gain (gain x that branch's current, + through F to -)
       Mname + - r=.. l=.. k=.. [e=..] [j=.. b=.. tl=.. w0=..]   a DC motor: armature R, L and back-EMF
@@ -7414,10 +7545,16 @@ def parse_netlist(text):
                 if len(rest)<3: raise ValueError(f"{nm}: {ty} + - value")
                 e.update(n=rest[:2],wave=nl_wave(" ".join(rest[2:])))
             elif ty=="D":
-                if len(rest)<2: raise ValueError(f"{nm}: D anode cathode [is= n= rs= cj= tt=]")
+                if len(rest)<2: raise ValueError(f"{nm}: D anode cathode [is= n= rs= cj= tt=] or model=lm tau= tm=")
                 e.update(n=rest[:2],Is=nl_num(kv.get("is","1e-12")),N=nl_num(kv.get("n","1")),Rs=nl_num(kv.get("rs","0")),
                          Cj=nl_num(kv.get("cj","0")),tt=nl_num(kv.get("tt","0")))
                 if e["Is"]<=0 or e["N"]<=0: raise ValueError(f"{nm}: is and n must be > 0")
+                mod=kv.get("model","").lower()
+                if mod not in ("","shockley","lm"): raise ValueError(f"{nm}: model=lm (Lauritzen-Ma) or none")
+                if mod=="lm":                   # 0.3.2: reverse recovery from a stored charge (Lauritzen and Ma 1991)
+                    if "tau" not in kv or "tm" not in kv: raise ValueError(f"{nm}: model=lm needs tau= and tm=")
+                    e.update(lm=True,tau=nl_num(kv["tau"]),tm=nl_num(kv["tm"]),tt=0.)
+                    if not (e["tau"]>0 and e["tm"]>0): raise ValueError(f"{nm}: tau and tm must be > 0")
             elif ty=="S":
                 if len(rest)<2 or "ctrl" not in kv: raise ValueError(f"{nm}: S a b ctrl=wave [ron= roff=]")
                 e.update(n=rest[:2],ctrl=nl_wave(kv["ctrl"]),Ron=nl_num(kv.get("ron","1m")),Roff=nl_num(kv.get("roff","1meg")))
@@ -7443,9 +7580,13 @@ def parse_netlist(text):
     # motors -> their parts; a diode's series resistance -> a resistor to an internal node
     out=[]
     for e in elems:
-        if e["type"]=="D" and e.get("Rs",0.)>0:
-            a,k=e["n"]; ia=f"{e['name']}.a"
-            out+=[dict(type="R",name=f"{e['name']}.Rs",n=[a,ia],value=e["Rs"]),dict(e,n=[ia,k],Rs=0.)]
+        if e["type"]=="D" and (e.get("Rs",0.)>0 or e.get("lm")):
+            a,k=e["n"]; ia=f"{e['name']}.a" if e.get("Rs",0.)>0 else a
+            if e.get("Rs",0.)>0: out.append(dict(type="R",name=f"{e['name']}.Rs",n=[a,ia],value=e["Rs"]))
+            if e.get("lm"):
+                if e.get("Cj",0.)>0: out.append(dict(type="C",name=f"{e['name']}.Cj",n=[ia,k],value=e["Cj"]))
+                out.append(dict(e,n=[ia,k],Rs=0.,Cj=0.,m=f"{e['name']}.m"))   # m: its stored charge q_M / tm (A)
+            else: out.append(dict(e,n=[ia,k],Rs=0.))
             continue
         if e["type"]!="M": out.append(e); continue
         a,b=e["n"]; nm=e["name"]; i1,i2=f"{nm}.1",f"{nm}.2"
@@ -7466,7 +7607,7 @@ def parse_netlist(text):
             raise ValueError(f"{e['name']}: {e['ctrl']} is not a V, L or E element (its current is the control)")
     nodes=[]
     for e in elems:
-        for n in e["n"]+e.get("nc",[]):
+        for n in e["n"]+e.get("nc",[])+([e["m"]] if "m" in e else []):
             if n!="0" and n not in nodes: nodes.append(n)
     for c,n in device.items():
         if n!="0" and n not in nodes: nodes.append(n)
@@ -7541,6 +7682,19 @@ class _NL:
                 kc=s.bi[e["ctrl"].lower()]; ip,iq=I(p),I(q)
                 if ip is not None: A[ip,kc]+=e["gain"]
                 if iq is not None: A[iq,kc]-=e["gain"]
+            elif ty=="D" and e.get("lm"):
+                # Lauritzen-Ma: i = (q_E(v) - q_M)/T_M, dq_M/dt = i - q_M/tau, in u = q_M/T_M (A):
+                # i = q_E/T_M - u and T_M du/dt + (T_M/tau) u - i = 0 (the row of its internal node)
+                im=I(e["m"]); Tm=e["tm"]; ip,iq=I(p),I(q)
+                vd,gq,qe=s.lm_qe(e,V(p,q)); g=gq/Tm; c0=qe/Tm-g*vd
+                G(p,q,1e-12); G(p,q,g); J(p,q,c0)
+                if ip is not None: A[ip,im]-=1.
+                if iq is not None: A[iq,im]+=1.
+                A[im,im]+=Tm/e["tau"]+1.; b[im]+=c0
+                if ip is not None: A[im,ip]-=g
+                if iq is not None: A[im,iq]+=g
+                if dc: continue
+                un,um=hist[e["name"]]; A[im,im]+=Tm*a0/h; b[im]-=Tm*(a1*un+a2*um)/h
             elif ty=="D":
                 vd,gd,idc,cq,qd=s.diode(e,V(p,q))
                 G(p,q,1e-12)
@@ -7559,10 +7713,26 @@ class _NL:
         if v/vt>80.: idc=e["Is"]*(ex*(1.+v/vt-80.)-1.); gd=e["Is"]*ex/vt
         else: idc=e["Is"]*(ex-1.); gd=e["Is"]*ex/vt
         return v,gd,idc,e["tt"]*gd+e["Cj"],e["tt"]*idc+e["Cj"]*v
+    @staticmethod
+    def lm_qe(e,v):
+        """A Lauritzen-Ma diode's junction charge q_E(v) = Is (tau + T_M) (exp(v/N V_T) - 1) and
+        dq_E/dv: (v, dq_E/dv, q_E).  The factor tau + T_M makes the steady current Is (exp - 1),
+        the same DC curve as a plain diode with that Is and N (Lauritzen and Ma write
+        q_E = Is tau (exp - 1); their Is is this one's x tau / (tau + T_M))."""
+        vt=e["N"]*0.025852; k=e["Is"]*(e["tau"]+e["tm"])
+        x=min(v/vt,80.); ex=math.exp(x)
+        if v/vt>80.: return v,k*ex/vt,k*(ex*(1.+v/vt-80.)-1.)
+        return v,k*ex/vt,k*(ex-1.)
+    def lm_i(s,e,x):
+        """A Lauritzen-Ma diode's current at the solution x (A, anode to cathode)."""
+        p,q=e["n"]
+        v=(x[s.idx(p)] if s.idx(p) is not None else 0.)-(x[s.idx(q)] if s.idx(q) is not None else 0.)
+        return s.lm_qe(e,v)[2]/e["tm"]-x[s.idx(e["m"])]+1e-12*v
     def states(s,x):
-        """The present value of every reactive state: v_C, i_L, q_D."""
+        """The present value of every reactive state: v_C, i_L, q_D (a Lauritzen-Ma diode: q_M / T_M)."""
         out={}
         for e in s.react:
+            if e.get("lm"): out[e["name"]]=float(x[s.idx(e["m"])]); continue
             p,q=e["n"]
             v=(x[s.idx(p)] if s.idx(p) is not None else 0.)-(x[s.idx(q)] if s.idx(q) is not None else 0.)
             if e["type"]=="C": out[e["name"]]=v
@@ -7732,7 +7902,7 @@ def nl_dc_op(S,dev,pnodes,pidx,rest,m,hist,uic,stats,xs,job=None,maxit=40):
         try: dV=np.linalg.solve(Gn+Jd,-f)
         except np.linalg.LinAlgError: dV=-f/np.maximum(np.abs(np.diag(Gn+Jd)),1e-12)
         lim=np.maximum(0.25*np.abs(V),50.)                 # (at most 50 V, or a quarter of the voltage, a step)
-        sc=min(1.,float(np.min(lim/np.maximum(np.abs(dV),1e-30))))
+        sc=min(1.,float(np.min(lim/np.maximum(np.abs(dV),1e-30)))) if npn else 1.   # (no ports: the circuit's diodes only)
         Vn=V+sc*dV
         # (a diode on a port: its voltage update limited as SPICE does - the port moves less)
         pj={nd:j for j,nd in enumerate(pnodes)}
@@ -7917,7 +8087,7 @@ def run_netlist(cons,net,t_end,m=1.,job=None,on_step=None,rtol=1e-3,dt_max=None,
         for i in idx: dev[i]=node; gname[i]=cname
     S=_NL(net); m=float(m) if m and m>0 else 1.
     if (S.n if S.nodes else 0)==0 and not dev: raise ValueError("an empty circuit")
-    kk_type={e["name"]:e["type"] for e in S.react}
+    kk_type={e["name"]:("U" if e.get("lm") else e["type"]) for e in S.react}   # (U: a Lauritzen-Ma diode's q_M/T_M, A)
     if uic is None: uic=any("ic" in e for e in net["elems"])
     T0={e["name"]:0. for e in S.react}
     hist={k:(v,v) for k,v in T0.items()}
@@ -8082,6 +8252,7 @@ def run_netlist(cons,net,t_end,m=1.,job=None,on_step=None,rtol=1e-3,dt_max=None,
             elif ty=="F": out[e["name"]]=e["gain"]*x[S.bi[e["ctrl"].lower()]]
             elif ty=="C":
                 xn,xm=hist[e["name"]]; out[e["name"]]=0. if first else e["value"]*(a0*v+a1*xn+a2*xm)/h
+            elif ty=="D" and e.get("lm"): out[e["name"]]=S.lm_i(e,x)
             elif ty=="D":
                 _,_,idc,_,qd=S.diode(e,v); qn,qm=hist[e["name"]]
                 out[e["name"]]=idc+1e-12*v+(0. if first else (a0*qd+a1*qn+a2*qm)/h)
@@ -8510,6 +8681,46 @@ def tr_gate_driven(mt):
     carry the recovery numbers for these runs.)"""
     return bool(mt) and any(k in mt for k in ("Eon","Eoff","tdon","tdoff","Qg_curve"))
 
+def lm_fit(IF,didt,IRM,tau_rr):
+    """The Lauritzen-Ma diode (netlist D ... model=lm) that recovers like a
+    measured or simulated diode: from the forward current IF (A), the turn-off
+    slope di/dt (A/s), the peak reverse current I_RM (A) and the decay time of
+    the tail tau_rr (s).  The model: q_M(t) = tau (I_F - a t) + a tau^2 (1 -
+    exp(-t/tau)) while the junction still conducts, I_RM = q_M(t_s)/T_M at
+    t_s = (I_F + I_RM)/a, then i = -q_M/T_M decaying with tau T_M/(tau + T_M).
+    Returns dict(tau, tm) (s) or None (no consistent pair)."""
+    a=abs(float(didt)); IF=abs(float(IF)); IRM=abs(float(IRM)); tr=float(tau_rr)
+    if not (a>0 and IF>0 and IRM>0 and tr>0): return None
+    ts=(IF+IRM)/a
+    def tm_of(tau): return a*tau*tau*(-math.expm1(-ts/tau))/IRM-tau
+    def g(tau):
+        tm=tm_of(tau)
+        return tau*tm/(tau+tm)-tr if tm>0 else -tr
+    lg=np.linspace(math.log(tr*(1+1e-9)),math.log(tr*1e6),600); prev=None
+    for k,l in enumerate(lg):
+        v=g(math.exp(l))
+        if prev is not None and prev[1]<0<=v:
+            lo,hi=prev[0],l
+            for _ in range(100):
+                mid=0.5*(lo+hi)
+                if g(math.exp(mid))<0: lo=mid
+                else: hi=mid
+            tau=math.exp(0.5*(lo+hi)); return dict(tau=tau,tm=tm_of(tau))
+        prev=(l,v)
+    return None
+
+def tr_lm_tail(t,I,t0,IRM):
+    """The decay time of a recovery's tail: ln|I| fitted from 0.7 to 0.2 I_RM after the peak (s; None: too few points)."""
+    t=np.asarray(t,float); I=np.asarray(I,float); k=int(np.argmin(np.where(t>=t0,I,np.inf)))
+    sel=(np.arange(len(t))>k)&(I<-0.2*abs(IRM))&(I>-0.7*abs(IRM))
+    # (only the first stretch after the peak)
+    idx=np.where(sel)[0]
+    if len(idx)<3: return None
+    br=np.where(np.diff(idx)>1)[0]; idx=idx[:br[0]+1] if len(br) else idx
+    if len(idx)<3: return None
+    p=np.polyfit(t[idx],np.log(-I[idx]),1)
+    return -1./p[0] if p[0]<0 else None
+
 def tr_metrics(R):
     """The numbers of a transient (die values: currents x m): peaks, the
     reverse recovery of the last turn-off (t_rr, Q_rr, I_RM, t_a, t_b,
@@ -8571,6 +8782,10 @@ def tr_metrics(R):
                 if up: out["ton"]=float(t0_-t[up[-1]])               # (none: forward since the DC start)
                 if len(pre):
                     kF=int(pre[np.argmax(I[pre])]); out["IF"]=float(I[kF])
+                    # 0.3.2: the Lauritzen-Ma diode with this recovery (a compact partner for netlists)
+                    trr_=tr_lm_tail(t,I,t0_,out["IRM"]) if out.get("didt") else None
+                    lm=lm_fit(out["IF"],out["didt"],out["IRM"],trr_) if trr_ else None
+                    if lm: out.update(lm_tau=lm["tau"],lm_tm=lm["tm"],lm_taurr=float(trr_))
                     if R.get("Qp") is not None and len(R["Qp"])==len(t):
                         Qs=(np.asarray(R["Qp"],float)-float(np.min(R["Qp"])))*m
                         out["QsF"]=float(Qs[kF]); out["Qs0"]=float(np.interp(t0_,t,Qs))

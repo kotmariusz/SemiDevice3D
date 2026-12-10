@@ -4702,6 +4702,12 @@ def _assess_transient(R, P, d, t, models):
             kind = "snappy (abrupt current stop: voltage overshoot and ringing with stray inductance)" if sv < 0.5 else \
                 ("moderate" if sv < 1. else "soft")
             R.add("info", "physics.softness", f"Softness S = t_b/t_a = {sv:.2f}: {kind}.")
+        if m.get("lm_tau") and m.get("lm_tm"):                    # 0.3.2: the compact partner
+            R.add("info", "compact.lm", f"Lauritzen-Ma diode with this recovery (I_F, di/dt, I_RM and the tail's decay "
+                  f"time {M.fmt_time(m.get('lm_taurr') or 0.)}): tau = {M.fmt_time(m['lm_tau'])}, T_M = "
+                  f"{M.fmt_time(m['lm_tm'])} - in a netlist: D1 a k model=lm tau={m['lm_tau']:.3g} tm={m['lm_tm']:.3g} "
+                  "is=.. n=.. (is and n from the forward I-V).  It reproduces I_RM, t_rr and Q_rr at this di/dt "
+                  "within ~10 %; an abrupt snap or a voltage-dependent tail is beyond the model.")
         if m.get("trr"):
             R.add("info", "typical.trr", f"t_rr = {M.fmt_time(m['trr'])} (at {IF:.3g} A"
                   + (f", {a / 1e6:.3g} A/µs" if a else "") + ").  Datasheet classes of silicon power diodes: standard "
