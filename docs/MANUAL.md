@@ -1382,6 +1382,72 @@ nitride spacers (35 nm NMOS, 45 nm PMOS), deep source/drain, a spike anneal,
 shortens (the halo pockets take a larger share of a shorter channel: the
 reverse short-channel effect); without it V_th falls from 0.12 V to 0 V.
 
+## Memory cells (0.3.2)
+
+*Analysis → Memory cell: program, erase, retention, SRAM margins…* works on
+the memory templates (their `memory` entry names the storage layer, the gate
+and the nets). Memory cells run on the rectangular mesh.
+
+- **Floating gate** (`NAND flash: floating-gate cell`, and the thick-IPD
+  twin): *Program and erase (window)* solves the program pulse (V_G, time)
+  from the neutral floating gate and the erase pulse from there, every step
+  with each column's tunnelling currents through the tunnel oxide and the
+  inter-poly dielectric; V_th(t) from the coupling relation, the end states
+  from transfer curves (left: V_th against time; right: the fresh,
+  programmed and erased transfer curves). *ISPP* erases, then gives
+  pulses of rising voltage: V_th after each one and the slope dV_th/dV_pgm.
+  *Retention of the programmed cell* bakes the last programmed state
+  (temperature, years) with the control gate at 0 V.
+- **Charge trap** (`... (TANOS)`, `... (SONOS)`): the same buttons; the trap
+  layer captures the carriers that tunnel into its bands and loses them by
+  Poole-Frenkel emission and trap-to-band tunnelling. The Results log lists
+  the electrons and holes trapped, their centroid and the currents in and
+  out against time. The trap parameters (density, depth and spread,
+  cross-sections, attempt frequency, the high-frequency permittivity of the
+  Poole-Frenkel lowering) are in the device file's `memory.traps`.
+- *Set the stored charge* puts a charge (electrons/cm², negative for holes)
+  in the storage layer for a plain Run or Sweep: the transfer curve of a
+  programmed cell, or its bands. It travels with the device file
+  (`stored`).
+- **6T SRAM** (`6T SRAM cell (65 nm, half-cell)`): *Butterfly and margins*
+  solves the half-cell's transfer curve V_Q(V_QB) at hold (WL = 0) and read
+  (WL = BL = V_DD), mirrors it into the two butterflies and reads the static
+  noise margins (the largest square in the smaller lobe); then the write:
+  with Q = '1' and QB = 0, the bit line swept down until Q falls to the read
+  curve's trip point (the write margin). The two halves are taken identical.
+
+| Template | Numbers (this version) | A/B variant |
+|---|---|---|
+| NAND flash: floating-gate cell | coupling 0.55; program 18 V 1 ms → V_th 3.79 V, erase −18 V 10 ms → −2.81 V, window 6.6 V; ISPP slope ~1.0; no loss at 85 °C in 10 years (defect-free oxide) | 20 Al2O3 IPD: coupling 0.45, window 3.7 V |
+| NAND flash: charge-trap cell (TANOS) | program 17 V 1 ms → V_th 5.97 V (1.25e13 e/cm²), erase −17 V 10 ms → 2.43 V, window 3.5 V; −2.7 V in 10 years at 85 °C | SONOS (2 nm tunnel oxide, ±10 V): window 3.2 V, erase saturated by the gate's electrons, 88 % of the charge lost in 10 years |
+| 6T SRAM cell (65 nm, half-cell) | hold SNM 419 mV, read SNM 209 mV, write margin 0.175 V | pass gate as short as the pull-down: read SNM 190 mV, write margin 0.19 V |
+
+`semiagent.py memory DEVICE [--analysis window|ispp|retention|sram]` runs
+the same analyses without the window (`--program V,t`, `--erase V,t`,
+`--ispp V0,dV,tp,n`, `--bake T_C,years`, `--points N`, `--out CSV`).
+
+Limits: tunnelling through ideal oxides only (no trap-assisted leakage or
+stress-induced leakage, so a floating gate keeps its charge forever); a
+2-D section along the bit line (the control gate does not wrap the floating
+gate, no neighbouring cells, no interference); the trap layer's carriers
+move without drift-diffusion of their own; SRAM margins are DC.
+
+## Tunnel diodes, tunnel FETs and GAA stacks (0.3.2)
+
+*Solver → Band-to-band tunnelling along non-local paths* follows the band edges
+from each node along the field and gives each path its own WKB integral
+(see [PHYSICS](PHYSICS.md)): forward tunnel current in an Esaki diode, the
+source tunnel junction of a TFET, Zener junctions whose field is not
+uniform. It replaces the local model where both are on; rectangular mesh
+(the prism mesh keeps the local path).
+
+| Template | Numbers | A/B variant |
+|---|---|---|
+| Esaki tunnel diode (Ge) | peak 160 A/cm² at +0.08 V, valley 0.02 A/cm² at 0.34 V (peak-to-valley ~9000: no excess current in the model), −2200 A/cm² at −0.2 V | local Hurkx model: no forward peak (2e-6 A/cm²), 2.3× the reverse current |
+| Tunnel FET (Si, double gate) | SS 38 mV/dec at its steepest, V_th 0.79 V, I_on 2.4e-9 A per cell (0.024 µA/µm), I_off 6e-16 A | local Hurkx model |
+| GAA nanosheet stack (3 sheets) | three 30 × 5 nm sheets, L_g 12 nm, inner spacers: V_th 0.27 V, SS 80 mV/dec, 104 µA per stack at 0.7 V, DIBL 97 mV/V | the wire stack |
+| GAA nanowire stack (3 wires) | three 8 nm wires: V_th 0.31 V, SS 77 mV/dec, 38 µA, DIBL 78 mV/V | the sheet stack |
+
 ## Agent toolkit: design, check, run and judge devices without the window
 
 `semiagent.py` (next to `main.py`) does from a terminal what the editor, ▶ Run
@@ -1465,12 +1531,12 @@ sets the defaults and your choices override them.
 
 ## Validation
 
-`python3 validate.py` runs 452 checks against closed-form theory (about 34 min
-on two cores); `--templates` adds section 9: all 552 checks in about 38 min.
+`python3 validate.py` runs 477 checks against closed-form theory (about 50 min
+on two cores); `--templates` adds section 9: all 586 checks in about 55 min.
 `python tests/check_release.py` runs the release checks on your computer
-(sections 42-43, every section's first checks, the agent and platform tests,
-the GUI smoke test's main steps, the 65 nm templates' numbers; about 25 min,
-`--full` about 1.5 h) and writes one short report, `check_release_output.txt`.
+(sections 27 and 40-46, every section's first checks, the agent and platform
+tests, the GUI smoke test's 0.3.1 and 0.3.2 steps, the 65 nm and 1N4148
+numbers; about 40 min, `--full` about 2 h) and writes one short report, `check_release_output.txt`.
 Each check prints PASS/FAIL with its tolerance, and the script doubles as an
 example of driving the core without the interface. The references are in
 [SOURCES](SOURCES.md).
@@ -1485,7 +1551,7 @@ example of driving the core without the interface. The references are in
 | 6 | MOS capacitor: flat band, ψₛ(V_T) = 2φ_F, inversion charge | 0.06 mV; dQ/dV = 0.96 C_ox |
 | 7 | Long-channel NMOS, linear region: I_D vs μQ_inv V_DS/L | +1.25 % |
 | 8 | 2-D BJT (band-gap narrowing, τ(N)): base current vs Gummel number | within 0.45 % |
-| 9 | (`--templates`) all 100 templates converge at their default bias | all converge |
+| 9 | (`--templates`) all 109 templates converge at their default bias | all converge |
 | 10 | CMOS inverter, FinFET | V_T ±0.48 vs ±0.46 V; V_M 1.14 V; SS 67 mV/dec, DIBL 28 mV/V |
 | 11 | Gate tunnelling: Tsu-Esaki kernel, thin SiO2, high-k, Fowler-Nordheim | kernel 0.01 %; 81 A/cm² at 1 V (1.2 nm); FN slope 2.25e10 V/m |
 | 12 | MLDA quantum confinement, Lombardi mobility | ΔV_th +57 mV, centroid 0.82 nm; universal curve within 18 % |
@@ -1521,6 +1587,8 @@ example of driving the core without the interface. The references are in
 | 42 | Fields, paths, implants (0.3.1): a p-n junction's peak field against the depletion approximation, the breakdown estimate from one solution, a straight path cut against the nodal values, implant dose with tilt, rotations and an anneal, a gate's shadow, the active limit, an open mask edge | −6.9 % (tol 25 %); 19.7 V (simulated 20.8 V); 2e-15 eV; dose within 0.7 %; 0.2 % of the dose in the shadow, 100 % beyond; 3e20 |
 | 43 | Strain, hot carriers, 65 nm (0.3.1): a SiGe film's biaxial stress, piezoresistance at 100 MPa, the damage law and V_th extraction, the 65 nm NMOS / PMOS numbers, halo, liner and eSiGe, the energy-capped substrate current | σxx −1.621 GPa (exact), μ within 0.003 %; V_th 0.36 V, 517 µA/µm, halo +0.32 V, liner +4.7 %, eSiGe +18 %; I_sub/I_D 4.6e-6 |
 | 44 | 0.3.2: the Lauritzen-Ma fit (τ and T_M back from a known diode's recovery), the snappy and soft PiN recovery templates and their fitted diodes, the LM2940 cell with Fermi-Dirac statistics on the Gummel loop, the C4D with thermionic-emission contacts (a net of contacts), a p+n diode's avalanche knee traced in its voltage sweep | τ, T_M exact; I_RM −22.18 A, S 0.68, τ 391 ns, T_M 42.6 ns; soft S 2.63; β 26.0; 9/9 points; 84/84 points, BV 51.84 V (integral 51.9 V) |
+| 45 | 0.3.2: band-to-band tunnelling along non-local paths - the Ge Esaki diode's forward peak, peak voltage and peak-to-valley ratio, the local model against it (forward and reverse), the Si tunnel FET's swing and current; the stacked GAA nanosheet and nanowire currents | 160 A/cm² at 0.08 V, PVCR 8600, local < 1e-4 at the peak and 2.3× in reverse; SS 37.5 mV/dec, I_on 2.42e-9 A; 104.1 / 38.4 µA |
+| 46 | 0.3.2: memory cells - Tsu-Esaki/WKB against Fowler-Nordheim (7 nm SiO2, 8-12 MV/cm), the floating gate's V_th (transfer curves) against its coupling relation, the window, the coupling ratio, the ISPP slope, retention; the TANOS window and charge centroid; the SRAM half-cell's hold and read SNM and write margin | −2.6…−4.2 %; 12 / 9 mV; 6.60 V, 0.55; slope ~1.03; loss 4e-10; 5.97 V, 3.53 V, 1.85 nm; 419 mV, 209 mV, 0.175 V |
 
 ## Device templates
 
@@ -1573,6 +1641,10 @@ through that terminal. y is depth: the top surface is y = 0 in every template.
 | **Transient: Si PiN half-wave rectifier with capacitor** | The same diode on a ±100 V, 100 kHz sine through 5 Ω into 5 µF ∥ 200 Ω, stabilized cycles | - | Stable after 15 cycles: V_load 79.0 V, ripple 0.92 V |
 | **Circuit: double-pulse test, PiN as the DUT** | The same diode in a circuit netlist: 400 V, 100 µH load, a switch with 1 µs ramps, 100 nH stray, RC snubber | - | ~9.5 A at the second turn-on: I_RM −42.7 A at 184 A/µs, t_rr 197 ns, Q_rr 4.3 µC - see *Circuit netlist* |
 | **Circuit: PWM motor drive, PiN freewheeling** | The same diode freewheeling a DC motor (R 0.5 Ω, L 200 µH, EMF 20 V) switched from 48 V at 20 kHz | - | Motor current 7.2 A mean, 3.0 A ripple |
+| **GAA nanosheet stack (3 sheets) / GAA nanowire stack (3 wires)** (0.3.2) | Three stacked 30 × 5 nm Si sheets or 8 nm wires at a 15 nm pitch, L_g 12 nm, 0.6 nm SiO2 + 1.5 nm HfO2, inner spacers, full 3-D on the prism mesh (A/B twins) | V_G = V_D = 0.7 V: 104 / 38 µA per stack | Gate 0…0.7 V: SS 80 / 77 mV/dec, DIBL 97 / 78 mV/V |
+| **Esaki tunnel diode (Ge)** (0.3.2) | p++/n++ Ge (1e20 each side), band-to-band tunnelling along non-local paths, Fermi-Dirac | Anode 0.1 V | Anode −0.2…+0.5 V: peak 160 A/cm² at 0.08 V, valley at 0.34 V; A/B twin with the local model (no peak) |
+| **Tunnel FET (Si, double gate)** (0.3.2) | p+ source, intrinsic 10 nm body under two gates (1 nm EOT), n+ drain, L_g 50 nm | V_G 1, V_D 0.6 V | Gate 0…1.2 V: SS 38 mV/dec, I_on 2.4e-9 A per cell |
+| **NAND flash: floating-gate cell / thick IPD; charge-trap cell (TANOS) / (SONOS); 6T SRAM cell (65 nm, half-cell)** (0.3.2) | Memory cells: see *Memory cells* (Analysis → Memory cell) | V_G 0, V_D 0.1 V (SRAM: the read bias) | I_D(V_G) 0…6 V (SRAM: the read transfer curve, Q floating) |
 | **Self-heating: …** (5) | Power MOSFET on-state (IRLZ44N-like), PiN at high forward current, NPN at a fixed V_BE on a good and on a poor heat sink, SOI LDMOS hot spot - see *Self-heating* | Run: the self-heated bias point | Isothermal output or Gummel curve |
 | **BJT design: …** (12) | The devices of the BJT design grid (Analysis → BJT design): emitter crowding, Kirk effect, Early effect, breakdown vs speed - a plain design and two fixes each | V_CE 2 V | Gummel plot, output curve or open-base sweep - see *BJT design* |
 

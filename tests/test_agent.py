@@ -635,11 +635,55 @@ def t_032():
           ", ".join(names))
 
 
+
+def t_032b():
+    section("19. Memory cells, band-to-band tunnelling devices and GAA stacks (0.3.2)")
+    import semimemory as MM
+    exe = [sys.executable, os.path.join(HERE, "semiagent.py")]
+    mem = {k: (M.TEMPLATES[k]().get("memory") or {}).get("kind") for k in M.TEMPLATES
+           if k.startswith("NAND flash") or k.startswith("6T SRAM")}
+    check("five memory templates: two floating-gate, two charge-trap, one SRAM - each with its 'memory' entry",
+          sorted(mem.values()) == ["ct", "ct", "fg", "fg", "sram"], str(mem))
+    # Tsu-Esaki with WKB at 1 K against the Fowler-Nordheim formula (triangular SiO2 barrier, 3.1 eV, 7 nm)
+    errs = []
+    for E in (8e6, 1e7, 1.2e7):                                   # V/cm
+        V = E * 1e2 * 7e-9
+        lay = [("SiO2", 7e-9, np.array([3.1]), np.array([3.1 - V]))]
+        Jn = MM.te_flux(lay, -np.inf, 0., -np.inf, -V, MM.KB * 1.)[0] * MM.Q * 1e-4
+        errs.append(rel(Jn, MM.fn_analytic(E)))
+    check("semimemory: Tsu-Esaki/WKB current through 7 nm SiO2 within 8 % of Fowler-Nordheim at 8-12 MV/cm",
+          max(errs) < 0.08, ", ".join(f"{100 * e:.1f} %" for e in errs))
+    t = M._nand_fg(); t["stored"] = {t["memory"]["store"]: 5e12}
+    js = M.template_device_json("fg", t); M.check_device_json(js)
+    d = M.device_from_json(json.loads(json.dumps(js)))[0]
+    check("device file: the memory entry and the stored charge travel",
+          d.get("memory", {}).get("kind") == "fg" and d.get("stored") == t["stored"], str(d.get("stored")))
+    out = os.path.join(TMP, "ret.csv")
+    r = subprocess.run(exe + ["memory", "NAND flash: floating-gate cell", "--analysis", "retention", "--program",
+                              "18,1e-4", "--bake", "85,1", "--out", out, "--json"],
+                       capture_output=True, text=True, encoding="utf-8")
+    try:
+        js = json.loads(r.stdout)
+        ok = js["converged"] and abs(js["loss_rel"]) < 1e-3 and os.path.isfile(out)
+    except Exception as e:
+        ok = False; js = {"error": str(e)}
+    check("memory: program the floating-gate cell (18 V, 0.1 ms), a year at 85 °C - no loss through a "
+          "defect-free 7 nm oxide, CSV written", ok,
+          str({k: js.get(k) for k in ("loss_rel", "dVth_V", "error")}) + ("" if ok else r.stderr.strip()[-200:]))
+    r = subprocess.run(exe + ["memory", "PN Diode", "--json"], capture_output=True, text=True, encoding="utf-8")
+    check("memory: a device that is not a memory cell is refused with a pointer to the templates",
+          r.returncode != 0 and "memory template" in (r.stdout + r.stderr), (r.stdout + r.stderr).strip()[-160:])
+    names = [k for k in M.TEMPLATES if k.startswith("GAA") and ("stack" in k or "nanosheet" in k.lower())]
+    check("GAA stacks: a 3-sheet and a 3-wire template", len(names) >= 2, ", ".join(names))
+    tb = [k for k in M.TEMPLATES if "Esaki" in k or "Tunnel FET" in k]
+    ok = len(tb) >= 2 and all(M.TEMPLATES[k]()["models"] & M.M_BTBNL for k in tb)
+    check("tunnel diode and TFET templates with non-local band-to-band tunnelling", ok, ", ".join(tb))
+
 if __name__ == "__main__":
     t0 = time.time()
     try:
         for fn in (t_materials, t_mobility, t_breakdown, t_templates, t_families, t_pn_physics, t_derive, t_grid,
-                   t_waveform, t_transient, t_cli, t_029, t_0210, t_ac, t_fd, t_selfheat, t_031, t_032):
+                   t_waveform, t_transient, t_cli, t_029, t_0210, t_ac, t_fd, t_selfheat, t_031, t_032, t_032b):
             fn()
     finally:
         shutil.rmtree(TMP, ignore_errors=True)

@@ -47,6 +47,7 @@ without solving).
 | `transient DEVICE [--shape … --freq … --R … --L … --C … --Rload … --stabilize --netlist FILE --light-pulse "td,tr,tw,tf" --tau … --area …] [-o DIR] [--assess]` | time-domain run (the core's transient solver): reverse recovery, switching, rectification, stabilized cycles, the device in a circuit netlist, a photodiode's response to a light pulse | `results.npz`, `transient.csv`, `transient.png`, `device.json`, `params.json` |
 | `waveform DEVICE --terminal T --shape sine …` | quasi-static response to V(t) (a quick sketch) | `waveform.csv`, `.png`, `.json` |
 | `cut DEVICE [--path 'x,y,z; x,y,z; …'] [--name P] [--straight] [--bias T=V,…] [--out FILE.csv]` | the bias point sampled along a path (a smooth curve through the points, or straight segments; default: the device's saved path): the bands, densities, net doping, \|E\|, the field along the path and the critical field, per sample's region; the field-line breakdown estimate | `*_cut.csv` |
+| `memory DEVICE [--analysis window\|ispp\|retention\|sram] [--program V,t] [--erase V,t] [--ispp V0,dV,tp,n] [--bake T_C,years] [--points N] [--out FILE.csv]` | a memory template (0.3.2): a floating-gate or charge-trap cell's program and erase transients and threshold window, ISPP, retention at a bake; the 6T SRAM half-cell's hold and read static noise margins, trip point and write margin | `FILE.csv` (transients or curves) |
 | `hot DEVICE [--bias T=V,…] [--gate G] [--drain D] [--age T1,T2,…] [--monitor VD,VG0,VG1,N] [--forward] [--K K] [--n N] [--out FILE.csv]` | hot carriers of a planar MOSFET: the lucky-electron gate current, the substrate-current estimate; with `--age`, ageing at that bias (interface traps at the drain end, the monitor curve again after each time: ΔV_th, Δg_m, the lifetime) | `FILE.csv` (with `--age`) |
 
 `DEVICE` is a device file (`.json`), a results file (`.npz`), a run folder or a template
@@ -303,7 +304,7 @@ their theory comparison and caveats, and never changes the program's source.
 - The six `65nm …` templates and the halo grid (`data/comparisons/halo_vth_rolloff_65nm.json`,
   results included; `grid-run` recomputes it).
 
-## New in 0.3.2: recovery, the knee, AC and self-heating assessed
+## New in 0.3.2: recovery, the knee, AC and self-heating assessed, memory cells, tunnelling
 
 - Netlists take a soft-recovery diode, `D1 a k model=lm tau=391n tm=43n [is= n= cj=]`
   (Lauritzen-Ma: its DC is the plain diode's; the stored charge leaves with a tail). Every
@@ -326,6 +327,20 @@ their theory comparison and caveats, and never changes the program's source.
   `selfheat.Rth`, `selfheat.Tmax` (against the material's usual rating), `selfheat.power`.
 - `NMOS`, `PMOS` and `CMOS Inverter (0.25um)` have a variant built from implants (halo, LDD,
   spacers): `show` lists it.
+- `memory` (see the table): `window` gives `Vth_fresh_V`, `Vth_programmed_V`, `Vth_erased_V`,
+  `window_V`, the electrons stored (per cm²; negative: holes) and for a floating gate the
+  `coupling` (alpha_G, C_T, C_CG at the threshold bias), for a charge-trap cell the centroid and
+  `k2d` (the 2-D factor of the 1-D charge-centroid relation); `ispp` the `slope` and every pulse;
+  `retention` `loss_rel` and `dVth_V`; `sram` `snm_hold_V`, `snm_read_V`, `read_bump_V`, `trip_V`,
+  `write_margin_V`, `writable`. Every result has `text`, the report the window shows. Templates:
+  `NAND flash: floating-gate cell` (and a thick-IPD twin), `... charge-trap cell (TANOS)` and
+  `(SONOS)`, `6T SRAM cell (65 nm, half-cell)`. Memory cells run on the rectangular mesh.
+- The model `btbt_nonlocal` (solver.models: band-to-band tunnelling along non-local paths, with
+  the forward Esaki current; replaces `btbt` where both are set). A forward sweep with a peak and
+  a valley gives `metrics.extras.tunnel` (`Vp`, `Jp_A_cm2`, `Vv`, `Jv_A_cm2`, `PVCR`,
+  `Rneg_ohm_cm2`) and `metrics.extras.reverse` (the current density at the most negative point).
+  Templates: `Esaki tunnel diode (Ge)`, `Tunnel FET (Si, double gate)`, `GAA nanosheet stack
+  (3 sheets)`, `GAA nanowire stack (3 wires)`.
 
 ## For developers
 

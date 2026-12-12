@@ -1,6 +1,49 @@
 # Changelog
 
-## 0.3.2 (2026-12-10) - a soft-recovery diode; sweeps through the avalanche knee; real contacts on the SiC JBS; solver fixes
+## 0.3.2 (2026-12-12) - memory cells (NAND floating gate, charge trap, 6T SRAM); band-to-band tunnelling along paths (Esaki diode, tunnel FET); stacked GAA nanosheets and nanowires; a soft-recovery diode; sweeps through the avalanche knee; real contacts on the SiC JBS; solver fixes
+
+What was planned for 0.3.3 is in this release too (the roadmap now ends at 0.3.4).
+
+- Memory cells (new module `semimemory.py`, *Analysis → Memory cell…*,
+  `semiagent.py memory`). Each column of the gate stack gets its own
+  tunnelling currents (Tsu-Esaki with WKB, direct and Fowler-Nordheim,
+  electrons and holes) from the solved cell. A floating gate (a floating
+  equipotential whose charge is set) is programmed and erased in time
+  (steps of at most 5 mV of floating-gate potential), V_th from transfer
+  curves and the coupling relation; ISPP; retention at a bake. A silicon
+  nitride trap layer captures the carriers that tunnel into its bands and
+  loses them by Poole-Frenkel emission and trap-to-band tunnelling (electron
+  traps with a spread of depths, hole traps, recombination; emitted carriers
+  captured again on their way and held at the layer's edges unless they
+  tunnel out). The 6T SRAM half-cell gives the hold and read butterflies,
+  their static noise margins (Seevinck), the read bump, the trip point and
+  the bit-line write margin. A stored charge can be set for a plain Run or
+  Sweep and travels with the device file.
+- Memory templates (a new group): `NAND flash: floating-gate cell` (12 nm
+  Al2O3 inter-poly dielectric: coupling 0.55, program 18 V 1 ms to V_th
+  3.79 V, erase -18 V to -2.81 V, window 6.6 V, ISPP slope ~1, no retention
+  loss through an ideal oxide) and its 20 nm IPD twin (coupling 0.45, window
+  3.7 V); `NAND flash: charge-trap cell (TANOS)` (program 17 V 1 ms to 5.97
+  V, erase -17 V 10 ms to 2.43 V, window 3.5 V, -2.7 V after 10 years at
+  85 °C) and `(SONOS)` (2 nm tunnel oxide, +-10 V: window 3.2 V, the erase
+  saturated by the gate's electrons, 88 % of the charge gone in 10 years);
+  `6T SRAM cell (65 nm, half-cell)` (hold SNM 419 mV, read SNM 209 mV, write
+  margin 0.175 V) and its cell-ratio-1 twin.
+- Band-to-band tunnelling along non-local paths (Solver page; models bit
+  13, `btbt_nonlocal`): each node follows the band edges along the field to
+  where the conduction and valence bands reach each energy of its cell, and
+  each path gets Kane's two-band WKB integral of the real band profile; the
+  net rate couples the occupations at the two ends and enters Newton
+  implicitly. Forward tunnel current (Esaki) and its valley come out; the
+  local models have neither. The I-V tab and the agent read a tunnel
+  diode's peak, valley, peak-to-valley ratio and negative resistance.
+  Templates: `Esaki tunnel diode (Ge)` (peak 160 A/cm² at 0.08 V, valley at
+  0.34 V; A/B with the local model) and `Tunnel FET (Si, double gate)` (SS
+  38 mV/dec).
+- Stacked gate-all-around FETs: `GAA nanosheet stack (3 sheets)` (three 30
+  x 5 nm sheets, L_g 12 nm, inner spacers, 104 µA per stack at 0.7 V, SS 80
+  mV/dec) and `GAA nanowire stack (3 wires)` (three 8 nm wires, 38 µA, SS 77
+  mV/dec), A/B twins at the same pitch, full 3-D on the prism mesh.
 
 - Soft-recovery diode in circuit netlists: `Dname a k model=lm tau= tm= [is= n= cj=]`
   (Lauritzen and Ma 1991). The stored charge is split into q_E and q_M with an
@@ -10,7 +53,7 @@
   `lm_tm`; `main.lm_fit` from I_F, di/dt, I_RM and the tail's decay), shown in
   the Results log and in the agent's assessment (`compact.lm`). A netlist with
   diodes and no device ports finds its operating point.
-- Templates (100 now): `Transient: PiN recovery, snappy (40 um drift)` (I_RM
+- Templates (109 now, with the ones above): `Transient: PiN recovery, snappy (40 um drift)` (I_RM
   −22 A, softness 0.68, fitted τ 391 ns, T_M 43 ns) and `... soft (100 um
   drift)` (softness 2.6) as A/B twins; `Circuit: double-pulse test, Si power
   MOSFET, soft-recovery diode` (E_on 7.05 µJ and a 34.7 A peak against 7.53 µJ
@@ -64,6 +107,14 @@
   section 41 follows the 1N4148 through its knee. 452 checks (552 with the
   templates). tests/check_release.py runs sections 27, 40-44 and reports the
   1N4148's BV; tests/gui_smoke.py has a 0.3.2 step (the knee in the GUI).
+- validate.py: sections 45 (10 checks: the Esaki diode's peak, peak voltage
+  and peak-to-valley ratio, the local model against the non-local one, the
+  tunnel FET's swing and current, the GAA stacks' currents) and 46 (15
+  checks: Tsu-Esaki/WKB against Fowler-Nordheim, the floating gate's V_th
+  against its coupling relation, the window, the ISPP slope, retention, the
+  TANOS window, the SRAM margins): 477 checks, 586 with the 109 templates.
+  check_release.py runs sections 27 and 40-46; test_agent.py section 19;
+  a GUI smoke step for the memory window.
 
 ## 0.3.1 (2026-12-09) - plots you can zoom; fields on planes and along paths; process implants, strain and hot carriers; 65 nm planar CMOS
 

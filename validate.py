@@ -3373,6 +3373,100 @@ def s44_recovery_contacts_fd_trace():
           float(np.all(np.diff(J[np.asarray(R["idrv"], bool)]) > 0)), 1, 0, "abs")
 
 
+
+def s45_btbt_gaa():
+    print("45. 0.3.2: band-to-band tunnelling along non-local paths (the Ge Esaki diode's forward peak, negative "
+          "resistance and valley; the Si tunnel FET below 60 mV/dec) and the stacked GAA nanosheet and nanowire FETs")
+    import tempfile, io, contextlib
+    import semiagent as A
+    tmp = tempfile.mkdtemp(prefix="semisim_045_")
+
+    def run(spec, tag, sweep=True):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return A.run_device(spec, out=os.path.join(tmp, tag), sweep=sweep, plot=False)
+    # (1) the Esaki diode: the electrons of the n side tunnel into the empty states of the p side's valence band
+    # while the two bands overlap (forward peak), then the window closes (negative resistance, valley)
+    t = time.time(); P = run("Esaki tunnel diode (Ge)", "esaki")
+    tn = (P.get("metrics", {}).get("extras") or {}).get("tunnel") or {}
+    check(45, "Ge Esaki diode (p++/n++ 1e20): forward peak current density (A/cm2) as its description",
+          tn.get("Jp_A_cm2", 0.), 160., 0.05, "rel", f"at {tn.get('Vp', float('nan')):.3f} V [{time.time() - t:.0f} s]")
+    check(45, "... the peak voltage (V): about a third of the band overlap", tn.get("Vp", 0.), 0.04, 0.12, "range")
+    check(45, "... a valley and a peak-to-valley ratio above 1000 (no excess current in the model)",
+          tn.get("PVCR", 0.), 1e3, 1e6, "range", f"(valley at {tn.get('Vv', float('nan')):.2f} V)")
+    rv = (P.get("metrics", {}).get("extras") or {}).get("reverse") or {}
+    tl = M.TEMPLATE_VARIANTS["Esaki tunnel diode (Ge)"][1][1]()
+    P2 = run(M.template_device_json("esaki local", tl), "esaki_l")
+    rv2 = (P2.get("metrics", {}).get("extras") or {}).get("reverse") or {}
+    def j_at(tag, v):                                   # |J| of the anode at V from the run's sweep.csv
+        a = np.genfromtxt(os.path.join(tmp, tag, "sweep.csv"), delimiter=",", skip_header=1)
+        return float(abs(np.interp(v, a[:, 0], a[:, 2])))
+    vp = tn.get("Vp", 0.08)
+    check(45, "... the local (Hurkx) model at the peak voltage: below 1e-4 of the non-local current",
+          j_at("esaki_l", vp) / max(j_at("esaki", vp), 1e-30), 0., 1e-4, "range")
+    check(45, "... and 1.5-4x the reverse (Zener) current at -0.2 V (the field alone, no path)",
+          abs(rv2.get("J_A_cm2", 0.)) / max(abs(rv.get("J_A_cm2", 1.)), 1e-30), 1.5, 4., "range")
+    # (2) the tunnel FET: the gate opens the source-channel tunnel window - steeper than kT/q ln 10
+    t = time.time(); P = run("Tunnel FET (Si, double gate)", "tfet")
+    m = P.get("metrics", {})
+    check(45, "Si double-gate TFET: subthreshold swing below 60 mV/dec", m.get("SS", 99.), 25., 55., "range",
+          f"[{time.time() - t:.0f} s]")
+    check(45, "... I_on at V_G = 1.2 V (A per cell) as its description", m.get("Ion", 0.), 2.42e-9, 0.10, "rel")
+    # (3) the GAA stacks at V_G = V_D = 0.7 V (full 3-D, prism mesh)
+    t = time.time(); P = run("GAA nanosheet stack (3 sheets)", "sheet", sweep=False)
+    Is = abs({x["terminal"]: x["I_A"] for x in P["bias_point"]["terminals"]}.get("Drain", 0.))
+    check(45, "GAA nanosheet stack (3 x 30 x 5 nm, Lg 12 nm): I_D (uA) at V_G = V_D = 0.7 V", Is * 1e6, 104.1, 0.03,
+          "rel", f"[{time.time() - t:.0f} s]")
+    t = time.time(); P = run("GAA nanowire stack (3 wires)", "wire", sweep=False)
+    Iw = abs({x["terminal"]: x["I_A"] for x in P["bias_point"]["terminals"]}.get("Drain", 0.))
+    check(45, "GAA nanowire stack (3 x 8 nm): I_D (uA)", Iw * 1e6, 38.39, 0.03, "rel", f"[{time.time() - t:.0f} s]")
+    check(45, "... sheets / wires: the drive in proportion to the wrapped perimeter (~2.6)", Is / max(Iw, 1e-30),
+          2.2, 3.2, "range")
+
+
+def s46_memory_cells():
+    print("46. 0.3.2: memory cells (semimemory) - Tsu-Esaki/WKB tunnelling against Fowler-Nordheim; the floating-gate "
+          "cell's program and erase against the coupling relation, ISPP slope, retention; the charge-trap (TANOS) "
+          "window; the 6T SRAM half-cell's static noise margins and write margin")
+    import semimemory as MM
+    # (1) a triangular SiO2 barrier (3.1 eV, 7 nm) at 1 K: the Tsu-Esaki integral with WKB against the
+    # Fowler-Nordheim formula (same masses; WKB vs the exact triangular-barrier exponent: a few %)
+    for E in (8e6, 1e7, 1.2e7):
+        V = E * 1e2 * 7e-9
+        lay = [("SiO2", 7e-9, np.array([3.1]), np.array([3.1 - V]))]
+        J = MM.te_flux(lay, -np.inf, 0., -np.inf, -V, MM.KB * 1.)[0] * MM.Q * 1e-4
+        check(46, f"Tsu-Esaki/WKB vs Fowler-Nordheim through 7 nm SiO2 at {E / 1e6:g} MV/cm", J, MM.fn_analytic(E),
+              0.06, "rel")
+    # (2) the floating gate: program and erase transients; V_th from transfer curves against the coupling relation
+    # V_th = V_th0 - Q_FG / C_CG with C_CG measured once at the fresh threshold bias
+    t = time.time(); tp = M._nand_fg(); R = MM.fg_window(tp, models=tp["models"])
+    check(46, "floating gate: programmed V_th (transfer curve) vs the coupling relation (V)", R["Vth_p"],
+          R["rows_p"][-1]["Vth"], 0.03, "abs", f"[{time.time() - t:.0f} s]")
+    check(46, "... erased V_th vs the coupling relation (V)", R["Vth_e"], R["rows_e"][-1]["Vth"], 0.03, "abs")
+    check(46, "... threshold window (V) as the description (18 V 1 ms / -18 V 10 ms)", R["window"], 6.60, 0.03, "rel")
+    check(46, "... gate coupling ratio C_CG / C_T", R["coupling"]["alpha"], 0.50, 0.60, "range")
+    t = time.time()
+    I = MM.fg_ispp(tp, models=tp["models"], start="erased")              # 14 V + 0.5 V steps, 10 us, 10 pulses
+    st = [r["step"] for r in I["rows"][4:8]]
+    check(46, "... ISPP from the erased cell: dV_th / dV_pgm of pulses 5-8 (16-17.5 V) ~1 (the tunnel current "
+          "settles)", float(np.mean(st)), 0.95, 1.08, "range",
+          f"({', '.join(f'{x:.3f}' for x in st)}) [{time.time() - t:.0f} s]")
+    Rt = MM.fg_retention(tp, models=tp["models"], Qs=R["Qp"], Vth0=R["Vth0"], CCG=R["coupling"]["CCG"])
+    check(46, "... 10 years at 85 C through a defect-free 7 nm oxide: relative loss", abs(Rt["loss"]), 0., 1e-6,
+          "range")
+    # (3) the charge-trap cell
+    t = time.time(); tc = M._tanos(); W = MM.ct_window(tc, models=tc["models"])
+    check(46, "charge trap (TANOS): programmed V_th (17 V, 1 ms) as the description", W["Vth_p"], 5.96, 0.03, "rel",
+          f"[{time.time() - t:.0f} s]")
+    check(46, "... the window after -17 V, 10 ms (V)", W["window"], 3.53, 0.05, "rel")
+    check(46, "... the electrons sit near the tunnel oxide (centroid in nm from it)", W["rows_p"][-1]["centroid"],
+          1., 3., "range")
+    # (4) the SRAM half-cell
+    t = time.time(); ts = M._sram65(); S = MM.sram_analyse(ts, models=ts["models"], N=13)
+    check(46, "6T SRAM (65 nm half-cell): hold SNM (mV)", S["snm_hold"][0] * 1e3, 418.6, 0.05, "rel",
+          f"[{time.time() - t:.0f} s]")
+    check(46, "... read SNM (mV): the read bump of the pass gate", S["snm_read"][0] * 1e3, 209.2, 0.08, "rel")
+    check(46, "... write margin (V)", S["wm"], 0.175, 0.03, "abs")
+
 SECTIONS = {1: s1_equilibrium, 2: s2_reverse, 3: s3_forward, 4: s4_sic_blocking, 5: s5_hetero,
             6: s6_mos, 7: s7_nmos, 8: s8_bjt, 9: s9_templates, 10: s10_cmos_finfet,
             11: s11_tunnelling, 12: s12_mlda_lombardi, 13: s13_prism_mesh, 14: s14_metal_contacts,
@@ -3384,7 +3478,7 @@ SECTIONS = {1: s1_equilibrium, 2: s2_reverse, 3: s3_forward, 4: s4_sic_blocking,
             32: s32_tune_calibrate, 33: s33_btbt, 34: s34_light, 35: s35_weighted_currents,
             36: s36_trap_dynamics, 37: s37_current_drive, 38: s38_small_signal_ac, 39: s39_fermi_dirac, 40: s40_self_heating,
             41: s41_final_round, 42: s42_fields_implants, 43: s43_strain_hot_65nm,
-            44: s44_recovery_contacts_fd_trace}
+            44: s44_recovery_contacts_fd_trace, 45: s45_btbt_gaa, 46: s46_memory_cells}
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -3394,7 +3488,7 @@ if __name__ == "__main__":
                     help="only the first checks of every section (a smoke test of the physics, a few minutes)")
     a = ap.parse_args()
     QUICK = 2 if a.quick else 0
-    sel = [int(s) for s in a.only.split(",") if s.strip()] or [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44] + ([9] if a.templates else [])
+    sel = [int(s) for s in a.only.split(",") if s.strip()] or [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46] + ([9] if a.templates else [])
     T0 = time.time(); times = []
     for s in sel:
         t = time.time()

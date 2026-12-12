@@ -582,6 +582,88 @@ along the channel become interface-trap defects under the gate (a constant
 $`D_{it} = \Delta N_{it}/1.12`$ eV across the gap, acceptor-like above
 midgap); the monitor transfer curve is solved again after each stress time.
 
+### Band-to-band tunnelling along paths (0.3.2)
+
+The local models (Hurkx, Kane) give each node a generation from its own
+field. With `btbt_nonlocal` on (models bit 13), each node of the
+rectangular mesh whose field is above 5e4 V/cm follows the band edges
+along the field both ways: for sub-energies $`E`$ in its cell's span
+($`w = F h_u`$ wide, $`h_u`$ the cell's size along the field) a path runs
+up the potential to $`x_2`$, where the conduction band has come down to
+$`E`$, and back to $`x_1`$, where the valence band has come up to $`E`$.
+Its rate is Kane's with the two-band WKB integral of the real band
+profile,
+
+```math
+G = A\left(\frac{F_a}{1\ \text{V/cm}}\right)^{P} \exp\!\left(-\frac{8B}{\pi E_g^{3/2}}\int_{x_1}^{x_2}\sqrt{\frac{\varepsilon\,(E_g-\varepsilon)}{E_g}}\,dx\right),\quad F_a = \frac{E_g}{x_2-x_1},\ \varepsilon = E - E_v(x),
+```
+
+which is $`A F^P e^{-B/F}`$ wherever the field is uniform. A path that
+leaves the semiconductor or is longer than 40 nm does not exist. The net
+rate couples the occupations at the path's ends: the electron leaves the
+valence band at $`x_1`$ (hole quasi-Fermi level there) for the conduction
+band at $`x_2`$ (electron quasi-Fermi level there),
+
+```math
+R = -G\,\big(\langle f_v\rangle - \langle f_c\rangle\big),
+```
+
+with the Fermi factors averaged over the cell's span, so the narrow
+forward window of a tunnel diode (qV wide, a fraction of a nanometre at
+MV/cm) counts in full on any mesh. The term enters the continuity
+equations implicitly, like SRH (its derivatives in $`n`$ and $`p`$ are
+positive). Forward bias makes $`R`$ change sign: the Esaki current, which
+the local models do not have, and the valley once the bands stop
+overlapping. The prism mesh uses the local path.
+
+### Memory cells (0.3.2)
+
+`semimemory.py` drives the solver for the memory templates. Each column
+of the gate stack (a node of the storage layer's footprint) gets its own
+1-D tunnelling currents, Tsu-Esaki with WKB through its layers (direct
+and Fowler-Nordheim, electrons and holes):
+
+```math
+J = \frac{q\,m_s\,kT}{2\pi^2\hbar^3}\int T(E)\,\ln\frac{1+e^{(E_{F1}-E)/kT}}{1+e^{(E_{F2}-E)/kT}}\,dE .
+```
+
+**Floating gate.** The floating gate is a `Metal (incl.)` region (an
+equipotential); its charge $`Q`$ is a uniform charge density put on its
+nodes. $`dQ/dt = -(I_\text{tun} - I_\text{blk})`$ is integrated with
+steps of at most 5 mV of floating-gate potential; between full solves
+(every 0.1 V) the column readings move with the linear response measured
+at the last solve. The threshold voltage comes from transfer curves of
+the charged cell (100 nA·W/L at V_D = 0.1 V) and, between them, from the
+coupling relation $`V_{th} = V_{th0} - Q/C_{CG}`$ with $`C_{CG}`$ and
+$`\alpha_G = C_{CG}/C_T`$ measured at the fresh threshold bias. Program
+saturates where the blocking layer leaks what the tunnel oxide injects;
+the ISPP slope $`dV_{th}/dV_\text{pgm}`$ is 1 while the tunnel current
+alone sets the charge.
+
+**Charge trap.** The Si3N4 layer holds electron traps (a Gaussian of
+depths, $`E_t \pm \sigma_E`$ below its conduction band) and hole traps on
+every node of every column. Carriers tunnel into its bands (from the
+channel or the gate), cross it along the field and are captured on the
+way (cross-sections $`\sigma_n, \sigma_p`$; an electron meeting a trapped
+hole recombines, $`\sigma_r`$). Trapped carriers leave by Poole-Frenkel
+emission, $`\nu_0 \exp(-(E_t - \beta\sqrt F)/kT)`$, and by trap-to-band
+tunnelling through the nitride's gap and the outer oxide; the empty traps
+capture emitted carriers again on their way, and the band offsets at the
+layer's edges hold them unless they tunnel out. The occupations advance by
+an exponential integrator with the rates held over a step. $`V_{th}`$ is
+read from transfer curves at the ends of each pulse; between reads, from
+the charge-centroid relation $`\Delta V_{th} = -\sum \sigma_j s_j`$
+($`s_j`$ the elastance from the gate) over the columns above the channel,
+scaled to the reads.
+
+**SRAM.** The 6T half-cell holds the pass gate, the pull-down and the
+pull-up with Q floating and QB driven: its transfer curves V_Q(V_QB) at
+hold (WL = 0) and read (WL = BL = V_DD) are mirrored into butterflies; the
+static noise margin is the side of the largest square in the smaller lobe
+(Seevinck, List and Lohstroh 1987). The write margin: with Q = '1' and
+QB = 0, the bit line is swept down until V_Q falls to the read curve's
+trip point.
+
 ## 6. Numbers from a solution
 
 | Number | How it is computed |
@@ -603,9 +685,9 @@ parameter table and the Transient tab.
 ## 7. How it is checked
 
 `python3 validate.py` runs the core against closed-form theory and exact
-solutions: 452 checks in 43 sections (about 34 minutes on two cores);
-`--templates` adds section 9, every one of the 100 templates at its default
-bias: 552 checks. Each check prints its value, the reference and the
+solutions: 477 checks in 45 sections (about 50 minutes on two cores);
+`--templates` adds section 9, every one of the 109 templates at its default
+bias: 586 checks. Each check prints its value, the reference and the
 tolerance. Some of them:
 
 | Check | Agreement |
@@ -623,6 +705,9 @@ tolerance. Some of them:
 | A deep level's conductance peak against $`\omega = 2e_n`$ (Losee) | 2.00 $`e_n`$ |
 | Degenerate n++/n built-in potential (Fermi-Dirac) | exact (1e-4 V) |
 | Uniform Joule heating of a bar against the parabola; $`\kappa(T)`$ by the Kirchhoff transform | 2e-11; 3e-6 |
+| Tsu-Esaki/WKB tunnelling through 7 nm SiO2 against Fowler-Nordheim, 8-12 MV/cm | within 4.3 % |
+| Floating-gate V_th from transfer curves against the coupling relation | within 12 mV |
+| Ge Esaki diode: forward peak, peak voltage ≈ a third of the band overlap; Si TFET swing | 160 A/cm² at 0.08 V; 38 mV/dec |
 
 The full table with every section and its result is in the manual
 ([Validation](MANUAL.md#validation)), the references in

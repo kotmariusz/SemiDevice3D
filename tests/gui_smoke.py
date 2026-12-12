@@ -758,6 +758,30 @@ try:
         assert "avalanche knee near" in log, log[-400:]
     step("0.3.2 an avalanche knee in a voltage sweep: traced by current, BV, no failed points", knee032)
 
+    def mem032():                        # 0.3.2: memory cells - a short program/erase window and retention
+        app._load("NAND flash: floating-gate cell"); pump(0.4)
+        assert (app.tmeta.get("memory") or {}).get("kind") == "fg", app.tmeta.get("memory")
+        app._mem_win(); pump(0.4)
+        v = app._mem_vars; v["tp"].set("1e-5"); v["te"].set("1e-5"); v["ty"].set("1")
+        app._mem_window(); wait(900)
+        R = app._mem_last or {}
+        assert R.get("kind") == "fg" and R["window"] > 1.0, R.get("window")
+        assert R["Vth_p"] > R["Vth0"] > R["Vth_e"], (R["Vth_p"], R["Vth0"], R["Vth_e"])
+        app._mem_ret(); wait(600)
+        R = app._mem_last or {}; assert R.get("kind") == "retention" and len(R["rows"]) > 3, R.get("kind")
+        v["ne"].set("5e12"); app._mem_store(); pump(0.2)
+        assert app.tmeta.get("stored") == {app.tmeta["memory"]["store"]: 5e12}, app.tmeta.get("stored")
+        js = app._device_json(); M.check_device_json(js)
+        assert js["meta"].get("stored") and js["meta"].get("memory"), "the stored charge and the memory entry travel with the file"
+        app._run(); wait()
+        assert "CONVERGED" in app.sv.get() and "NOT" not in app.sv.get(), app.sv.get()
+        app._mem_top.destroy(); pump(0.2)
+        app._load("6T SRAM cell (65 nm, half-cell)"); pump(0.4)
+        app._mem_win(); pump(0.4)
+        assert "N" in app._mem_vars, "the SRAM window"
+        app._mem_top.destroy(); pump(0.2)
+    step("0.3.2 memory cells: floating-gate program/erase window, retention, a stored charge; the SRAM window", mem032)
+
     def buttons():
         b = app.b_run   # a toolbar button: disabled while busy, invokable when idle
         assert str(b.cget("state")) in ("normal", "active"), b.cget("state")

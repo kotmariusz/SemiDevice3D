@@ -6,12 +6,12 @@ look at its bands, fields, current flow (flowlines, particles animated in
 the map and in 3-D)
 and I-V curves, extract MOSFET on-resistance and capacitances - and compare
 designs side by side, curves and a table of their parameters. A C core (OpenMP) does the numerics; the interface is
-Python/Tk. 100 ready-made devices are included: diodes, BJTs (among them
+Python/Tk. 109 ready-made devices are included: diodes, BJTs (among them
 comb-emitter power transistors, the lateral PNP of an LDO regulator, and
 small sections that show the Kirk effect, emitter current crowding, the
-Early effect, avalanche breakdown and snapback), MOSFETs, FinFETs, a CMOS inverter,
+Early effect, avalanche breakdown and snapback), MOSFETs, FinFETs, stacked nanosheet and nanowire GAA FETs, a CMOS inverter,
 JFETs, GaN HEMTs, Si and SiC power devices, solar cells, LEDs and
-photodiodes. New in 0.3.2: a soft-recovery (Lauritzen-Ma) diode for circuit netlists, fitted to any simulated recovery, with snappy and soft PiN templates and a double-pulse test; voltage sweeps that go through an avalanche knee (the knee traced by a current drive by itself, BV where the current is 100 times its leakage); real Schottky contact models on the SiC JBS template; Fermi-Dirac statistics on large Gummel-only devices; the agent judges AC and self-heated runs; the old 0.25 µm MOSFETs built from implants; a drawer that fits from 340 px. In 0.3.1: maps you can zoom with contour lines on all of them, the electric field on planes and each material's critical field, bands, field and current along a path you draw (straight or curved), a breakdown estimate from one solution; process implants (ion, energy, dose, a tilted beam in rotations shadowed by the gate, an anneal); strain from SiGe and stressed layers through an elastic solver (piezoresistive mobility, band shifts); hot carriers (the lucky-electron gate current and hot-carrier ageing); and six 65 nm planar CMOS templates built from their process, with a halo V_th roll-off grid. In 0.3.0: small-signal AC - the admittance matrix Y(f) at a
+photodiodes, flash and SRAM memory cells, a tunnel diode and a tunnel FET. New in 0.3.2: memory cells - NAND floating-gate and charge-trap (TANOS, SONOS) cells programmed, erased and baked in time with the tunnelling through every column of the stack (threshold window, ISPP, retention), and a 6T SRAM half-cell's butterflies, static noise margins and write margin; band-to-band tunnelling along non-local paths (the forward peak and valley of an Esaki diode, a tunnel FET below 60 mV/dec); stacked three-sheet and three-wire GAA FETs; a soft-recovery (Lauritzen-Ma) diode for circuit netlists, fitted to any simulated recovery, with snappy and soft PiN templates and a double-pulse test; voltage sweeps that go through an avalanche knee (the knee traced by a current drive by itself, BV where the current is 100 times its leakage); real Schottky contact models on the SiC JBS template; Fermi-Dirac statistics on large Gummel-only devices; the agent judges AC and self-heated runs; the old 0.25 µm MOSFETs built from implants; a drawer that fits from 340 px. In 0.3.1: maps you can zoom with contour lines on all of them, the electric field on planes and each material's critical field, bands, field and current along a path you draw (straight or curved), a breakdown estimate from one solution; process implants (ion, energy, dose, a tilted beam in rotations shadowed by the gate, an anneal); strain from SiGe and stressed layers through an elastic solver (piezoresistive mobility, band shifts); hot carriers (the lucky-electron gate current and hot-carrier ageing); and six 65 nm planar CMOS templates built from their process, with a halo V_th roll-off grid. In 0.3.0: small-signal AC - the admittance matrix Y(f) at a
 bias point, f_T and f_max of a transistor, C(f) and G(f), with traps that
 answer at their own rates (admittance spectroscopy) - and high-frequency C-V
 (an MOS capacitor's inversion layer no longer follows at 1 MHz); Fermi-Dirac
@@ -234,8 +234,13 @@ maximise button). On a Mac, ⌘R runs and ⌘. stops.
 
 ## Status
 
-- The physics is checked against textbook theory (`validate.py`, 452
+- The physics is checked against textbook theory (`validate.py`, 477
   checks), not yet against measurements of real devices.
+- 0.3.2's memory cells tunnel through ideal oxides only (no trap-assisted
+  or stress-induced leakage: a floating gate keeps its charge), in a 2-D
+  section without neighbouring cells; the charge-trap layer's parameters
+  are typical silicon-nitride values, not a fit to one process; SRAM
+  margins are DC with identical halves.
 - 0.3.1's process models are first versions: the implant range table is
   approximate (~15-20 %; type a profile by its peak and depth for exact
   numbers), strain is elastic and plane-strain in a 2-D section, the
@@ -247,7 +252,8 @@ maximise button). On a Mac, ⌘R runs and ⌘. stops.
 - Results can be wrong; self-heating is a lumped estimate (a heat map and
   one device temperature fed back, not a temperature that varies across
   the device in the electrical models), band-to-band
-  tunnelling is a local model, light is absorbed in one pass (no
+  tunnelling along non-local paths is a two-band WKB model on the
+  rectangular mesh (no phonon assistance or trap-assisted tunnelling), light is absorbed in one pass (no
   reflections inside the device or light trapping), transients put the
   device into a circuit of at most four
   device nodes (one simulated device) and are fast for 1-D and 2-D devices,
