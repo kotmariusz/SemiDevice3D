@@ -4506,6 +4506,428 @@ def T_gaa_nanowire():
                 dense_x=[g0,g1],dense_y=[],dense_z=[],
                 desc="GAA Si nanowire n-FET - 10nm round wire, Lg 20nm, SiO2/HfO2 stack wrapped all around; I_D(V_G) at V_D=0.7V")
 
+# ── stacked gate-all-around (0.3.2): nanosheets and nanowires ──────────
+GAA_STACK = dict(n=3, Lg=12., isp=5., sd=15., T=5., W=30., D=8., pitch=15., til=0.6, thk=1.5,
+                 rc=2., top=6., side=6., pm=4.55, VDD=0.7, Nch=1e15, Nsd=2e20)
+def _gaa_stack(kind="sheet", **kw):
+    """Stacked gate-all-around n-FET (3/2 nm node class), full 3-D on the prism
+    mesh: n Si nanosheets (W x T, rounded corners) or n round nanowires (D)
+    stacked at one vertical pitch; each wrapped by SiO2 + HfO2 and a metal gate
+    that fills the gaps between them; SiN inner spacers between the channels at
+    both gate edges; n+ source/drain epitaxy merging the channels' ends; the
+    stack on bottom dielectric isolation (the domain's floor). x = source ->
+    drain, y = up the stack (y = 0 the top), z = across."""
+    p = dict(GAA_STACK); p.update(kw)
+    n, Lg, isp, sd = int(p["n"]), p["Lg"], p["isp"], p["sd"]
+    til, thk = p["til"], p["til"] + p["thk"]
+    g0 = sd + isp; g1 = g0 + Lg; Lx = g1 + isp + sd
+    sheet = kind == "sheet"
+    w = p["W"] if sheet else p["D"]                      # channel width (z)
+    hgt = p["T"] if sheet else p["D"]                    # channel height (y)
+    gap = p["pitch"] - hgt
+    if gap < 2 * thk + 1.:
+        raise ValueError(f"the pitch leaves {gap - 2 * thk:.1f} nm of gate metal between the channels")
+    Ly = p["top"] + n * hgt + (n - 1) * gap + p["top"]
+    Lz = w + 2 * p["side"]; zc = 0.5 * Lz
+    ys = [p["top"] + k * p["pitch"] for k in range(n)]   # top edge of each channel
+    shapes = []
+    for y0 in ys:
+        if sheet:
+            shapes.append(SM.Shape.rounded_rect("x", y0, zc - 0.5 * w, y0 + hgt, zc + 0.5 * w, p["rc"]))
+        else:
+            shapes.append(SM.Shape.circle("x", y0 + 0.5 * hgt, zc, 0.5 * w))
+    y_lo, y_hi = ys[0], ys[-1] + hgt                     # the stack's span in y
+    regs = [Reg("SiO2", 0, 0, 0, Lx, Ly, Lz, "i", 0., "outer spacer / interlayer oxide"),
+            Reg("Si3N4", g0 - isp, y_lo, 0, g0, y_hi, Lz, "i", 0., "inner spacer (source side)"),
+            Reg("Si3N4", g1, y_lo, 0, g1 + isp, y_hi, Lz, "i", 0., "inner spacer (drain side)")]
+    nm = "sheet" if sheet else "wire"
+    for k, sh in enumerate(shapes):
+        regs += [Reg("HfO2", g0, 0, 0, g1, Ly, Lz, "i", 0., f"HfO2 ({nm} {k + 1})", shape=sh.offset(thk)),
+                 Reg("SiO2", g0, 0, 0, g1, Ly, Lz, "i", 0., f"interfacial SiO2 ({nm} {k + 1})", shape=sh.offset(til)),
+                 Reg("Si", 0, 0, 0, Lx, Ly, Lz, "p", p["Nch"], f"channel ({nm} {k + 1})", shape=sh),
+                 Reg("Si", 0, 0, 0, g0, Ly, Lz, "n", p["Nsd"], f"n+ extension ({nm} {k + 1}, source)", shape=sh),
+                 Reg("Si", g1, 0, 0, Lx, Ly, Lz, "n", p["Nsd"], f"n+ extension ({nm} {k + 1}, drain)", shape=sh)]
+    z_lo, z_hi = zc - 0.5 * w, zc + 0.5 * w
+    regs += [Reg("Si", 0, y_lo, z_lo, g0 - isp, y_hi, z_hi, "n", p["Nsd"], "n+ source epitaxy"),
+             Reg("Si", g1 + isp, y_lo, z_lo, Lx, y_hi, z_hi, "n", p["Nsd"], "n+ drain epitaxy")]
+    L = (Lx, Ly, Lz)
+    j0, j1, k0, k1 = y_lo / Ly, y_hi / Ly, z_lo / Lz, z_hi / Lz
+    cons = [Con(0, j0, j1, k0, k1, 0, 0., 4.05, "Source"),
+            Con(1, j0, j1, k0, k1, 0, p["VDD"], 4.05, "Drain")]
+    # the gate: one box per channel, from mid-gap to mid-gap, minus that channel's stack
+    cuts = [0.] + [ys[k] + hgt + 0.5 * gap for k in range(n - 1)] + [Ly]
+    for k, sh in enumerate(shapes):
+        cons.append(con_box(g0, cuts[k], 0., g1, cuts[k + 1], Lz, L, 2, p["VDD"],
+                            f"Gate ({nm} {k + 1})", p["pm"], net="Gate", shape=sh.offset(thk).outside()))
+    weff = n * (2 * (w + hgt) - (8 - 2 * np.pi) * p["rc"] if sheet else np.pi * w)
+    eot = til + p["thk"] * 3.9 / 22.
+    dz = [z_lo, zc, z_hi]
+    return dict(Lx=Lx, Ly=Ly, Lz=Lz, Nx=34, Ny=40, Nz=30, regs=regs, cons=cons,
+                ivc=2, ivS=0., ivE=p["VDD"], ivN=15, ivnet="Gate", ivout="Drain", models=255,
+                mesh="tri", extrude="x", view=("YZ", 0.5 * (g0 + g1)), wl=weff / Lg, cut="X",
+                dense_x=[g0 - isp, g0, g1, g1 + isp], dense_y=[], dense_z=dz if sheet else [],
+                desc=(f"Stacked GAA n-FET - {n} Si nano{nm}s " +
+                      (f"{w:g} x {hgt:g} nm" if sheet else f"{w:g} nm round") +
+                      f" at {p['pitch']:g} nm pitch, Lg {Lg:g} nm, inner spacers, EOT {eot:.2f} nm; "
+                      f"I_D(V_G) at V_D = {p['VDD']:g} V"))
+
+def T_gaa_nanosheet():
+    """GAA nanosheet stack - three stacked Si nanosheets with the gate all around each (3/2 nm class).
+
+    Device: three 30 x 5 nm Si sheets (1e15, corners rounded r = 2 nm) stacked at a 15 nm pitch, L_g
+    = 12 nm; each wrapped by 0.6 nm SiO2 + 1.5 nm HfO2 (EOT 0.87 nm) and a metal gate (4.45 eV) that
+    fills the 10 nm gaps between them; 5 nm SiN inner spacers between the sheets at both gate
+    edges; n+ (2e20) source/drain epitaxy merging the sheet ends, abrupt at the gate edges; the
+    stack on bottom dielectric isolation. Full 3-D on the prism mesh.
+    Run: Run solves V_G = V_D = 0.7 V; Sweep is I_D(V_G), 0 to 0.7 V.
+    Look at: Structure (the section through the gate: three sheets in their stacks), 3D Slicer
+    log10(n) across the gate (the electrons in each sheet), I-V.
+    Expect: V_th ~0.27 V (max g_m; ~0.31 V at 100 nA x W/L), SS ~80 mV/dec, I_on ~104 uA per
+    stack at V_G = V_D = 0.7 V (~500 uA/um of the ~200 nm wrapped perimeter), I_off ~3e-10 A;
+    DIBL ~97 mV/V (constant-current V_th at 0.05 and 0.7 V). Against the wire stack: 2.7x the
+    current, a softer SS and ~8x the leakage.
+    Variants: A/B against the three-nanowire stack at the same pitch.
+    Try: Drain = 0.05 V and sweep again (DIBL); the sheet width (Regions page) to trade drive
+    current against electrostatics.
+    Limits: drift-diffusion with the MLDA quantum correction (no subbands, no ballistic transport);
+    abrupt junctions at the gate edges; no contact resistance, strain or self-heating.
+    Sources: Loubet et al., VLSI 2017; Barraud et al., IEDM 2017; Colinge 2004."""
+    return _gaa_stack("sheet")
+
+def T_gaa_nanowire_stack():
+    """GAA nanowire stack - three stacked round Si nanowires, 8 nm, the nanosheet's twin at one pitch.
+
+    Device: three 8 nm round Si wires (1e15) stacked at the nanosheet's 15 nm pitch, L_g = 12 nm,
+    each wrapped by 0.6 nm SiO2 + 1.5 nm HfO2 (EOT 0.87 nm) and a metal gate (4.45 eV) that fills
+    the gaps; 5 nm SiN inner spacers; n+ source/drain epitaxy merging the wire ends; bottom
+    dielectric isolation. Full 3-D on the prism mesh.
+    Run: Run solves V_G = V_D = 0.7 V; Sweep is I_D(V_G), 0 to 0.7 V.
+    Look at: Structure, 3D Slicer log10(n) across the gate, I-V against the nanosheet stack.
+    Expect: V_th ~0.31 V (max g_m; ~0.34 V at 100 nA x W/L), SS ~77 mV/dec, I_on ~38 uA per stack
+    at V_G = V_D = 0.7 V (~510 uA/um of the 75 nm wrapped perimeter), I_off ~3.5e-11 A, DIBL ~78
+    mV/V: tighter electrostatics than the sheets, a third of their current in the same footprint.
+    Variants: A/B against the three-nanosheet stack.
+    Try: Drain = 0.05 V and sweep again (DIBL); 'GAA nanowire FET (round)' is one 10 nm wire at
+    L_g = 20 nm.
+    Limits: drift-diffusion with the MLDA quantum correction (no 1-D subbands, no ballistic
+    transport); abrupt junctions; no contact resistance, strain or self-heating.
+    Sources: Mertens et al., VLSI 2016; Barraud et al., IEDM 2016; Colinge 2004."""
+    return _gaa_stack("wire")
+
+
+# ══════════════════════════════════════════════════════════════
+#  BAND-TO-BAND TUNNELLING DEVICES (0.3.2): Esaki diode, tunnel FET
+# ══════════════════════════════════════════════════════════════
+def _esaki(mat="Ge", N=1e20, nonlocal_=True):
+    """An abrupt p++/n++ tunnel (Esaki) diode: a 200 nm column, 1-D in
+    effect, the mesh dense at the junction; Fermi-Dirac statistics."""
+    Lx, Ly, Lz = 200., 20., 20.
+    regs = [Reg(mat, 0, 0, 0, 100, Ly, Lz, "p", N, f"p++ {mat} anode"),
+            Reg(mat, 100, 0, 0, Lx, Ly, Lz, "n", N, f"n++ {mat} cathode")]
+    cons = [con_full(0, 0, 0.1, "Anode"), con_full(1, 0, 0., "Cathode")]
+    return dict(Lx=Lx, Ly=Ly, Lz=Lz, Nx=200, Ny=3, Nz=3, regs=regs, cons=cons,
+                ivc=0, ivS=-0.2, ivE=0.5, ivN=36, dense_x=[100.], dense_y=[], dense_z=[],
+                models=M_DEFAULT | M_FD | (M_BTBNL if nonlocal_ else M_BTB),
+                desc=f"{mat} tunnel (Esaki) diode, p++/n++ {N:.0e} cm-3 - forward peak and valley "
+                     + ("(non-local band-to-band tunnelling)" if nonlocal_ else "(local Hurkx model)"))
+
+def T_esaki_ge():
+    """Esaki tunnel diode (Ge) - a germanium p++/n++ junction whose forward current peaks and falls.
+
+    Device: abrupt p++ / n++ Ge (1e20 cm-3 each side, degenerate), 100 nm each side; a 20 x 20 nm
+    column, 1-D in effect, the mesh dense at the junction. Fermi-Dirac statistics and band-to-band
+    tunnelling along non-local paths on.
+    Run: Run solves the anode at +0.1 V (near the peak); Sweep is -0.2 to +0.5 V in 36 points.
+    Look at: I-V (linear scale: the peak, the negative-resistance region, the valley, then the
+    diode's own forward current), Bands at the peak (the conduction band on the n side above the
+    valence band on the p side: the window electrons tunnel through), 3D Slicer log10 G.
+    Expect: a forward peak of ~160 A/cm2 at +0.08 V, negative resistance (~-0.8 mOhm cm2) down to
+    a valley of ~0.02 A/cm2 near +0.34 V (peak-to-valley ~9000: no excess current here), then the
+    diffusion current; ~-2200 A/cm2 at -0.2 V (Zener). The local variant: a forward bump of only
+    ~2e-6 A/cm2 and 2.3x the reverse current.
+    Variants: A/B with the local Hurkx model, which has no forward tunnel current to speak of.
+    Try: the doping 5e19 (a smaller window: the peak falls ~40x and moves to lower voltage); Si
+    instead of Ge (Regions page): an indirect, wider gap, a far smaller peak.
+    Limits: no excess (trap-assisted) current, so the valley is far deeper than in a real diode
+    (peak-to-valley ratios of measured Ge diodes are ~5-20); a two-band tunnelling mass from Kane's
+    B; no series resistance.
+    Sources: Esaki, Phys. Rev. 109, 603 (1958); Sze and Ng 2007 (ch. 2); Hurkx et al., IEEE TED 39,
+    331 (1992)."""
+    return _esaki("Ge")
+
+def _tfet(pm=4.3, tsi=10., nonlocal_=True, VD=0.6):
+    """A double-gate silicon n-type tunnel FET: p+ source, intrinsic channel
+    under two gates (1 nm EOT, top and bottom faces), n+ drain; a 2-D
+    section through the body, 100 nm deep."""
+    Lx, Ly, Lz = 150., tsi, 100.
+    regs = [Reg("Si", 0, 0, 0, Lx, Ly, Lz, "p", 1e15, "intrinsic channel"),
+            Reg("Si", 0, 0, 0, 50, Ly, Lz, "p", 1e20, "p+ source"),
+            Reg("Si", 100, 0, 0, Lx, Ly, Lz, "n", 5e18, "n+ drain")]
+    cons = [con_full(0, 0, 0., "Source"), con_full(1, 0, VD, "Drain"),
+            con_part(2, 50 / Lx, 100 / Lx, 0, 1, 2, 1.0, "Gate (top)", pm, tox=1.0, net="Gate"),
+            con_part(3, 50 / Lx, 100 / Lx, 0, 1, 2, 1.0, "Gate (bottom)", pm, tox=1.0, net="Gate")]
+    return dict(Lx=Lx, Ly=Ly, Lz=Lz, Nx=150, Ny=24, Nz=3, regs=regs, cons=cons,
+                ivc=2, ivS=0., ivE=1.2, ivN=25, ivnet="Gate", ivout="Drain", wl=2 * Lz / 50.,
+                dense_x=[50., 100.], dense_y=[0., tsi], dense_z=[],
+                models=M_DEFAULT | M_FD | (M_BTBNL if nonlocal_ else M_BTB),
+                desc=f"Si double-gate tunnel FET, Lg 50 nm, {tsi:g} nm body, EOT 1 nm - I_D(V_G) at V_D = {VD:g} V "
+                     + ("(non-local band-to-band tunnelling)" if nonlocal_ else "(local Hurkx model)"))
+
+def T_tfet_si():
+    """Tunnel FET (Si, double gate) - a gate-controlled p+/i/n+ junction that turns on by band-to-band tunnelling.
+
+    Device: p+ source (1e20), a nearly intrinsic channel (1e15) under two gates (4.30 eV, 1 nm
+    EOT, top and bottom), n+ drain (5e18, lighter to weaken the ambipolar branch); a 10 nm body, L_g
+    = 50 nm, a 2-D section 100 nm deep. Fermi-Dirac and non-local band-to-band tunnelling on.
+    Run: Run solves V_G = 1 V, V_D = 0.6 V; Sweep is I_D(V_G), 0 to 1.2 V.
+    Look at: I-V (semi-log: below 60 mV/dec over a few decades, then a slow rise), Bands along the
+    body near a gate (the source's valence band facing the channel's conduction band), 3D Slicer
+    log10 G (the generation at the source edge).
+    Expect: SS ~38 mV/dec at its steepest (below the 60 mV/dec of any MOSFET at 300 K), V_th
+    ~0.79 V, I_on ~2.4e-9 A per cell at V_G = 1.2 V (~0.024 uA/um), I_off ~6e-16 A at V_G = 0:
+    the off-current of a tunnel junction, the on-current of an indirect gap.
+    Variants: A/B with the local Hurkx model: the field at the junction alone overestimates the
+    current at low gate voltage and smears the turn-on.
+    Try: the body 5 nm (Regions page and the gates' positions stay: steeper); the drain 1e20 (the
+    ambipolar branch at negative V_G grows).
+    Limits: silicon's indirect gap keeps the on-current low (the reason for Ge or III-V sources);
+    no trap-assisted tunnelling, so the off-state is too clean; no field-induced quantisation.
+    Sources: Ionescu and Riel, Nature 479, 329 (2011); Seabaugh and Zhang, Proc. IEEE 98, 2095
+    (2010); Hurkx et al., IEEE TED 39, 331 (1992)."""
+    return _tfet()
+
+
+# ── memory cells (0.3.2): NAND floating gate, charge trap, 6T SRAM (semimemory.py) ──
+# A 2-D section along the bit line (x along the channel, y down from the top of the stack,
+# one cell along z).  The stored charge sits in a region named by t['memory']['store']:
+# the floating gate is a 'Metal (incl.)' region (eps_r 1e3: an equipotential that keeps the
+# charge put in it), the trap layer a Si3N4 region.  t['stored'] = {region label: electrons per
+# cm^2 of its footprint} puts a charge in it for a plain Run or Sweep (semimemory sets it per node
+# during program, erase and retention).
+def _mem_stack(kind="fg", L=60., tox=7., store=20., block=(("Al2O3", 12.),), Nch=1e18,
+               Nsd=5e19, pm=4.6, Lz=60., sd=50., ov=5., xj=20., deep=200., tcg=6.):
+    """The gate stack of a planar memory cell over a p-well: n+ source/drain (xj deep, ov under the
+    stack), the tunnel oxide, the storage layer (kind 'fg': a floating gate, 'ct': a Si3N4 trap
+    layer), the blocking layers (semiconductor side first) and the control gate (work function pm,
+    a box contact tcg thick).  Source and drain contacts on the side faces, the bulk at the bottom."""
+    g0 = sd; g1 = g0 + L; Lx = g1 + sd
+    tb = sum(t for _, t in block)
+    y_cg = tcg; y_st0 = y_cg + tb; y_st1 = y_st0 + store; y_si = y_st1 + tox; Ly = y_si + deep
+    regs = [Reg("SiO2", 0, 0, 0, Lx, y_si, Lz, "i", 0., "spacer / interlayer oxide")]
+    y = y_st0
+    for m, t in block:                                   # semiconductor side first: drawn upwards
+        regs.append(Reg(m, g0, y - t, 0, g1, y, Lz, "i", 0., f"blocking {m} ({t:g} nm)"))
+        y -= t
+    sname = "floating gate" if kind == "fg" else "trap layer"
+    regs.append(Reg("Metal (incl.)" if kind == "fg" else "Si3N4", g0, y_st0, 0, g1, y_st1, Lz, "i", 0., sname))
+    regs.append(Reg("SiO2", g0, y_st1, 0, g1, y_si, Lz, "i", 0., f"tunnel oxide ({tox:g} nm)"))
+    regs += [Reg("Si", 0, y_si, 0, Lx, Ly, Lz, "p", Nch, "p-well"),
+             Reg("Si", 0, y_si, 0, g0 + ov, y_si + xj, Lz, "n", Nsd, "n+ source"),
+             Reg("Si", g1 - ov, y_si, 0, Lx, y_si + xj, Lz, "n", Nsd, "n+ drain")]
+    L3 = (Lx, Ly, Lz)
+    cons = [con_part(0, y_si / Ly, (y_si + xj) / Ly, 0., 1., 0, 0., "Source"),
+            con_part(1, y_si / Ly, (y_si + xj) / Ly, 0., 1., 0, 0.1, "Drain"),
+            con_box(g0, 0., 0., g1, y_cg, Lz, L3, 2, 0., "Control gate", pm),
+            con_full(3, 0, 0., "Bulk")]
+    dy = [0., y_cg, y_st0, y_st1, y_si, y_si + 2., y_si + xj, y_si + 60.]
+    y = y_st0
+    for _, t in block:
+        y -= t; dy.append(y)
+    t = dict(Lx=Lx, Ly=Ly, Lz=Lz, Nx=70, Ny=80 if kind == "fg" else 90, Nz=3, regs=regs, cons=cons,
+             ivc=2, ivS=0., ivE=6., ivN=25, ivout="Drain", wl=Lz / L, models=M_DEFAULT,
+             dense_x=[g0 - 10., g0, g0 + ov, g1 - ov, g1, g1 + 10.], dense_y=sorted(set(dy)), dense_z=[],
+             memory=dict(kind=kind, store=sname, gate="Control gate", source="Source", drain="Drain",
+                         bulk="Bulk", wf=4.05, read=dict(VD=0.1, I=1e-7 * Lz / L)))
+    return t
+
+def _nand_fg(**kw):
+    t = _mem_stack("fg", **kw)
+    t["memory"].update(pgm=dict(V=18., t=1e-3), ers=dict(V=-18., t=1e-2),
+                       ispp=dict(V0=14., dV=0.5, tp=1e-5, n=10), ret=dict(T=358., t=3.2e8))
+    ipd = " + ".join(f"{m} {tl:g} nm" for m, tl in kw.get("block", (("Al2O3", 12.),)))
+    t["desc"] = ("NAND floating-gate cell, planar, L = 60 nm: 7 nm tunnel oxide, 20 nm floating gate, "
+                 f"{ipd} inter-poly dielectric, metal control gate")
+    return t
+
+def T_nand_fg():
+    """NAND flash: floating-gate cell - a planar floating-gate cell with a high-k inter-poly dielectric: program, erase, retention.
+
+    Device: a 2-D section along the bit line, L = 60 nm, 60 nm wide: p-well 1e18, n+ source and
+    drain (5e19, 20 nm deep, 5 nm under the stack), 7 nm tunnel oxide, a 20 nm floating gate (n+
+    poly: a floating conductor whose charge is set, 4.05 eV), a 12 nm Al2O3 inter-poly dielectric
+    and a metal control gate (4.6 eV).
+    Run: Run solves V_CG = 0 V, V_D = 0.1 V with the floating gate neutral; Sweep is I_D(V_CG) from 0
+    to 6 V (the erased-to-neutral cell's transfer curve).
+    Look at: Analysis, Memory cell (program and erase transients, ISPP, the threshold window,
+    retention), I-V, Bands along y through the stack.
+    Expect: fresh V_th ~1.67 V, gate coupling ratio ~0.55; program 18 V, 1 ms: ~9.0e12 electrons/cm2,
+    V_th ~3.79 V (it saturates after ~0.1 ms, where the IPD leaks what the tunnel oxide injects);
+    erase -18 V, 10 ms: V_th ~-2.81 V; window ~6.6 V; the coupling relation within ~15 mV of the
+    transfer curves. ISPP from the erased cell (14 V + 0.5 V steps, 10 us): dV_th/dV_pgm ~1.0 from
+    15.5 to 17.5 V, 0.74 at 18.5 V (the IPD leaks). Retention, 10 years at 85 C: no loss (a
+    defect-free 7 nm oxide).
+    Variants: A/B: the same cell with a 20 nm Al2O3 inter-poly dielectric (a lower coupling ratio:
+    slower program, the same window needs more voltage).
+    Try: Memory cell: program at 16 V (Fowler-Nordheim falls steeply with the field); the ISPP from
+    16 V in 0.25 V steps; the tunnel oxide 6 nm (Regions page: faster program and erase).
+    Limits: Fowler-Nordheim and direct tunnelling by WKB through each column of the stack (no
+    trap-assisted leakage or oxide degradation, so retention is ideal); a
+    2-D section, so the control gate does not wrap the floating gate's sides as in a real array
+    (that is why the IPD is high-k); no neighbouring cells (no interference).
+    Sources: Lenzlinger and Snow 1969; Pavan, Bez, Olivo and Zanoni, Proc. IEEE 85, 1248 (1997);
+    Compagnoni et al., Proc. IEEE 105, 1609 (2017)."""
+    return _nand_fg()
+
+def T_nand_fg_thick():
+    """NAND flash: floating gate, thick IPD - the floating-gate cell with a 20 nm Al2O3 inter-poly dielectric (lower coupling).
+
+    Device: as 'NAND flash: floating-gate cell' with 20 nm Al2O3 in place of 12 nm between the
+    floating and control gates (coupling ratio ~0.44 instead of ~0.56).
+    Run: Run solves V_CG = 0 V, V_D = 0.1 V with the floating gate neutral; Sweep is I_D(V_CG) from 0
+    to 6 V.
+    Look at: Analysis, Memory cell: the coupling, program and erase transients.
+    Expect: gate coupling ratio ~0.45 (~0.55 with 12 nm), fresh V_th ~2.05 V; program 18 V, 1 ms:
+    ~2.9e12 electrons/cm2, V_th ~3.12 V; erase -18 V, 10 ms: V_th ~-0.54 V; window ~3.7 V against
+    ~6.6 V: the lower coupling puts less of the gate voltage across the tunnel oxide.
+    Try: program and erase at +-20 V: how much of the window the higher voltage wins back.
+    Limits: as the 12 nm cell.
+    Sources: Pavan, Bez, Olivo and Zanoni, Proc. IEEE 85, 1248 (1997)."""
+    t = _nand_fg(block=(("Al2O3", 20.),))
+    t["desc"] = "NAND floating-gate cell, planar, L = 60 nm: 7 nm tunnel oxide, 20 nm Al2O3 IPD (lower coupling)"
+    return t
+
+def _tanos(**kw):
+    a = dict(tox=4., store=6., block=(("Al2O3", 10.),), pm=4.7)
+    a.update(kw)
+    t = _mem_stack("ct", **a)
+    t["memory"].update(pgm=dict(V=17., t=1e-3), ers=dict(V=-17., t=1e-2), ret=dict(T=358., t=3.2e8),
+                       traps=dict(Nte=5e19, Nth=5e19, Et=1.6, sE=0.2, Eh=1.6, sig_n=1e-13, sig_p=1e-13,
+                                  sig_r=1e-13, nu0=1e13, eps_hf=5.5))
+    t["desc"] = (f"Charge-trap cell (TANOS), L = 60 nm: {a['tox']:g} nm tunnel oxide, {a['store']:g} nm Si3N4 trap layer, "
+                 f"{a['block'][0][1]:g} nm Al2O3, TaN gate")
+    return t
+
+
+def _sram65(L_pg=70., L_pd=45., L_pu=45., p=None):
+    """One half of a 6T SRAM cell in the 65 nm process, in one section:
+    BL | access (pass-gate) NMOS | storage node Q (shared n+) | pull-down NMOS |
+    GND | STI | pull-up PMOS (drain on Q) | VDD + n-well tap.  The gates of the
+    pull-down and pull-up are the other storage node QB (the swept input); Q
+    floats.  The cell ratio comes from the gate lengths (one width along z)."""
+    p = N65 if p is None else p
+    sd = p["sd"]; spn, spp = p["sp_n"], p["sp_p"]
+    sdq = 80.                                                     # the shared Q diffusion
+    g0 = sd + spn; g1 = g0 + L_pg                                 # pass gate
+    q0 = g1 + spn; q1 = q0 + sdq                                  # Q n+
+    d0 = q1 + spn; d1 = d0 + L_pd                                 # pull-down
+    nE = d1 + spn + sd
+    sti = (nE, nE + 80.)
+    pD0 = sti[1]; p0g = pD0 + sd + spp; p1g = p0g + L_pu; pS1 = p1g + spp + sd
+    tap = (pS1, pS1 + 50.); Lx = tap[1]; xm = 0.5 * (sti[0] + sti[1]); qm = 0.5 * (q0 + q1)
+    Ly, Lz, well = 400., 100., 300.
+    regs = [Reg("Si", 0, 0, 0, Lx, Ly, Lz, "p", 1e16, "p substrate"),
+            Reg("Si", 0, 0, 0, xm, Ly, Lz, "p", p["well"], "p-well"),
+            Reg("Si", xm, 0, 0, Lx, well, Lz, "n", p["well"], "n-well"),
+            Reg("Si", tap[0], 0, 0, tap[1], 40., Lz, "n", 2e20, "n+ well tap"),
+            Reg("SiO2", sti[0], 0, 0, sti[1], 150., Lz, "i", 0., "shallow trench isolation")]
+    fx = lambda a, b: (a / Lx, b / Lx)
+    VDD = p["VDD"]; tox = p["tox"]
+    cons = [con_part(2, *fx(0., sd - 10.), 0., 1., 0, VDD, "BL"),
+            con_part(2, *fx(g0, g1), 0., 1., 2, VDD, "WL (pass gate, n+ poly)", 4.05, tox=tox, net="WL"),
+            con_part(2, *fx(q0 + 10., q1 - 10.), 0., 1., 0, VDD, "Q (n+)", net="Q"),
+            con_part(2, *fx(d0, d1), 0., 1., 2, 0., "QB: pull-down gate (n+ poly)", 4.05, tox=tox, net="QB"),
+            con_part(2, *fx(nE - sd + 10., nE), 0., 1., 0, 0., "GND", net="GND"),
+            con_part(2, *fx(pD0, pD0 + sd - 10.), 0., 1., 0, VDD, "Q (p+)", net="Q"),
+            con_part(2, *fx(p0g, p1g), 0., 1., 2, 0., "QB: pull-up gate (p+ poly)", 5.17, tox=tox, net="QB"),
+            con_part(2, *fx(pS1 - sd + 10., tap[1]), 0., 1., 0, VDD, "VDD"),
+            con_full(3, 0, 0., "Substrate", net="GND")]
+    ims = (_imp65("n", g0, g1, win=(0., qm), p=p, tag=" (pass gate)") +
+           _imp65("n", d0, d1, win=(qm, xm), p=p, tag=" (pull-down)") +
+           _imp65("p", p0g, p1g, win=(xm, tap[0]), p=p, tag=" (pull-up)"))
+    lay = (_lay65("n", g0, g1, 0., p, tag=" (pass gate)") + _lay65("n", d0, d1, 0., p, tag=" (pull-down)") +
+           _lay65("p", p0g, p1g, 0., p, tag=" (pull-up)"))
+    t = dict(Lx=Lx, Ly=Ly, Lz=Lz, Nx=150, Ny=40, Nz=2, regs=regs, cons=cons, implants=ims, layers=lay,
+             ivc=3, ivS=0., ivE=VDD, ivN=13, ivnet="QB", ivfloat="Q", ivout="VDD", models=255,
+             dense_x=[g0 - spn, g0, g1, g1 + spn, d0 - spn, d0, d1, d1 + spn, sti[0], sti[1],
+                      p0g - spp, p0g, p1g, p1g + spp, tap[0]],
+             dense_y=[0., 20., 60., 150., well], dense_z=[],
+             memory=dict(kind="sram", VDD=VDD, wl="WL", bl="BL", q="Q", qb="QB", vdd="VDD",
+                         ratio=dict(L_pg=L_pg, L_pd=L_pd, L_pu=L_pu)),
+             desc=f"6T SRAM half-cell, 65 nm ({VDD:g} V): pass gate L {L_pg:g} nm, pull-down {L_pd:g} nm, "
+                  f"pull-up {L_pu:g} nm; read transfer curve with Q floating")
+    return t
+
+
+def T_tanos():
+    """NAND flash: charge-trap cell (TANOS) - electrons and holes trapped in silicon nitride: program, erase, retention.
+
+    Device: a 2-D section along the bit line, L = 60 nm, 60 nm wide: p-well 1e18, n+ source and
+    drain, 4 nm tunnel oxide, a 6 nm Si3N4 trap layer (electron and hole traps 5e19 cm^-3 at 1.6 eV,
+    the electron traps spread +-0.2 eV), 10 nm Al2O3 blocking layer and a TaN gate (4.7 eV).
+    Run: Run solves V_G = 0 V, V_D = 0.1 V with empty traps; Sweep is I_D(V_G) from 0 to 6 V.
+    Look at: Analysis, Memory cell (program and erase transients, the trapped charge's centroid, the
+    threshold window, retention).
+    Expect: fresh V_th ~1.66 V; program 17 V, 1 ms: ~1.25e13 electrons/cm2, their centroid ~1.9 nm
+    from the tunnel oxide, V_th ~5.97 V; erase -17 V, 10 ms: V_th ~2.43 V (holes tunnel weakly
+    through 4 nm of oxide: the erase is slower than the program and stays above the fresh V_th),
+    window ~3.5 V. Retention, 10 years at 85 C: -2.7 V (57 % of the charge; ~0.27 V per decade
+    after 1e4 s, by thermal emission and trap-to-band tunnelling to the channel).
+    Variants: A/B: SONOS (2 nm tunnel oxide, SiO2 blocking layer, n+ poly gate, +-10 V).
+    Try: retention at 150 °C; the traps 1.4 eV deep (the 'memory' entry: shallower traps lose their
+    charge faster).
+    Limits: trap parameters are typical silicon-nitride values, not a fit to one process; carriers
+    move through the nitride without drift-diffusion of free charge (captured on their way or
+    leaving); emitted carriers are captured again on their way, and held at the layer's edges unless
+    they tunnel out; no lateral migration of trapped charge; V_th between transfer-curve reads from
+    the charge centroid over the channel; a 2-D section (no neighbouring cells).
+    Sources: Lee et al., IEDM 2003 (TANOS); White, Adams and Bu, IEEE Circuits Devices Mag. 16, 22
+    (2000); Frenkel, Phys. Rev. 54, 647 (1938)."""
+    return _tanos()
+
+def T_sonos():
+    """NAND flash: charge-trap cell (SONOS) - the classic oxide-nitride-oxide cell: 2 nm tunnel oxide, n+ poly gate, +-10 V.
+
+    Device: as 'NAND flash: charge-trap cell (TANOS)' with a 2 nm tunnel oxide, a 5 nm Si3N4 trap
+    layer, a 5 nm SiO2 blocking layer and an n+ poly gate (4.05 eV) - the classic SONOS stack.
+    Run: Run solves V_G = 0 V, V_D = 0.1 V with empty traps; Sweep is I_D(V_G) from 0 to 6 V.
+    Look at: Analysis, Memory cell.
+    Expect: fresh V_th ~0.84 V; program 10 V, 1 ms: ~7e12 electrons/cm2, V_th ~3.37 V; erase -10 V,
+    10 ms: V_th ~0.18 V (below the fresh cell: holes tunnel directly through 2 nm), window ~3.2 V -
+    at its end the gate's electrons through the 5 nm blocking oxide outrun the holes (the erase
+    saturation that TANOS's Al2O3 and TaN remove). Retention at 85 C: a quarter of the charge gone
+    in 1 s, 88 % in 10 years (V_th 1.1 V): back-tunnelling through 2 nm.
+    Try: retention at 85 °C against the TANOS cell's.
+    Limits: as the TANOS cell.
+    Sources: White, Adams and Bu, IEEE Circuits Devices Mag. 16, 22 (2000)."""
+    t = _tanos(tox=2., store=5., block=(("SiO2", 5.),), pm=4.05)
+    t["memory"].update(pgm=dict(V=10., t=1e-3), ers=dict(V=-10., t=1e-2))
+    t["desc"] = "Charge-trap cell (SONOS), L = 60 nm: 2 nm tunnel oxide, 5 nm Si3N4, 5 nm SiO2, n+ poly gate"
+    return t
+
+def T_sram65():
+    """6T SRAM cell (65 nm, half-cell) - one half of a six-transistor SRAM cell: butterfly, static noise margins, write margin.
+
+    Device: the 65 nm process in one section: bit line | access transistor (L 70 nm) | storage node Q |
+    pull-down NMOS (45 nm) | GND, shallow-trench isolation, pull-up PMOS (45 nm) with its drain on Q
+    | V_DD and the n-well tap; 100 nm wide. The pull-down and pull-up gates are the other node QB;
+    Q floats; nets WL, BL, Q, QB, VDD, GND.
+    Run: Run solves the read bias (WL = BL = 1.2 V, QB = 0); Sweep is V_QB 0 to 1.2 V with Q floating:
+    the read transfer curve.
+    Look at: Analysis, Memory cell (the hold and read butterflies, the static noise margins, the
+    bit-line write margin), I-V (the transfer curve).
+    Expect: hold SNM ~419 mV, read SNM ~209 mV (the read bump: V_Q ~0.18 V with QB at V_DD), trip
+    point ~0.63 V, write margin ~0.175 V (the bit line at which the cell flips), writable. The
+    twin with a 45 nm pass gate: read SNM ~190 mV, bump ~0.21 V, write margin ~0.19 V.
+    Variants: A/B: the access transistor as short as the pull-down (cell ratio ~1: the read bump
+    climbs and the read margin shrinks; writing gets easier).
+    Try: Memory cell with 25 points per curve (smoother margins); V_DD 1.0 V (Contacts page).
+    Limits: one width for all transistors (the cell ratio comes from the gate lengths); the two halves
+    taken identical (no mismatch or variability); DC margins only (no dynamic read or write).
+    Sources: Seevinck, List and Lohstroh, IEEE JSSC 22, 748 (1987); Wang, Calhoun and Chandrakasan,
+    Sub-threshold Design for Ultra Low-Power Systems (2006)."""
+    return _sram65()
+
+
 def T_leak_sio2():
     """Gate leakage: 1.2 nm SiO2 - direct tunnelling through the gate of a 90 nm-node class n-MOSFET.
 
@@ -5654,10 +6076,20 @@ TEMPLATES = {
     "FinFET (bulk tri-gate)":          T_finfet,
     "FinFET (tapered, rounded fin)":   T_finfet_rounded,
     "GAA nanowire FET (round)":        T_gaa_nanowire,
+    "GAA nanosheet stack (3 sheets)":  T_gaa_nanosheet,
+    "GAA nanowire stack (3 wires)":    T_gaa_nanowire_stack,
     # ── gate dielectrics ─────────────────────────────────────────
     "Gate leakage: 1.2nm SiO2 NMOS":   T_leak_sio2,
     "Gate leakage: HfO2 high-k NMOS":  T_leak_hfo2,
     "Fowler-Nordheim: 8nm SiO2 MOS":   T_fowler_nordheim,
+    "Esaki tunnel diode (Ge)":         T_esaki_ge,
+    "Tunnel FET (Si, double gate)":    T_tfet_si,
+    # ── memory cells (0.3.2) ─────────────────────────────────────
+    "NAND flash: floating-gate cell":         T_nand_fg,
+    "NAND flash: floating gate, thick IPD":   T_nand_fg_thick,
+    "NAND flash: charge-trap cell (TANOS)":   T_tanos,
+    "NAND flash: charge-trap cell (SONOS)":   T_sonos,
+    "6T SRAM cell (65 nm, half-cell)":        T_sram65,
     # ── BJT effects & breakdown (each with A/B variants) ────────
     "BJT effects: Kirk effect (f_T vs I_C)":       T_fx_kirk,
     "BJT effects: emitter current crowding":       T_fx_crowding,
@@ -5689,6 +6121,20 @@ TEMPLATES = {
 }
 # Template variants for the A/B compare (I-V tab): label -> template dict
 TEMPLATE_VARIANTS = {
+    "GAA nanosheet stack (3 sheets)": [("three 30 x 5 nm sheets",lambda:_gaa_stack("sheet")),
+                                       ("three 8 nm wires",lambda:_gaa_stack("wire"))],
+    "GAA nanowire stack (3 wires)": [("three 8 nm wires",lambda:_gaa_stack("wire")),
+                                     ("three 30 x 5 nm sheets",lambda:_gaa_stack("sheet"))],
+    "Esaki tunnel diode (Ge)": [("non-local paths (Esaki current)",lambda:_esaki("Ge")),
+                                ("local Hurkx model",lambda:_esaki("Ge",nonlocal_=False))],
+    "Tunnel FET (Si, double gate)": [("non-local paths",lambda:_tfet()),
+                                     ("local Hurkx model",lambda:_tfet(nonlocal_=False))],
+    "NAND flash: floating-gate cell": [("12 nm Al2O3 IPD",lambda:T_nand_fg()),
+                                       ("20 nm Al2O3 IPD (lower coupling)",lambda:T_nand_fg_thick())],
+    "NAND flash: charge-trap cell (TANOS)": [("TANOS: 4 nm tunnel oxide, Al2O3, TaN",lambda:T_tanos()),
+                                             ("SONOS: 2.5 nm tunnel oxide, SiO2, n+ poly",lambda:T_sonos())],
+    "6T SRAM cell (65 nm, half-cell)": [("access transistor 70 nm (cell ratio ~1.5)",lambda:_sram65()),
+                                        ("access transistor 45 nm (cell ratio ~1)",lambda:_sram65(L_pg=45.))],
     "NMOS": [("box source/drain (as drawn)",lambda:T_nmos()),
              ("built from implants (halo, LDD, spacers)",lambda:_mos025("n"))],
     "PMOS": [("box source/drain (as drawn)",lambda:T_pmos()),
@@ -5744,6 +6190,7 @@ TEMPLATE_GROUPS = [
         "RW: Si Zener 5.1V (1N4733A)","RW: SiC JBS 1200V (C4D)"]),
     ("MOSFETs, CMOS & FinFET", ["NMOS","PMOS","CMOS Inverter (0.25um)","FinFET (bulk tri-gate)",
         "FinFET (tapered, rounded fin)","GAA nanowire FET (round)",
+        "GAA nanosheet stack (3 sheets)","GAA nanowire stack (3 wires)",
         "n-JFET"]),
     ("65 nm planar CMOS (implants, halo, strain)", ["65nm NMOS (halo, LDD, spacers)","65nm PMOS (halo, LDD, spacers)",
         "65nm CMOS inverter","65nm NMOS, tensile nitride liner","65nm PMOS, embedded SiGe source/drain",
@@ -5751,7 +6198,9 @@ TEMPLATE_GROUPS = [
     ("Short-channel effects (planar / FinFET / GAA)", list(SCE_TEMPLATES)),
     ("BJT design grid (crowding / Kirk / Early / breakdown)", list(BJT_TEMPLATES)),
     ("Gate dielectrics & tunnelling", ["Gate leakage: 1.2nm SiO2 NMOS","Gate leakage: HfO2 high-k NMOS",
-        "Fowler-Nordheim: 8nm SiO2 MOS"]),
+        "Fowler-Nordheim: 8nm SiO2 MOS","Esaki tunnel diode (Ge)","Tunnel FET (Si, double gate)"]),
+    ("Memory cells (flash, SRAM)", ["NAND flash: floating-gate cell","NAND flash: floating gate, thick IPD",
+        "NAND flash: charge-trap cell (TANOS)","NAND flash: charge-trap cell (SONOS)","6T SRAM cell (65 nm, half-cell)"]),
     ("Power switches", ["VDMOS","LDMOS","Si Trench MOS","SiC Trench MOS","IGBT",
         "RW: Si MOSFET 55V (IRLZ44N)","RW: Si MOSFET 55V (IRLZ44N), diffused","RW: Si superjunction 600V",
         "RW: Si IGBT 1200V (IKW40N120)","RW: SiC MOSFET 900V (C3M)"]),
@@ -6222,7 +6671,28 @@ def setup_device(t, solver=(2000,1000,500,1e-8,1e-6,1.,1.), models=7, T=300., gr
     _load_defects(dd); _apply_tau0(t,mids)
     _apply_light(t,xs,ys,zs)
     _apply_strain(t,xs,ys,zs,T)
+    _apply_stored(t,xs,ys,zs)
     return xs,ys,zs
+
+def _apply_stored(t,xs,ys,zs):
+    """0.3.2: t['stored'] = {region label: electrons per cm^2 of its footprint} - a memory cell's
+    stored charge, spread evenly over the region's mesh nodes (the floating gate or trap layer)."""
+    st=t.get("stored") or {}
+    if not st: return
+    own=owner_grid(t["regs"],xs,ys,zs).ravel()
+    def w1(c):
+        c=np.asarray(c,float); w=np.zeros(len(c))
+        if len(c)>1: w[1:-1]=0.5*(c[2:]-c[:-2]); w[0]=0.5*(c[1]-c[0]); w[-1]=0.5*(c[-1]-c[-2])
+        return w
+    vol=(w1(zs)[:,None,None]*w1(ys)[None,:,None]*w1(xs)[None,None,:]).ravel()
+    for lbl,ne in st.items():
+        ks=[k for k,r in enumerate(t["regs"]) if r.label==lbl]
+        if not ks or not ne: continue
+        r=t["regs"][ks[-1]]; nodes=np.nonzero(own==ks[-1])[0]
+        if not len(nodes): continue
+        A=(r.x1-r.x0)*(r.z1-r.z0)*1e-18                         # m^2
+        rho=np.full(len(nodes),-float(ne)*1e4*A/float(vol[nodes].sum()))
+        api_qadd(len(nodes),_ip(nodes.astype(np.int32)),_dp(rho))
 
 # 0.3.1: strain and SiGe (semistrain.py) - the stress of the device set up last,
 # its mobility factors and band shifts (pull() adds them to a solution)
@@ -6493,6 +6963,7 @@ api_walls   = _opt("api3_set_walls",V,DP)                                  # 6 p
 api_trapsp  = _opt("api3_trap_species",I,I,I,D,D,D,default=-1)             # type,ref,E(eV),sn,sp(m^2)
 api_trapadd = _opt("api3_trap_add",I,I,I,IP,DP,default=0)                  # sid,n,nodes,dens(m^-3)
 api_qadd    = _opt("api3_charge_add",I,I,IP,DP,default=0)                  # n,nodes,rho(q/m^3)
+api_cref    = _opt("api3_cref",D,default=float("nan"))                     # energy gauge (eV), 0.3.2
 api_settau  = _opt("api3_set_mat_tau",I,I,D,D,default=0)                    # mat idx, tau_n0, tau_p0 (s)
 api_csums   = _opt("api3_carrier_sums",V,DP)                                # out[2]: sum n dV, sum p dV
 # light: the optical generation at full light per node (m^-3 s^-1; NULL dark) and its level (0-1)
@@ -6542,6 +7013,9 @@ M_INC = 512                # incomplete ionisation of dopants (materials with le
 M_BTB = 1024               # band-to-band tunnelling (local Hurkx model): Zener breakdown, GIDL
 M_TRD = 2048               # trap dynamics in transients: deep levels fill and empty at their own rates
 M_FD = 4096                # Fermi-Dirac statistics (degenerate doping; off: Boltzmann, as before 0.3.0)
+M_BTBNL = 8192             # band-to-band tunnelling along non-local paths, implicit, with the forward
+                           # (Esaki) current (0.3.2); it replaces the local model where both are on
+M_GEN = M_II|M_BTB|M_BTBNL # the generation models that make breakdown (a knee in a sweep)
 M_DEFAULT = M_BGN|M_TAU|M_VSAT|M_TE|M_SBT|M_INC
 # the c-axis of hexagonal crystals (4H-SiC: anisotropic mobility); "y" = the
 # wafer normal of the templates' vertical devices
@@ -9634,7 +10108,7 @@ def restore_state(res,k=0):
     return pull()
 
 # ── device files without the GUI: what loading a template / Open device puts into the editor ──
-TMETA_KEYS=("nodes","clear","refine","view","ivnet","ivfloat","ivout","wl","extrude")
+TMETA_KEYS=("nodes","clear","refine","view","ivnet","ivfloat","ivout","wl","extrude","memory","stored")
 def template_device_json(name,t):
     """A template dict as the device-file dict that loading it into the editor
     and File → Save device would write (the editor's default solver settings)."""
@@ -9662,7 +10136,7 @@ def template_device_json(name,t):
                        tau=bool(mdl&M_TAU),vsat=bool(mdl&M_VSAT),qc=bool(mdl&M_QC),lombardi=bool(mdl&M_LB),
                        tunnel=bool(mdl&M_TUN),metal_te=bool(mdl&M_TE),metal_tunnel=bool(mdl&M_SBT),
                        avalanche=bool(mdl&M_II),ionisation=bool(mdl&M_INC),btbt=bool(mdl&M_BTB),
-                       trapdyn=bool(mdl&M_TRD),fermi_dirac=bool(mdl&M_FD),
+                       btbt_nonlocal=bool(mdl&M_BTBNL),trapdyn=bool(mdl&M_TRD),fermi_dirac=bool(mdl&M_FD),
                        tau0="" if tau is None else ("none" if tau==0 else f"{tau:g}"),caxis=caxis_of(t)))
     if t.get("implants"): d["implants"]=[obj_dict(im) for im in t["implants"]]
     if t.get("layers"): d["layers"]=[layer_dict(l) for l in t["layers"]]          # 0.3.1
@@ -9694,17 +10168,18 @@ def device_from_json(d):
            refine=copy.deepcopy(meta.get("refine")),mesh=ms.get("type","rect"),
            prism=None if ms.get("prism_axis","auto")=="auto" else ms.get("prism_axis"),
            extrude=meta.get("extrude"),tau0=tau0,caxis=caxis_of(so),amr=amr or None,
+           memory=copy.deepcopy(meta.get("memory")),stored=copy.deepcopy(meta.get("stored")),
            ivS=(d.get("sweep") or {}).get("Vs",0.),ivE=(d.get("sweep") or {}).get("Ve",1.),
            ivN=(d.get("sweep") or {}).get("N",11),wl=meta.get("wl"),
            **_sweep_drive_t(d.get("sweep") or {}),
            light=SO.light_settings(d["light"]) if d.get("light") else None,
            layers=layers_load(d.get("layers")),strain=strain_settings(d.get("strain")) if d.get("strain") else None)
     dflt=dict(qc=False,lombardi=False,tunnel=False,avalanche=False,metal_te=True,metal_tunnel=True,ionisation=True,
-              bgn=True,tau=True,vsat=True,btbt=False,trapdyn=False,fermi_dirac=False)
+              bgn=True,tau=True,vsat=True,btbt=False,btbt_nonlocal=False,trapdyn=False,fermi_dirac=False)
     models=0
     for k,b in (("bgn",M_BGN),("tau",M_TAU),("vsat",M_VSAT),("qc",M_QC),("lombardi",M_LB),("tunnel",M_TUN),
                 ("metal_te",M_TE),("metal_tunnel",M_SBT),("avalanche",M_II),("ionisation",M_INC),("btbt",M_BTB),
-                ("trapdyn",M_TRD),("fermi_dirac",M_FD)):
+                ("btbt_nonlocal",M_BTBNL),("trapdyn",M_TRD),("fermi_dirac",M_FD)):
         if so.get(k,dflt[k]): models|=b
     solver=(int(so.get("max_p",2000)),int(so.get("max_c",1000)),int(so.get("max_g",500)),
             float(so.get("tol_p",1e-8)),float(so.get("tol_c",1e-6)),1.,1.,dc_method((0,)*7+(so.get("method","auto"),)))
@@ -10367,6 +10842,32 @@ def solar_metrics(V,I,light,Lnm,conv=None):
         m["Voc_above"]=float(u.max()) if len(u) else 0.
     return m
 
+def tunnel_peak(V,J,cv=None):
+    """The negative-resistance region of a sweep (an Esaki diode's forward
+    branch): a current peak that falls by at least 2x before the current
+    rises again, on either polarity.  {Vp, Jp, Vv, Jv, PVCR, Rneg} (Rneg: the
+    steepest negative slope dV/dJ, ohm cm^2) or None.  V, J: the sweep, any
+    order; cv: converged mask."""
+    V=np.asarray(V,float); J=np.asarray(J,float)
+    ok=np.isfinite(V)&np.isfinite(J)&(np.ones(len(V),bool) if cv is None else np.asarray(cv,bool))
+    if ok.sum()<5: return None
+    V,J=V[ok],J[ok]; o=np.argsort(V); V,J=V[o],J[o]
+    big=1e-4*float(np.max(np.abs(J)))                     # a peak this far below the sweep's largest current is noise
+    for sg in (1.,-1.):
+        fw=sg*V>0
+        if fw.sum()<5: continue
+        Vf,Jf=V[fw],sg*J[fw]
+        if sg<0: Vf,Jf=Vf[::-1],Jf[::-1]
+        for k in range(1,len(Jf)-2):
+            if not (Jf[k]>big and Jf[k]>=Jf[k-1] and Jf[k]>Jf[k+1]): continue
+            kv=k+1+int(np.argmin(Jf[k+1:]))
+            if kv>=len(Jf)-1 or not (Jf[kv]*2.<=Jf[k]) or not (Jf[-1]>Jf[kv]): continue
+            sl=np.diff(Jf[k:kv+1])/np.diff(Vf[k:kv+1])
+            r=float(sg/np.min(sl)) if np.min(sl)<0 else float("nan")
+            return dict(Vp=float(Vf[k]),Jp=float(sg*Jf[k]),Vv=float(Vf[kv]),Jv=float(sg*Jf[kv]),
+                        PVCR=float(Jf[k]/max(Jf[kv],1e-300)),Rneg=r)
+    return None
+
 def cmp_metrics(R,info):
     """The numbers of one cell's sweep (the I-V tab's rules): the observed
     terminal, BV (impact ionisation on), V_th / SS / I_on / I_off of a
@@ -10407,7 +10908,7 @@ def cmp_metrics(R,info):
             m.update(Ion=Ion,Ioff=Ioff)
         return m
     Aok=gA.get(okey,0.)*1e4
-    aval=bool(int(info.get("models") or 0)&(M_II|M_BTB))
+    aval=bool(int(info.get("models") or 0)&M_GEN)
     if tkey==okey and Aok>0 and np.max(np.abs(V))>=3.:
         Ja=a/Aok
         if aval:
@@ -10547,7 +11048,7 @@ def cmp_run_cell(cell,folder=None,plane="auto",pos=0.5,job=None,nthreads=None):
     elif drive=="arc length":
         R=run_sweep_arclength(cons,tgt,Vs,Ve,float(sw.get("I1",1e-5)),Np,job=job,on_point=on_point,vapp=vapp)
     else:
-        R=run_sweep(cons,tgt,Vs,Ve,Np,flt,job,on_point=on_point,vapp=vapp,refine=True,max_fail=2 if models&(M_II|M_BTB) else 0)
+        R=run_sweep(cons,tgt,Vs,Ve,Np,flt,job,on_point=on_point,vapp=vapp,refine=True,max_fail=2 if models&M_GEN else 0)
     if job is not None and job.stop: return None
     if keep["last"] is None: raise ValueError(f"'{cell['name']}': no point of the sweep converged")
     cuts=keep["cuts"]
@@ -11481,7 +11982,8 @@ def device_signature(t,solver,models,T,graded):
                  [d.key() for d in (t.get("defects") or [])],t.get("tau0"),caxis_of(t),
                  repr(sorted((k,sorted(v)) for k,v in (t.get("amr") or {}).items())),
                  repr(sorted(SO.light_settings(t["light"]).items())) if (t.get("light") or {}).get("on") else "",
-                 repr([layer_dict(l) for l in (t.get("layers") or [])]),repr(t.get("strain"))))
+                 repr([layer_dict(l) for l in (t.get("layers") or [])]),repr(t.get("strain")),
+                 repr(sorted((t.get("stored") or {}).items()))))
 
 # ══════════════════════════════════════════════════════════════
 #  GUI TOOLKIT: fonts, two-way scrolling pages, tooltips, help text
@@ -12801,6 +13303,7 @@ class App(tk.Tk):
         self.m_te=tk.BooleanVar(value=True); self.m_sbt=tk.BooleanVar(value=True)
         self.m_ii=tk.BooleanVar(value=False)          # impact ionisation (avalanche)
         self.m_btb=tk.BooleanVar(value=False)         # band-to-band tunnelling (Zener)
+        self.m_btbnl=tk.BooleanVar(value=False)       # ... along non-local paths, with the Esaki current (0.3.2)
         self.m_trd=tk.BooleanVar(value=False)         # trap dynamics in transients
         self.m_fd=tk.BooleanVar(value=False)          # Fermi-Dirac statistics
         self.sh_on=tk.BooleanVar(value=False)         # self-heating of the bias point (0.3.0)
@@ -13672,6 +14175,7 @@ class App(tk.Tk):
         an.add_command(label="Capacitances at this bias…",command=self._cap_here)
         an.add_command(label="On-resistance by region…",command=self._ron_here)
         an.add_command(label="Hot carriers: gate current and ageing…",command=self._hot_win)
+        an.add_command(label="Memory cell: program, erase, retention, SRAM margins…",command=self._mem_win)
         an.add_separator()
         an.add_command(label="Short-channel effects: planar, FinFET, GAA…",command=self._cmp_sce_open)
         an.add_command(label="BJT design: crowding, Kirk, Early, breakdown…",command=self._cmp_bjt_open)
@@ -14671,6 +15175,7 @@ class App(tk.Tk):
                                       ("Tunnelling through Schottky barriers (field emission)",self.m_sbt),
                                       ("Impact ionisation (avalanche breakdown)",self.m_ii),
                                       ("Band-to-band tunnelling (Zener breakdown, GIDL; Hurkx)",self.m_btb),
+                                      ("Band-to-band tunnelling along non-local paths (Esaki diodes, tunnel FETs)",self.m_btbnl),
                                       ("Trap dynamics in transients (deep levels fill and empty at their own rates)",self.m_trd),
                                       ("Fermi-Dirac statistics (degenerate doping, above ~1e19 cm⁻³)",self.m_fd),
                                       ("Incomplete ionisation of dopants (4H-SiC: N, Al)",self.m_inc)]):
@@ -14941,7 +15446,7 @@ class App(tk.Tk):
         if stop: pass
         elif shi.get("why") and r["ok"] is False and str(shi.get("why","")).startswith("the bias point"):
             txt+=f" Self-heating: {shi['why']}."
-        elif models&(M_II|M_BTB) and len(miss)==1 and cons[miss[0][0]].bc!=2:
+        elif models&M_GEN and len(miss)==1 and cons[miss[0][0]].bc!=2:
             k,va,vr=miss[0]
             txt+=(" Impact ionisation is on, so this is most likely avalanche breakdown: past it a fixed voltage "
                   "has no steady state, because only the carriers' own space charge limits the current. "
@@ -16210,7 +16715,7 @@ class App(tk.Tk):
         belongs to (its documentation and menu category)."""
         base=base or name
         self.tname=name; self.tdesc=""
-        self.tmeta={k:copy.deepcopy(t.get(k)) for k in ("nodes","clear","refine","view","ivnet","ivfloat","ivout","wl","extrude")}
+        self.tmeta={k:copy.deepcopy(t.get(k)) for k in TMETA_KEYS}
         self.mesh_type.set(t.get("mesh","rect")); self.prism_ax.set("auto")
         self.Lx.set(t["Lx"]); self.Ly.set(t["Ly"]); self.Lz.set(t["Lz"])
         self.Nx.set(t["Nx"]); self.Ny.set(t["Ny"]); self.Nz.set(t["Nz"])
@@ -16235,7 +16740,8 @@ class App(tk.Tk):
         mdl=int(t.get("models",M_DEFAULT))
         for v,b in ((self.m_bgn,M_BGN),(self.m_tau,M_TAU),(self.m_vsat,M_VSAT),(self.m_qc,M_QC),
                     (self.m_lb,M_LB),(self.m_tun,M_TUN),(self.m_te,M_TE),(self.m_sbt,M_SBT),
-                    (self.m_ii,M_II),(self.m_inc,M_INC),(self.m_btb,M_BTB),(self.m_trd,M_TRD),(self.m_fd,M_FD)): v.set(bool(mdl&b))
+                    (self.m_ii,M_II),(self.m_inc,M_INC),(self.m_btb,M_BTB),(self.m_btbnl,M_BTBNL),(self.m_trd,M_TRD),
+                    (self.m_fd,M_FD)): v.set(bool(mdl&b))
         self._light_set(t.get("light"))
         _sh=t.get("selfheat") or {}
         self.sh_on.set(bool(_sh.get("on",False)))
@@ -16325,7 +16831,8 @@ class App(tk.Tk):
                     refine=cp(self.tmeta.get("refine")),
                     mesh=self.mesh_type.get(),prism=None if self.prism_ax.get()=="auto" else self.prism_ax.get(),
                     extrude=self.tmeta.get("extrude"),tau0=self._tau0(strict=False),caxis=self.caxis.get(),
-                    amr=copy.deepcopy(self.amr_nodes) if self.amr_nodes else None,light=self._light())
+                    amr=copy.deepcopy(self.amr_nodes) if self.amr_nodes else None,light=self._light(),
+                    memory=cp(self.tmeta.get("memory")),stored=cp(self.tmeta.get("stored")))
     def _amr_clear(self):
         if self.busy: return
         had=bool(self.amr_nodes); self.amr_nodes={}; self._amr_label()
@@ -16777,7 +17284,8 @@ class App(tk.Tk):
                 (M_LB if self.m_lb.get() else 0)|(M_TUN if self.m_tun.get() else 0)|
                 (M_TE if self.m_te.get() else 0)|(M_SBT if self.m_sbt.get() else 0)|
                 (M_II if self.m_ii.get() else 0)|(M_INC if self.m_inc.get() else 0)|
-                (M_BTB if self.m_btb.get() else 0)|(M_TRD if self.m_trd.get() else 0)|(M_FD if self.m_fd.get() else 0))
+                (M_BTB if self.m_btb.get() else 0)|(M_BTBNL if self.m_btbnl.get() else 0)|
+                (M_TRD if self.m_trd.get() else 0)|(M_FD if self.m_fd.get() else 0))
     def _forget(self):
         self._c_sig=None; self._c_ok=False; self._log("Solution forgotten - next run starts from equilibrium")
 
@@ -16973,6 +17481,198 @@ class App(tk.Tk):
         if getattr(self,"_hot_top",None) is not None and self._hot_top.winfo_exists(): self._hot_draw(self._hot_last)
         self.sv.set("Hot-carrier ageing: see the window")
         self._report("Hot-carrier ageing",HC.ageing_text(A)+"\n\n"+HC.lucky_text(A["lucky"],res["W"]))
+    # ─── memory cells (semimemory, 0.3.2) ───────────────────────
+    def _mem_win(self):
+        """Analysis → Memory cell: program and erase transients, ISPP, the
+        threshold window and retention of a floating-gate or charge-trap cell;
+        the butterfly, static noise margins and write margin of an SRAM half-cell."""
+        import semimemory as MM
+        mem=self.tmeta.get("memory") or {}
+        if not mem:
+            messagebox.showinfo("Memory cell","This device is not a memory cell. Load one of the memory templates "
+                                "(NAND flash: floating-gate cell, NAND flash: charge-trap cell (TANOS), 6T SRAM "
+                                "cell): their 'memory' entry names the storage layer, gate and nets."); return
+        if getattr(self,"_mem_top",None) is not None and self._mem_top.winfo_exists():
+            self._mem_top.destroy()
+        kind=mem.get("kind","fg")
+        top=tk.Toplevel(self); top.configure(bg=C["panel"])
+        top.title({"fg":"Memory cell: floating gate","ct":"Memory cell: charge trap","sram":"Memory cell: 6T SRAM"}.get(kind,"Memory cell"))
+        sw,sh=self.winfo_screenwidth(),self.winfo_screenheight()
+        top.geometry(f"{min(1100,sw-60)}x{min(760,sh-100)}+{self.winfo_rootx()+40}+{self.winfo_rooty()+30}")
+        top.minsize(640,480); top.bind("<Escape>",lambda e:top.destroy()); self._mem_top=top
+        F=self.F["ui"]; fm=tk.Frame(top,bg=C["panel"]); fm.pack(fill=tk.X,padx=8,pady=(8,2))
+        def lab(t,r,c): tk.Label(fm,text=t,bg=C["panel"],fg=C["text"],font=F).grid(row=r,column=c,sticky="e",padx=(8,2))
+        def ent(var,r,c,w=8):
+            e=tk.Entry(fm,textvariable=var,width=w,bg=C["field"],fg=C["text"],insertbackground=C["text"],font=F)
+            e.grid(row=r,column=c,sticky="w",padx=2,pady=2); return e
+        g=lambda d,k,dv: f"{(d or {}).get(k,dv):g}"
+        if kind=="sram":
+            v=self._mem_vars=dict(N=tk.StringVar(value="17"),wv=tk.BooleanVar(value=True))
+            lab("Points per curve",0,0); ent(v["N"],0,1,w=5)
+            tk.Checkbutton(fm,text="Also the write curve (write butterfly)",variable=v["wv"],bg=C["panel"],fg=C["text"],
+                           selectcolor=C["field"],activebackground=C["panel"],font=F).grid(row=0,column=2,columnspan=3,sticky="w")
+            note=("Hold (WL = 0) and read (WL = BL = V_DD) transfer curves of the half-cell with Q floating, mirrored into "
+                  "butterflies: the static noise margin is the largest square in the smaller lobe (Seevinck). Write margin: "
+                  "Q = '1', QB = 0, the bit line swept down from V_DD until V_Q reaches the read curve's trip point. "
+                  "Three or four sweeps: several minutes.")
+        else:
+            P,E,I,Rt=mem.get("pgm",{}),mem.get("ers",{}),mem.get("ispp",{}),mem.get("ret",{})
+            v=self._mem_vars=dict(Vp=tk.StringVar(value=g(P,"V",18)),tp=tk.StringVar(value=g(P,"t",1e-3)),
+                Ve=tk.StringVar(value=g(E,"V",-18)),te=tk.StringVar(value=g(E,"t",1e-2)),
+                V0=tk.StringVar(value=g(I,"V0",14)),dV=tk.StringVar(value=g(I,"dV",0.5)),
+                ti=tk.StringVar(value=g(I,"tp",1e-5)),ni=tk.StringVar(value=g(I,"n",10)),
+                TC=tk.StringVar(value=f"{Rt.get('T',358.)-273.15:g}"),ty=tk.StringVar(value=f"{Rt.get('t',3.2e8)/3.156e7:.3g}"),
+                ne=tk.StringVar(value=f"{(self.tmeta.get('stored') or {}).get(mem.get('store',''),0.):g}"))
+            lab("Program V_G (V)",0,0); ent(v["Vp"],0,1); lab("for (s)",0,2); ent(v["tp"],0,3)
+            lab("Erase V_G (V)",0,4); ent(v["Ve"],0,5); lab("for (s)",0,6); ent(v["te"],0,7)
+            if kind=="fg":
+                lab("ISPP from (V)",1,0); ent(v["V0"],1,1); lab("step (V)",1,2); ent(v["dV"],1,3)
+                lab("pulse (s)",1,4); ent(v["ti"],1,5); lab("pulses",1,6); ent(v["ni"],1,7,w=5)
+            lab("Retention at (°C)",2,0); ent(v["TC"],2,1); lab("for (years)",2,2); ent(v["ty"],2,3)
+            lab("Stored electrons (cm⁻²) for Run/Sweep",2,4); ent(v["ne"],2,5,w=10)
+            note=("Every step solves the cell's electrostatics with the stored charge and gives each column of the stack "
+                  "its tunnelling currents (Tsu-Esaki with WKB: direct and Fowler-Nordheim)"+
+                  (" into and out of the floating gate; V_th from transfer curves and the coupling relation."
+                   if kind=="fg" else "; the trap layer captures the carriers that enter its bands and loses them by "
+                   "Poole-Frenkel emission and trap-to-band tunnelling. V_th from transfer curves and the charge centroid."))
+        tk.Label(top,text=note,bg=C["panel"],fg=C["sub"],font=self.F["small"],justify="left",wraplength=1000).pack(anchor="w",padx=10)
+        bf=tk.Frame(top,bg=C["panel"]); bf.pack(fill=tk.X,padx=8,pady=4)
+        pf=tk.Frame(top,bg=C["bg"]); pf.pack(fill=tk.BOTH,expand=True,padx=6,pady=(0,6))
+        self._mem_fig,self._mem_cv=mfig(pf)
+        if kind=="sram":
+            self._btn(bf,"Butterfly and margins",self._mem_sram).pack(side=tk.LEFT,padx=3)
+        else:
+            self._btn(bf,"Program and erase (window)",self._mem_window).pack(side=tk.LEFT,padx=3)
+            if kind=="fg": self._btn(bf,"ISPP",self._mem_ispp).pack(side=tk.LEFT,padx=3)
+            self._btn(bf,"Retention of the programmed cell",self._mem_ret).pack(side=tk.LEFT,padx=3)
+            self._btn(bf,"Set the stored charge",self._mem_store).pack(side=tk.LEFT,padx=3)
+        self._btn(bf,"Close",top.destroy,bg=C["border"]).pack(side=tk.RIGHT,padx=3)
+        self._mem_draw(getattr(self,"_mem_last",None) if (getattr(self,"_mem_last",None) or {}).get("mk")==kind else None)
+    def _mem_num(self,k):
+        try: return float(self._mem_vars[k].get())
+        except Exception: raise ValueError(f"'{self._mem_vars[k].get()}' is not a number")
+    def _mem_store(self):
+        try: ne=self._mem_num("ne")
+        except ValueError as e: messagebox.showerror("Memory cell",str(e),parent=self._mem_top); return
+        mem=self.tmeta.get("memory") or {}
+        self.tmeta["stored"]={mem.get("store",""):ne} if ne else None
+        self._c_sig=None; self._c_ok=False
+        self._log(f"Memory cell: {ne:g} electrons/cm² in the {mem.get('store','storage layer')} for Run and Sweep")
+        self.sv.set("Stored charge set: Run or Sweep to see the cell with it")
+    def _mem_job(self,tag,n,work,done):
+        if self.busy: return
+        try: t,solver,models,T,graded=self._snapshot()
+        except ValueError as e: messagebox.showerror("Memory cell",str(e),parent=self._mem_top); return
+        if t.get("mesh")=="tri":
+            messagebox.showinfo("Memory cell","Memory cells run on the rectangular mesh (Mesh page).",parent=self._mem_top); return
+        job=Job("mem",n); job.nthreads=self._nthreads()
+        self.sv.set(f"Memory cell: {tag}…")
+        def log(m): self._q.put(("call",lambda m=m: self._log("Memory cell: "+m)))
+        self._start(job,lambda job: work(t,solver,models,T,job,log),done)
+    def _mem_window(self):
+        import semimemory as MM
+        try: pg=dict(V=self._mem_num("Vp"),t=self._mem_num("tp")); er=dict(V=self._mem_num("Ve"),t=self._mem_num("te"))
+        except ValueError as e: messagebox.showerror("Memory cell",str(e),parent=self._mem_top); return
+        kind=(self.tmeta.get("memory") or {}).get("kind","fg")
+        def work(t,solver,models,T,job,log):
+            f=MM.fg_window if kind=="fg" else MM.ct_window
+            R=f(t,solver,models,T,pgm=pg,ers=er,log=log,job=job); R.pop("cell",None)
+            return R
+        self._mem_job("program and erase",4,work,self._mem_done)
+    def _mem_ispp(self):
+        import semimemory as MM
+        try: P=dict(V0=self._mem_num("V0"),dV=self._mem_num("dV"),tp=self._mem_num("ti"),n=int(self._mem_num("ni")))
+        except ValueError as e: messagebox.showerror("Memory cell",str(e),parent=self._mem_top); return
+        def work(t,solver,models,T,job,log):
+            R=MM.fg_ispp(t,solver,models,T,ispp=P,start="erased",log=log,job=job); R.pop("cell",None)
+            return R
+        self._mem_job("ISPP",P["n"],work,self._mem_done)
+    def _mem_ret(self):
+        import semimemory as MM
+        try: TK=self._mem_num("TC")+273.15; t1=self._mem_num("ty")*3.156e7; pg=dict(V=self._mem_num("Vp"),t=self._mem_num("tp"))
+        except ValueError as e: messagebox.showerror("Memory cell",str(e),parent=self._mem_top); return
+        mem=self.tmeta.get("memory") or {}; kind=mem.get("kind","fg")
+        last=getattr(self,"_mem_last",None) or {}
+        def work(t,solver,models,T,job,log):
+            if kind=="fg":
+                if last.get("kind")=="fg":
+                    R=MM.fg_retention(t,solver,models,TK,t1,Qs=last["Qp"],Vth0=last["Vth0"],CCG=last["coupling"]["CCG"],log=log,job=job)
+                else:                                   # program first with the window's pulse
+                    W=MM.fg_window(t,solver,models,T,pgm=pg,read=False,erase=False,log=log,job=job)
+                    R=MM.fg_retention(t,solver,models,TK,t1,Qs=W["Qp"],Vth0=W["Vth0"],CCG=W["coupling"]["CCG"],log=log,job=job)
+            else:
+                log("program first (the trap profile of the program pulse) ...")
+                W=MM.ct_window(t,solver,models,T,pgm=pg,erase=False,log=log,job=job)
+                c=W["cell"]
+                R=MM.ct_retention(t,solver,models,TK,t1,cell=c,Vth0=W["Vth0"],k2d=W["k2d"],log=log,job=job)
+            R.pop("cell",None); return R
+        self._mem_job("retention",3,work,self._mem_done)
+    def _mem_sram(self):
+        import semimemory as MM
+        try: N=int(self._mem_num("N")); wv=bool(self._mem_vars["wv"].get())
+        except ValueError as e: messagebox.showerror("Memory cell",str(e),parent=self._mem_top); return
+        if N<7: messagebox.showerror("Memory cell","7 points per curve at least.",parent=self._mem_top); return
+        def work(t,solver,models,T,job,log):
+            R=MM.sram_analyse(t,solver,models,T,N=N,write_vtc=wv,log=log,job=job); R["kind"]="sram"
+            return R
+        self._mem_job("SRAM butterfly and margins",4,work,self._mem_done)
+    def _mem_done(self,R):
+        import semimemory as MM
+        self._c_sig=None; self._c_ok=False                 # the solver holds the cell's last state
+        kind=(self.tmeta.get("memory") or {}).get("kind","fg"); R["mk"]=kind
+        self._mem_last=R
+        if getattr(self,"_mem_top",None) is not None and self._mem_top.winfo_exists(): self._mem_draw(R)
+        k=R.get("kind")
+        txt=(MM.sram_text(R) if k=="sram" else MM.fg_text(R) if k in ("fg","ispp","retention") else MM.ct_text(R))
+        title={"fg":"Floating-gate cell: program and erase","ispp":"Floating-gate cell: ISPP",
+               "retention":"Floating-gate cell: retention","ct":"Charge-trap cell: program and erase",
+               "ct_retention":"Charge-trap cell: retention","sram":"6T SRAM: butterfly and margins"}.get(k,"Memory cell")
+        self.sv.set(title+": see the window")
+        self._report(title,txt)
+    def _mem_draw(self,R):
+        fig=self._mem_fig; fig.clear()
+        if not R:
+            ax=fig.add_subplot(111); ax.set_axis_off()
+            ax.text(0.5,0.5,"Run an analysis: the curves appear here.",ha="center",va="center",color=C["sub"],fontsize=10)
+            self._mem_cv.draw_idle(); return
+        k=R.get("kind")
+        if k=="sram":
+            ax=fig.add_subplot(121); sax(ax,"V_QB (V)","V_Q (V)","Butterflies (half-cell and its mirror)")
+            for key,col in (("hold",C["green"]),("read",C["accent"]),("write",C["red"])):
+                if key not in R: continue
+                x,y=R[key]; ax.plot(x,y,color=col,lw=1.6,label=key)
+                if key!="write": ax.plot(y,x,color=col,lw=1.1,ls="--")
+            if "write" in R:
+                x,y=R["read"]; ax.plot(y,x,color=C["red"],lw=1.0,ls=":",label="read mirror (write butterfly)")
+            V=R["VDD"]; ax.set_xlim(0,V); ax.set_ylim(0,V); ax.set_aspect("equal",adjustable="box")
+            ax.set_title(f"SNM hold {1e3*R['snm_hold'][0]:.0f} mV, read {1e3*R['snm_read'][0]:.0f} mV",fontsize=9)
+            ax.legend(fontsize=7,loc="upper right")
+            bx=fig.add_subplot(122); sax(bx,"V_BL (V)","V_Q (V)","Write: the bit line swept down")
+            x,y=R["blsweep"]; bx.plot(x,y,"o-",color=C["accent"],ms=3)
+            if R["trip"]==R["trip"]: bx.axhline(R["trip"],color=C["red"],ls=":",lw=1,label=f"trip point {R['trip']:.3f} V")
+            if R["wm"]==R["wm"]: bx.axvline(R["wm"],color=C["green"],ls="--",lw=1,label=f"write margin {R['wm']:.3f} V")
+            bx.legend(fontsize=7)
+        elif k in ("fg","ct"):
+            ax=fig.add_subplot(121); sax(ax,"time (s)","V_th (V)","Program and erase transients")
+            tp=[r["t"] for r in R["rows_p"][1:]]; te=[r["t"] for r in R["rows_e"][1:]]
+            ax.semilogx(tp,[r["Vth"] for r in R["rows_p"][1:]],"o-",ms=3,color=C["red"],label=f"program {R['pgm']['V']:g} V")
+            ax.semilogx(te,[r["Vth"] for r in R["rows_e"][1:]],"s-",ms=3,color=C["accent"],label=f"erase {R['ers']['V']:g} V")
+            ax.axhline(R["Vth0"],color=C["sub"],ls=":",lw=1,label=f"fresh {R['Vth0']:.2f} V")
+            ax.legend(fontsize=7)
+            bx=fig.add_subplot(122); sax(bx,"V_G (V)","|I_D| (A)",f"Transfer curves (window {R['window']:.2f} V)")
+            for nm,col in (("fresh",C["sub"]),("programmed",C["red"]),("erased",C["accent"])):
+                V,I=R["curves"].get(nm,(None,None))
+                if V is not None and len(V): bx.semilogy(V,np.maximum(I,1e-18),color=col,lw=1.5,label=nm)
+            bx.axhline(R["read"]["I"],color=C["green"],ls=":",lw=1,label="read current")
+            bx.legend(fontsize=7)
+        elif k=="ispp":
+            ax=fig.add_subplot(111); sax(ax,"program pulse V_G (V)","V_th after the pulse (V)",
+                                       f"ISPP: slope {R['slope']:.2f} V/V")
+            ax.plot([r["V"] for r in R["rows"]],[r["Vth"] for r in R["rows"]],"o-",color=C["red"],ms=4)
+        else:
+            ax=fig.add_subplot(111); sax(ax,"time (s)","V_th (V)",f"Retention at {R['T']-273.15:g} °C")
+            ax.semilogx([r["t"] for r in R["rows"]],[r["Vth"] for r in R["rows"]],"o-",color=C["accent"],ms=3)
+        fig.tight_layout(); self._mem_cv.draw_idle()
     def _ron_here(self):
         s=self._solved_here("On-resistance by region")
         if s is None: return
@@ -17307,7 +18007,7 @@ class App(tk.Tk):
             elif drive=="arc length":
                 R=run_sweep_arclength(cons,tgt,Vs,Ve,I1,Np,job=job,on_point=pt,vapp=vapp)
             else:
-                bd=bool(models&(M_II|M_BTB))
+                bd=bool(models&M_GEN)
                 R=run_sweep(cons,tgt,Vs,Ve,Np,flt,job,on_point=pt,
                             vapp=vapp,refine=refine,max_fail=2 if bd else 0,cap=cap,trace=bd)
             self._c_ok=True
@@ -17342,7 +18042,7 @@ class App(tk.Tk):
         sf=R.get("stop_fail",float("nan")); tr=int(R.get("traced",-1))
         if sf==sf:
             self._log(f"Sweep ended early at V = {sf:g} V: the last points did not converge"
-                      +(" (breakdown)" if (m.get("models") or 0)&(M_II|M_BTB) else ""))
+                      +(" (breakdown)" if (m.get("models") or 0)&M_GEN else ""))
         idv=np.asarray(R.get("idrv",np.zeros(n,bool)),bool)
         if len(idv)!=n: idv=np.zeros(n,bool)
         if tr>=0 and np.any(R["conv"]&idv):
@@ -17362,7 +18062,7 @@ class App(tk.Tk):
         self.cv2.set(f"sweep {nc}/{n} converged · {r['dt']:.1f} s")
         self.sv.set(f"Sweep {state}: {nc} of {n} points converged in {r['dt']:.1f} s (fields show the last point)")
         self._log(f"Sweep {state}: {nc}/{n} converged, {r['dt']:.1f} s")
-        bd=bool((m.get("models") or 0)&(M_II|M_BTB))
+        bd=bool((m.get("models") or 0)&M_GEN)
         last_ok=bool(R["conv"][-1]) if n else False
         self._nc_text="" if last_ok else "Last sweep point NOT converged"
         if r["stopped"]: self._status_state("warn")
@@ -17521,7 +18221,8 @@ class App(tk.Tk):
     # ─── A/B COMPARE ───────────────────────────────────────────
     MODEL_NAMES={M_BGN:"BGN",M_TAU:"τ(N)",M_VSAT:"v_sat",M_QC:"MLDA",M_LB:"Lombardi",M_TUN:"tunnelling",
                  M_TE:"TE",M_SBT:"barrier tunnelling",M_II:"avalanche",M_INC:"incomplete ionisation",
-                 M_BTB:"band-to-band tunnelling",M_TRD:"trap dynamics",M_FD:"Fermi-Dirac"}
+                 M_BTB:"band-to-band tunnelling",M_BTBNL:"non-local band-to-band tunnelling",M_TRD:"trap dynamics",
+                 M_FD:"Fermi-Dirac"}
     def _ab_win(self):
         top=self._ab_top
         if top is not None and top.winfo_exists():
@@ -17668,7 +18369,7 @@ class App(tk.Tk):
                 sig=device_signature(t,solver,models,T,graded)
                 self._prepare(job,t,solver,models,T,graded,sig,False)
                 vapp=[c.V for c in cons]
-                R=run_sweep(cons,tgt,Vs,Ve,Np,flt,job,vapp=vapp,refine=refine,max_fail=2 if models&(M_II|M_BTB) else 0)
+                R=run_sweep(cons,tgt,Vs,Ve,Np,flt,job,vapp=vapp,refine=refine,max_fail=2 if models&M_GEN else 0)
                 self._c_ok=True
                 Aa=np.array([api_conA(c) for c in range(len(cons))])
                 s=None
@@ -19727,7 +20428,7 @@ class App(tk.Tk):
                 G=np.nan_to_num(s.get("Gii",np.zeros_like(s["phi"])))
                 return (np.where(semi&(G>0),np.log10(np.maximum(G,1e-300)),np.nan),cmap_for("gen"),
                         "log₁₀ G impact ionisation + band-to-band (cm⁻³s⁻¹)"
-                        +("" if self.sol.get("models",0)&(M_II|M_BTB) else " - avalanche and band-to-band off"))
+                        +("" if self.sol.get("models",0)&M_GEN else " - avalanche and band-to-band off"))
             if qty=="lattice T":
                 Tl=s.get("Tlat")
                 if Tl is None: return np.full_like(s["phi"],np.nan),cmap_for("T"),"lattice T (K) - none: Solver page → Self-heating"
@@ -20170,6 +20871,19 @@ class App(tk.Tk):
                            f"{dio['V1']:.3g} V, kT/q at {P.get('T') or 300.:g} K)")
                 put("Diode ideality factor n",float(n_id),"","d"); put("Saturation current density J_0",float(J0),"A/cm²","r")
                 if draw: box(aS,f"n = {n_id:.3f}\nJ₀ = {J0:.2e} A/cm²")
+            tp=tunnel_peak(V,J,cv)
+            if tp is not None:
+                par.append(f"Tunnel (Esaki) peak J_p = {tp['Jp']:.3g} A/cm² at {tp['Vp']:.3g} V, valley J_v = {tp['Jv']:.3g} "
+                           f"A/cm² at {tp['Vv']:.3g} V: peak-to-valley ratio {tp['PVCR']:.3g}"
+                           +(f", steepest negative resistance {tp['Rneg']:.3g} Ω·cm²" if tp['Rneg']==tp['Rneg'] else ""))
+                put("Peak current density J_p",tp["Jp"],"A/cm²","r"); put("Peak voltage V_p",tp["Vp"],"V","d")
+                put("Valley current density J_v",tp["Jv"],"A/cm²","r"); put("Valley voltage V_v",tp["Vv"],"V","d")
+                put("Peak-to-valley ratio",tp["PVCR"],"","r")
+                if draw:
+                    sc=getattr(aL,"_iv_sc",None) or 1.
+                    for x,y,lab in ((tp["Vp"],tp["Jp"]*Aok_cm2,"peak"),(tp["Vv"],tp["Jv"]*Aok_cm2,"valley")):
+                        aL.plot([x],[y/sc],marker="D",ms=7,mfc="none",color=C["yellow"],ls="none")
+                        aL.annotate(f" {lab} {x:.3g} V",(x,y/sc),color=C["yellow"],fontsize=8)
         # output characteristic of a transistor: Early voltage
         if tkey==okey and not gate.get(okey,False) and len(P["groups"])>=3:
             ev=early_voltage(V,Io,cv)
@@ -20183,7 +20897,7 @@ class App(tk.Tk):
                             label=f"V_A = {ev['VA']:.3g} V (line meets I = 0 at -V_A)")
         # breakdown
         mdl=P.get("models")
-        aval=mdl is not None and bool(int(mdl)&(M_II|M_BTB))
+        aval=mdl is not None and bool(int(mdl)&M_GEN)
         if Aok_cm2>0 and not gate.get(okey,False) and np.max(np.abs(V))>=3.:
             Ja=np.abs(Io)/Aok_cm2                    # (failed points: their partial state)
             Vbd=None; how=""
@@ -20791,7 +21505,7 @@ class App(tk.Tk):
                                lombardi=self.m_lb.get(),tunnel=self.m_tun.get(),
                                metal_te=self.m_te.get(),metal_tunnel=self.m_sbt.get(),
                                avalanche=self.m_ii.get(),ionisation=self.m_inc.get(),btbt=self.m_btb.get(),
-                               trapdyn=self.m_trd.get(),fermi_dirac=self.m_fd.get(),tau0=self.tau0.get(),caxis=self.caxis.get(),
+                               btbt_nonlocal=self.m_btbnl.get(),trapdyn=self.m_trd.get(),fermi_dirac=self.m_fd.get(),tau0=self.tau0.get(),caxis=self.caxis.get(),
                                selfheat=dict(on=bool(self.sh_on.get()),sinks=parse_sinks(self.sh_sinks.get(),strict=False))))
     def _open_device(self):
         if self.busy: return
@@ -22341,8 +23055,10 @@ class App(tk.Tk):
                     (self.tol_p,"tol_p"),(self.tol_c,"tol_c"),(self.m_bgn,"bgn"),(self.m_tau,"tau"),(self.m_vsat,"vsat"),
                     (self.m_qc,"qc"),(self.m_lb,"lombardi"),(self.m_tun,"tunnel"),
                     (self.m_te,"metal_te"),(self.m_sbt,"metal_tunnel"),(self.m_ii,"avalanche"),
-                    (self.m_inc,"ionisation"),(self.m_btb,"btbt"),(self.m_trd,"trapdyn"),(self.m_fd,"fermi_dirac")):
-            v.set(so[k] if k in so else (False if k in ("qc","lombardi","tunnel","avalanche","btbt","trapdyn","fermi_dirac") else
+                    (self.m_inc,"ionisation"),(self.m_btb,"btbt"),(self.m_btbnl,"btbt_nonlocal"),(self.m_trd,"trapdyn"),
+                    (self.m_fd,"fermi_dirac")):
+            v.set(so[k] if k in so else (False if k in ("qc","lombardi","tunnel","avalanche","btbt","btbt_nonlocal","trapdyn",
+                                                        "fermi_dirac") else
                                          True if k in ("metal_te","metal_tunnel","ionisation") else v.get()))
         self.tau0.set(str(so.get("tau0","") or ""))
         _sh=selfheat_settings(so); self.sh_on.set(_sh["on"])

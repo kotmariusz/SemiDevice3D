@@ -268,6 +268,12 @@ typedef struct {
     double *Jx,*Jy,*Jz,*mu_n,*mu_p,*R_tot;
     double *gii;                  /* generation of the node (1/s): impact ionisation,
                                      band-to-band tunnelling and light (gopt) */
+    double *btg,*btn1,*btp1,*btw; /* non-local band-to-band tunnelling (models bit 13), lagged:
+                                     the path's rate G0 (m^-3 s^-1), the SRH-like n1, p1 of the
+                                     occupations at its ends and the energy span of the node's
+                                     cell along the path (units of kT; see btnl_rec) */
+    double  btnl_sum;             /* sum of |G| vol of that model (pairs/s): its convergence measure */
+    double *btec,*btev;           /* its band edges E_c/q, E_v/q (V) per node: the paths follow them */
     double *gopt;                 /* optical generation of the node at full light (1/s) */
     double  gopt_s;               /* the light's level now (0: dark; a transient's pulse) */
     double  gopt_sum;             /* sum of gopt_s*gopt (what gii holds of light) */
@@ -1014,8 +1020,45 @@ static inline double te_vsat_w(const Dev *d, size_t a, size_t b, const double *t
     if(!d->te_vw) return 1.;
     return 0.5*(te_node_w(d,a,t,ax)+te_node_w(d,b,t,ax));
 }
+/* Non-local band-to-band tunnelling (models bit 13, 0.3.2) as a recombination
+   term of the node, implicit in its densities.  The path through node k (from
+   the valence band at x1 to the conduction band at x2, at the energy of the
+   node's mid-gap) has the rate G0 = A F^P exp(-WKB), lagged; the occupation
+   factor is D = f_v(x1) - f_c(x2) with
+       f_c = 1/(1 + e^b), b = ln(n1/n),  n1 = ni exp((phi_n(x2) - phi_n)/VT)
+       f_v = 1/(1 + e^a), a = ln(p/p1),  p1 = ni exp(-(phi_p(x1) - phi_p)/VT)
+   (Hurkx's (ni^2 - np)/((n+ni)(p+ni)) for flat quasi-Fermi levels) and the
+   net rate is R = -G0 D: a generation where the valence band at x1 is full
+   and the conduction band at x2 empty (reverse bias: Zener), a recombination
+   where the conduction band at x2 is filled up to an energy at which the
+   valence band at x1 is empty (forward bias of a degenerate junction: the
+   Esaki current; the old lagged source could only be a generation).
+   A node stands for the energies its cell spans along the path, w kT around
+   its mid-gap (w = F h_u / VT): the occupations are averaged over that span,
+       <f>(x) = [s(-(x - w/2)) - s(-(x + w/2))] / w,  s(y) = ln(1 + e^y),
+   so the narrow forward window (qV wide, a fraction of a nanometre at MV/cm)
+   counts in full on any mesh.  dR/dn = -G0 <f>'(b)/n > 0 and dR/dp = -G0
+   <f>'(a)/p > 0: the term stabilises the solves as SRH does.               */
+static inline double btnl_sp(double y){ return (y>0. ? y : 0.)+log1p(exp(-fabs(y))); }
+static inline double btnl_f(double x){ return x>0. ? exp(-x)/(1.+exp(-x)) : 1./(1.+exp(x)); }
+static inline double btnl_avg(double x, double w, double *dx){
+    if(!(w>1e-3)){ double f=btnl_f(x); *dx=-f*(1.-f); return f; }
+    *dx=(btnl_f(x+0.5*w)-btnl_f(x-0.5*w))/w;
+    return (btnl_sp(-(x-0.5*w))-btnl_sp(-(x+0.5*w)))/w;
+}
+static inline void btnl_rec(const Dev *d, size_t k, double n, double p, double *R, double *dRn, double *dRp){
+    if(!(d->models&8192) || !d->btg) return;
+    const double G=d->btg[k]; if(!(G>0.)) return;
+    const double nn=fmax(n,1e-200), pp=fmax(p,1e-200), w=d->btw[k];
+    double da,db;
+    const double fv=btnl_avg(log(pp/d->btp1[k]),w,&da), fc=btnl_avg(log(d->btn1[k]/nn),w,&db);
+    *R  += -G*(fv-fc);
+    *dRn+= -G*db/nn;
+    *dRp+= -G*da/pp;
+}
 static inline void recombK(const Dev *d, size_t k, double *R, double *dRn, double *dRp){
     recomb(MK(d,k),niK(d,k),tauf(d,k),d->n[k],d->p[k],R,dRn,dRp);
+    btnl_rec(d,k,d->n[k],d->p[k],R,dRn,dRp);
     if(d->fdd){                     /* Fermi-Dirac: n_i^2 = n p in equilibrium moves with gamma_n gamma_p */
         const Mat *m=MK(d,k); double ni=niK(d,k), n=d->n[k], p=d->p[k];
         double den=tauf(d,k)*(m->tau_p0*(n+ni)+m->tau_n0*(p+ni))+1e-300;
@@ -1030,6 +1073,7 @@ static inline void recombK(const Dev *d, size_t k, double *R, double *dRn, doubl
 /* the same at given densities n, p */
 static inline void recombKnp(const Dev *d, size_t k, double n, double p, double *R, double *dRn, double *dRp){
     recomb(MK(d,k),niK(d,k),tauf(d,k),n,p,R,dRn,dRp);
+    btnl_rec(d,k,n,p,R,dRn,dRp);
     if(d->tr_rp && d->tr_rp[k]<d->tr_rp[k+1]){
         double r,a,b,c,e; trap_eval(d,k,n,p,&r,&a,&b,&c,&e);
         *R+=r; *dRn+=a; *dRp+=b;
@@ -1089,6 +1133,7 @@ static void trap_dyn(const Dev *d, size_t k, double n, double p, double *U, doub
 static inline void recombKc(const Dev *d, size_t k, int hole, double n, double p, double *R, double *dRn, double *dRp){
     if(!(trap_dyn_on(d) && d->tr_rp[k]<d->tr_rp[k+1])){ recombKnp(d,k,n,p,R,dRn,dRp); return; }
     recomb(MK(d,k),niK(d,k),tauf(d,k),n,p,R,dRn,dRp);
+    btnl_rec(d,k,n,p,R,dRn,dRp);
     double U[9],rh[3]; trap_dyn(d,k,n,p,U,rh);
     const double *u=U+(hole?3:0);
     *R+=u[0]; *dRn+=u[1]; *dRp+=u[2];
@@ -1131,13 +1176,13 @@ static double bgn_half(const Mat *m, double N){       /* dEg/(2 VT) */
 /* ----------------------------------------------------------- allocation */
 #define NODE_D(d) { &d->Nd,&d->Na,&d->Nf,&d->eps,&d->bgn,&d->qcn,&d->qcp,&d->qd,&d->fdn,&d->fdp,&d->tk,&d->tg, \
     &d->phi,&d->phi_n,&d->phi_p,&d->n,&d->p, \
-    &d->Jx,&d->Jy,&d->Jz,&d->mu_n,&d->mu_p,&d->R_tot,&d->gii,&d->gopt, \
+    &d->Jx,&d->Jy,&d->Jz,&d->mu_n,&d->mu_p,&d->R_tot,&d->gii,&d->gopt,&d->btg,&d->btn1,&d->btp1,&d->btw,&d->btec,&d->btev, \
     &d->A.c,&d->A.xm,&d->A.xp,&d->A.ym,&d->A.yp,&d->A.zm,&d->A.zp,&d->ilu, \
     &d->wk[0],&d->wk[1],&d->wk[2],&d->wk[3],&d->wk[4],&d->wk[5],&d->wk[6], \
     &d->h1[0],&d->h1[1],&d->h1[2],&d->h2[0],&d->h2[1],&d->h2[2], \
     &d->e2[0],&d->e2[1],&d->e2[2],&d->hv[0],&d->hv[1],&d->hv[2], \
     &d->sc,&d->rhs,&d->sol,&d->dsc,&d->xsave }
-#define N_NODE_D 57
+#define N_NODE_D 63
 
 static void mg_free(Dev *d);
 static int  mg_alloc(Dev *d);
@@ -4244,7 +4289,7 @@ static int gummel(Dev *d, const double *Va, int maxit, double gtol, int last, in
        sum of positive terms, resolved far better than a contact flux) and
        accept only when its change AND the extrapolated remainder of the
        series are below tol_ii * Gs.  The continuity solves run tighter. */
-    const int iion=(d->models&(256|1024))!=0;       /* (band-to-band tunnelling is lagged the same way) */
+    const int iion=(d->models&(256|1024|8192))!=0;       /* (band-to-band tunnelling is lagged the same way) */
     const double tol_ii=fmax(itol,1e-4);
     double Gs_old=-1., dG_old=0., ii_rel=1., ii_best=1e300, Erem=0.;
     double brtol0=d->bicg_rtol;
@@ -4280,6 +4325,7 @@ static int gummel(Dev *d, const double *Va, int maxit, double gtol, int last, in
             #pragma omp parallel for reduction(+:Gs) schedule(static) if(N>PAR_MIN)
             for(size_t k=0;k<N;k++) Gs+=d->gii[k];
             Gs-=d->gopt_sum;                       /* (light is a fixed source) */
+            Gs+=d->btnl_sum;                       /* (non-local tunnelling: its implicit rate) */
             if(Gs>0.){
                 if(Gs_old<0.){ iiok=0; Erem=Gs; }
                 else {
@@ -4547,7 +4593,7 @@ static int cont_path(Dev *d){
        from a snapback's high-current branch at 41 V back to 0 V stalled at
        its holding point (31.9 V). */
     int strict=0;
-    if(d->models&(256|1024)){
+    if(d->models&(256|1024|8192)){
         double flo=0.,fhi=0.,tlo=0.,thi=0.; int any=0;
         for(int c=0;c<nc;c++){
             if(d->cons[c].bc==2 && !d->cons[c].ntp) continue;   /* (as set_vrange) */
@@ -4588,7 +4634,7 @@ static int cont_path(Dev *d){
     /* With impact ionisation a failure near breakdown is physical (the
        multiplication diverges whatever the step): give up after three
        failed sub-steps in a row instead of shrinking the step to 2e-5. */
-    int max_cfail = (d->models&(256|1024)) ? 3 : 1<<30;
+    int max_cfail = (d->models&(256|1024|8192)) ? 3 : 1<<30;
     g_prog[0]=0.; g_prog[3]=0.;
     for(int guard=0;guard<5000;guard++){
         if(g_stop) break;
@@ -4649,7 +4695,7 @@ static int cont_path(Dev *d){
         /* (with avalanche a failure counts against max_cfail: the Gummel
            loop at once) */
         const int fullstep = tn>=1. || strict;
-        int ok=dc_step(d,Va,maxg,gtol,fullstep,cfail>0||dt*span<=0.02||(d->models&(256|1024)),&its,&res);
+        int ok=dc_step(d,Va,maxg,gtol,fullstep,cfail>0||dt*span<=0.02||(d->models&(256|1024|8192)),&its,&res);
         d->conv_iter=its; d->conv_res=res;
         if(d->verbose)
             fprintf(stderr,"semisim: step t=%.4f (V0=%.4f) %s its=%d res=%.2e\n",
@@ -4784,7 +4830,7 @@ static void report_currents(Dev *d, int ok_all){
        they do not. */
     int need=0;                               /* (every carrier current already to 1e-9: nothing to gain) */
     for(int c=0;c<nc;c++) if(d->cons[c].bc!=2 && !(Fv[c]<=1e-9*fabs(Iv[c]))) need=1;
-    if(!d->tr_on && ok_all && need && wcur_enabled() && !(d->models&(256|1024))){
+    if(!d->tr_on && ok_all && need && wcur_enabled() && !(d->models&(256|1024|8192))){
         double Iw[NC_MAX],Sw[NC_MAX];
         if(weighted_currents(d,Iw,Sw))
             for(int c=0;c<nc;c++){
@@ -5338,9 +5384,121 @@ static double ii_node_d(const Dev *d, int i, int j, int l, double *dG){
    current or a load line driving, the same point is well posed. */
 static int NW_IIJ = 1;
 static int g_iij_dc = 0;                   /* (a DC circuit solve is running) */
+/* Two node fields at the point P (tensor mesh), interpolated as fld_at. */
+static int fld_at2(const Dev *d, const double *f1, const double *f2, const double P[3], double *o1, double *o2){
+    const double *c[3]={d->xs,d->ys,d->zs}; const int n[3]={d->Nx,d->Ny,d->Nz};
+    int i0[3]; double w[3];
+    for(int a=0;a<3;a++){
+        const int N=n[a]; const double p=P[a];
+        if(N<2 || p<=c[a][0]){ i0[a]=0; w[a]=0.; continue; }
+        if(p>=c[a][N-1]){ i0[a]=N-2; w[a]=1.; continue; }
+        int lo=0, hi=N-1;
+        while(hi-lo>1){ int m=(lo+hi)/2; if(c[a][m]<=p) lo=m; else hi=m; }
+        i0[a]=lo; w[a]=(p-c[a][lo])/(c[a][lo+1]-c[a][lo]);
+    }
+    double s1=0., s2=0., ws=0.;
+    for(int q=0;q<8;q++){
+        const int di=q&1, dj=(q>>1)&1, dl=(q>>2)&1;
+        const int ii=i0[0]+di, jj=i0[1]+dj, ll=i0[2]+dl;
+        if(ii>=d->Nx || jj>=d->Ny || ll>=d->Nz) continue;
+        const double ww=(di?w[0]:1.-w[0])*(dj?w[1]:1.-w[1])*(dl?w[2]:1.-w[2]);
+        if(!(ww>0.)) continue;
+        const size_t k=IDX(ii,jj,ll,d->Nx,d->Ny);
+        if(d->kind[k]!=K_SEMI) continue;
+        s1+=ww*f1[k]; s2+=ww*f2[k]; ws+=ww;
+    }
+    if(!(ws>1e-12)) return 0;
+    *o1=s1/ws; *o2=s2/ws; return 1;
+}
+/* Non-local band-to-band tunnelling of node k on the tensor mesh (models bit
+   13): the paths through the node's cell, along the band edges
+       E_c/q = -phi - (chi - Cref) - VT (bgn + qcn),
+       E_v/q = -phi + Cref - chi - Eg + VT (bgn + qcp)
+   (band-gap narrowing, quantum confinement and heterojunction offsets on
+   the way included; Fermi-Dirac's factors are statistics, not band shifts).
+   The cell spans the energies wV (= F h_u) around the node's mid-gap E_i; for
+   each of M sub-energies E = E_i + delta the path runs along u (up the
+   potential) to x2, where the conduction band has come down to E, and
+   against u to x1, where the valence band has come up to E.  The bands are
+   sampled once each way (steps BTNL_DS through the semiconductor, at most
+   BTNL_LMAX): a path that leaves the semiconductor or is longer does not
+   exist - so the forward window of an Esaki diode closes when the bands stop
+   overlapping (the valley).  Each path's rate is
+       G = A (Fa / 1 V/cm)^P exp(-B 8 I / (pi Eg^3/2)),  Fa = Eg/l,
+       I = int sqrt(e (Eg(x) - e) / Eg(x)) dx  (e = E - E_v(x), two-band),
+   Kane's A F^P exp(-B/F) wherever the field is uniform (I = pi Eg^3/2 / 8F).
+   Out: the mean rate over the M sub-energies, the span [lo, hi] (V, relative
+   to the mid-gap) of those with a path, and that span's mean end distances
+   (s1, s2) for the quasi-Fermi levels.  0: no path at any energy.          */
+#define BTNL_DS   0.2e-9
+#define BTNL_LMAX 40e-9
+#define BTNL_K    200
+static int btnl_paths(const Dev *d, const Mat *m, size_t k, const double X[3], const double u[3],
+                      double wV, double *G, double *lo, double *hi, double *s1o, double *s2o){
+    double cp[BTNL_K+1], vp_[BTNL_K+1], cm[BTNL_K+1], vm_[BTNL_K+1]; int Kp=0, Km=0;
+    const double ec0=d->btec[k], ev0=d->btev[k], Eg0=ec0-ev0, Ei=0.5*(ec0+ev0);
+    if(!(Eg0>0.05)) return 0;
+    const double Elo=Ei-0.5*wV, Ehi=Ei+0.5*wV;          /* the cell's energies */
+    cp[0]=cm[0]=ec0; vp_[0]=vm_[0]=ev0;
+    for(int dir=0;dir<2;dir++){
+        double *cc = dir ? cm : cp, *vv = dir ? vm_ : vp_; const double sg = dir ? -1. : 1.; int K=0;
+        for(int i=1;i<=BTNL_K;i++){
+            double P[3], a, b;
+            for(int q=0;q<3;q++) P[q]=X[q]+sg*BTNL_DS*i*u[q];
+            if(!fld_at2(d,d->btec,d->btev,P,&a,&b)) break;
+            cc[i]=a; vv[i]=b; K=i;
+            if(dir ? b>=Ehi : a<=Elo) break;               /* every sub-energy's end reached */
+        }
+        if(dir) Km=K; else Kp=K;
+    }
+    if(Kp<1 || Km<1) return 0;
+    int M=(int)ceil(wV/m->VT); M = M<4 ? 4 : M>32 ? 32 : M;
+    const double Cb=(m->bt_B*1e2)*8./(M_PI*m->Eg*sqrt(m->Eg));    /* B / (pi Eg^3/2 / 8), per V^1/2 m */
+    double Gs=0., dlo=1e300, dhi=-1e300, S1=0., S2=0.; int nf=0;
+    for(int jm=0;jm<M;jm++){
+        const double del=(-0.5+(jm+0.5)/M)*wV, E=Ei+del;
+        if(!(E<ec0 && E>ev0)) continue;
+        double s2=-1., s1=-1., I=0.;
+        for(int i=1;i<=Kp;i++) if(cp[i]<=E){            /* + side: up to the conduction band at E */
+            double f = cp[i-1]>cp[i] ? (cp[i-1]-E)/(cp[i-1]-cp[i]) : 1.;
+            s2=BTNL_DS*(i-1+f);
+            for(int q=0;q<i;q++){
+                const double dx = q+1<i ? BTNL_DS : f*BTNL_DS;
+                double ga=cp[q]-vp_[q], ea=E-vp_[q], eb, gb;
+                if(q+1<i){ gb=cp[q+1]-vp_[q+1]; eb=E-vp_[q+1]; } else { gb=cp[i]-vp_[i]; eb=gb; }
+                ea = ea<0.?0.:ea>ga?ga:ea; eb = eb<0.?0.:eb>gb?gb:eb;
+                I+=0.5*dx*((ga>0.?sqrt(ea*(ga-ea)/ga):0.)+(gb>0.?sqrt(eb*(gb-eb)/gb):0.));
+            }
+            break;
+        }
+        if(s2<0.) continue;
+        for(int i=1;i<=Km;i++) if(vm_[i]>=E){           /* - side: back to the valence band at E */
+            double f = vm_[i]>vm_[i-1] ? (E-vm_[i-1])/(vm_[i]-vm_[i-1]) : 1.;
+            s1=BTNL_DS*(i-1+f);
+            for(int q=0;q<i;q++){
+                const double dx = q+1<i ? BTNL_DS : f*BTNL_DS;
+                double ga=cm[q]-vm_[q], ea=E-vm_[q], eb, gb;
+                if(q+1<i){ gb=cm[q+1]-vm_[q+1]; eb=E-vm_[q+1]; } else { gb=cm[i]-vm_[i]; eb=0.; }
+                ea = ea<0.?0.:ea>ga?ga:ea; eb = eb<0.?0.:eb>gb?gb:eb;
+                I+=0.5*dx*((ga>0.?sqrt(ea*(ga-ea)/ga):0.)+(gb>0.?sqrt(eb*(gb-eb)/gb):0.));
+            }
+            break;
+        }
+        if(s1<0.) continue;
+        const double ex=Cb*I;
+        if(!(ex<700.)) continue;
+        const double Fa=Eg0/(s1+s2);
+        Gs+=1e6*m->bt_A*pow(Fa*1e-2,m->bt_P)*exp(-ex); nf++; S1+=s1; S2+=s2;
+        if(del-0.5*wV/M<dlo) dlo=del-0.5*wV/M;
+        if(del+0.5*wV/M>dhi) dhi=del+0.5*wV/M;
+    }
+    if(!nf || !(Gs>0.)) return 0;
+    *G=Gs/M; *lo=dlo; *hi=dhi; *s1o=S1/nf; *s2o=S2/nf;
+    return 1;
+}
 static void ii_update(Dev *d){
     size_t N=NN(d);
-    const int av=(d->models&256)!=0, bt=(d->models&1024)!=0;
+    const int btnl=(d->models&8192)!=0, av=(d->models&256)!=0, bt=(d->models&1024)!=0 && !btnl;
     const double gs = d->gopt_on ? d->gopt_s : 0.;
     if(gs!=0.){                                        /* light: a fixed source, not lagged */
         double S=0.;
@@ -5351,11 +5509,23 @@ static void ii_update(Dev *d){
         }
         d->gopt_sum=S;
     } else { memset(d->gii,0,N*sizeof(double)); d->gopt_sum=0.; }
-    if(!av && !bt) return;
-    #pragma omp parallel for schedule(static) if(N>PAR_MIN)
+    d->btnl_sum=0.;
+    if(d->btg) memset(d->btg,0,N*sizeof(double));
+    if(!av && !bt && !btnl) return;
+    if(btnl && !d->unstr && d->btec){                  /* the band edges the paths follow */
+        #pragma omp parallel for schedule(static) if(N>PAR_MIN)
+        for(size_t k=0;k<N;k++){
+            if(d->kind[k]!=K_SEMI){ d->btec[k]=d->btev[k]=0.; continue; }
+            const Mat *m=MK(d,k);
+            d->btec[k]=-d->phi[k]-(m->chi-d->Cref)-m->VT*(d->bgn[k]+d->qcn[k]);
+            d->btev[k]=-d->phi[k]+d->Cref-m->chi-m->Eg+m->VT*(d->bgn[k]+d->qcp[k]);
+        }
+    }
+    double Sbt=0.;
+    #pragma omp parallel for reduction(+:Sbt) schedule(static) if(N>PAR_MIN)
     for(size_t k=0;k<N;k++){
         if(d->kind[k]!=K_SEMI || car_fix(d,k)) continue;
-        const Mat *m=MK(d,k); if(!(av && m->ii_on) && !(bt && m->bt_A>0.)) continue;
+        const Mat *m=MK(d,k); if(!(av && m->ii_on) && !((bt||btnl) && m->bt_A>0.)) continue;
         double Jn[3],Jp[3],E[3],vol;
         if(d->unstr){
             double g[3];
@@ -5404,7 +5574,43 @@ static void ii_update(Dev *d){
                 d->gii[k]+=G0*btbt_D(d->n[k],d->p[k],ni,dn,dp)*vol;
             }
         }
+        if(btnl && m->bt_A>0. && d->btg){                /* non-local, implicit (btnl_rec) */
+            const double F=sqrt(E[0]*E[0]+E[1]*E[1]+E[2]*E[2]);
+            if(F>5e6){                                     /* 5e4 V/cm: no path below matters */
+                const double ni=niK(d,k), Eg=m->Eg-2.*m->VT*log(ni/m->ni), VT=m->VT;
+                double u[3]={-E[0]/F,-E[1]/F,-E[2]/F}, dn=0., dp=0., G0=0., hu, lo, hi;
+                if(d->unstr) hu=cbrt(vol);
+                else { int i,j,l; unidx(d,k,&i,&j,&l); hu=fabs(u[0])*d->Lx[i]+fabs(u[1])*d->Ly[j]+fabs(u[2])*d->Lz[l]; }
+                const double wV=F*hu;                          /* the energies the cell spans (V) */
+                if(d->unstr){                              /* prism mesh: the local path */
+                    G0=btbt_F(m,F); lo=-0.5*wV; hi=0.5*wV;
+                    const double hl=0.5*Eg/F; double gn[3],gp[3];
+                    g_grad(d,d->phi_n,k,gn); g_grad(d,d->phi_p,k,gp);
+                    for(int q=0;q<3;q++){ dn+=hl*gn[q]*u[q]/VT; dp-=hl*gp[q]*u[q]/VT; }
+                } else {
+                    int i,j,l; unidx(d,k,&i,&j,&l);
+                    const double X[3]={d->xs[i],d->ys[j],d->zs[l]};
+                    double s1,s2;
+                    if(btnl_paths(d,m,k,X,u,wV,&G0,&lo,&hi,&s1,&s2)){
+                        double P1[3],P2[3],v;
+                        for(int q=0;q<3;q++){ P1[q]=X[q]-s1*u[q]; P2[q]=X[q]+s2*u[q]; }
+                        if(fld_at(d,d->phi_n,P2,&v)) dn=(v-d->phi_n[k])/VT;
+                        if(fld_at(d,d->phi_p,P1,&v)) dp=(v-d->phi_p[k])/VT;
+                    }
+                }
+                if(G0>0.){
+                    const double c=0.5*(lo+hi)/VT;             /* the span with paths: its centre (kT) */
+                    dn+=c; dp+=c;                              /* (b + c = ln(n1 e^c / n), a + c = ln(p / (p1 e^-c))) */
+                    dn = dn>120. ? 120. : dn<-120. ? -120. : dn;
+                    dp = dp>120. ? 120. : dp<-120. ? -120. : dp;
+                    d->btg[k]=G0; d->btn1[k]=ni*exp(dn); d->btp1[k]=ni*exp(-dp); d->btw[k]=(hi-lo)/VT;
+                    double R=0.,a=0.,b=0.; btnl_rec(d,k,d->n[k],d->p[k],&R,&a,&b);
+                    Sbt+=fabs(R)*vol;
+                }
+            }
+        }
     }
+    d->btnl_sum=Sbt;
 }
 
 static void region_shift_g(Dev *d, const double *dV){
@@ -5819,6 +6025,9 @@ double api3_tun_eval(int smat,int nl,const int *mat,const double *t,double psi,
     if(out) for(int i=0;i<4;i++) out[i]=F[i];
     return Q*((F[0]-F[1])-(F[2]-F[3]));
 }
+/* 0.3.2: the energy gauge (eV): a terminal at V has its Fermi level at -V - Cref,
+   the vacuum level of a node is -psi (memory cells' band diagrams) */
+double api3_cref(void){ Dev *d=&gdev; if(d->n_mats<1) return NAN; mat_prepare(d); return d->Cref; }
 /* MLDA density factor of material mi at the cell range [a,b] (m) from a wall */
 double api3_mlda_factor(int mi,double a,double b,int hole){
     if(mi<0||mi>=gdev.n_mats) return 1.;
@@ -6078,7 +6287,9 @@ static double node_val(const Dev *d, int which, size_t k){
         double v; if(d->unstr) v=d->gvol[k]; else { int i,j,l; unidx(d,k,&i,&j,&l); v=volume(d,i,j,l); }
         double go = (d->gopt_on && d->gopt && !car_fix(d,k)) ? d->gopt_s*d->gopt[k] : 0.;
         if(which==36) return v>0. ? go/v : 0.;
-        return v>0. ? (d->gii[k]-go)/v : 0.; }
+        double gb=0.;                                              /* (non-local tunnelling: its net generation) */
+        if((d->models&8192) && d->btg && d->btg[k]>0.){ double R=0.,a=0.,b=0.; btnl_rec(d,k,d->n[k],d->p[k],&R,&a,&b); gb=-R; }
+        return v>0. ? (d->gii[k]-go)/v+gb : gb; }
     case 34:                                                       /* N_C seen by the node (m^-2) */
         if(d->kind[k]!=K_SEMI) return NAN;
         return (d->lbc && d->qi[k]>=0) ? d->if_NC[d->qi[k]] : 0.;
@@ -7266,6 +7477,7 @@ static void nw_assemble_p(Dev *d, const double *Va, int np, const unsigned *pm, 
         double R,dRn,dRp;
         if(tdn){                                            /* traps at their own pace: U_n, U_p */
             recomb(MK(d,k),niK(d,k),tauf(d,k),n,p,&R,&dRn,&dRp);
+            btnl_rec(d,k,n,p,&R,&dRn,&dRp);
             double U[9],rh[3]; trap_dyn(d,k,n,p,U,rh);
             fn+=vol*(R+U[0])-d->gii[k]+g_nw.tk[0][k]*n-g_nw.tg[0][k];
             fp+=vol*(R+U[3])-d->gii[k]+g_nw.tk[1][k]*p-g_nw.tg[1][k];
@@ -7498,7 +7710,7 @@ static int nw_solve_p(Dev *d, double *Va, int np, const unsigned *pm, const doub
            factorisation */
         /* (a time step, or avalanche - its lagged feedback grows near
            breakdown: always a fresh factorisation) */
-        const int fresh = refac || full!=fullp || NW_CHORD<=0. || !g_nw.dc || (d->models&(256|1024));
+        const int fresh = refac || full!=fullp || NW_CHORD<=0. || !g_nw.dc || (d->models&(256|1024|8192));
         if(fresh){
             if(!nw_factor(d,np)){ if(d->verbose) fprintf(stderr,"semisim: Newton: no direct solver for this mesh, or a singular Jacobian\n"); break; }
             memcpy(g_nw.rsf,rs,nu*sizeof(double)); memcpy(g_nw.csf,cs,nu*sizeof(double)); nfac++; g_nwt[4]+=1.;

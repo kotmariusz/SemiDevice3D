@@ -603,7 +603,9 @@ MODEL_NAMES = [(M.M_BGN, "bgn", "band-gap narrowing"), (M.M_TAU, "tau", "lifetim
                (M.M_TE, "metal_te", "metal contacts: thermionic emission"),
                (M.M_SBT, "metal_tunnel", "metal contacts: barrier tunnelling"),
                (M.M_II, "avalanche", "impact ionisation (avalanche)"), (M.M_INC, "ionisation", "incomplete ionisation"),
-               (M.M_BTB, "btbt", "band-to-band tunnelling"), (M.M_TRD, "trapdyn", "trap dynamics in transients"),
+               (M.M_BTB, "btbt", "band-to-band tunnelling"),
+               (M.M_BTBNL, "btbt_nonlocal", "band-to-band tunnelling along non-local paths (Esaki current)"),
+               (M.M_TRD, "trapdyn", "trap dynamics in transients"),
                (M.M_FD, "fermi_dirac", "Fermi-Dirac statistics")]
 
 
@@ -1544,7 +1546,7 @@ def check_device(spec):
         active = (VRmax > 0.5 or VRmin < -0.3) and not shorted
         for ax in jp["axes"]:
             rec = _junction_axis(S, R, jp, ax, name, VRmax, VRmin, cname, floating, shorted, active, conds, aval, sw, T,
-                                 common, btbt=bool(models & M.M_BTB))
+                                 common, btbt=bool(models & (M.M_BTB | M.M_BTBNL)))
             if rec is None:
                 continue
             seen.setdefault(sig, rec)
@@ -2441,6 +2443,10 @@ def analyse_sweep(t, d, R, info, groups, S=None):
             r = _forward_ideality(V, Io / Ar, cv, T, floor=Fo / Ar)
             if r:
                 ex["diode"] = dict(n=r["n"], J0_A_cm2=r["J0"], fit_V=[r["V0"], r["V1"]])
+            tp = M.tunnel_peak(V, Io / Ar, cv)
+            if tp:
+                ex["tunnel"] = dict(Vp=tp["Vp"], Jp_A_cm2=tp["Jp"], Vv=tp["Vv"], Jv_A_cm2=tp["Jv"], PVCR=tp["PVCR"],
+                                    Rneg_ohm_cm2=tp["Rneg"])
             rev = cv & (V * (r["polarity"] if r else 1.) < 0)
             if rev.any():
                 k = np.where(rev)[0][np.argmax(np.abs(V[rev]))]
@@ -2648,7 +2654,7 @@ def run_device(spec, out=None, sweep=True, point=True, amr=False, threads=None, 
         else:
             log(f"sweep {tkey}: {Vs:g} → {Ve:g} V, {Np} points"
                 f"{(' with C-V' + (' at ' + M.fmt_si(capd['f'], 'Hz') if capd.get('f') else '')) if capd else ''} ...")
-            bd = bool(models & (M.M_II | M.M_BTB))
+            bd = bool(models & M.M_GEN)
             R = M.run_sweep(cons, tgt, Vs, Ve, Np, flt, None, on_point=on_point, vapp=vapp, refine=True,
                             max_fail=2 if bd else 0, cap=capd, trace=bd)
             tr = int(R.get("traced", -1))
@@ -5480,6 +5486,106 @@ def _parse_points(txt):
     return pts
 
 
+def _nums(txt, n, what):
+    v = [float(x) for x in re.split(r"[,;\s]+", str(txt).strip()) if x]
+    if len(v) != n:
+        raise AgentError(f"{what}: {n} numbers separated by commas")
+    return v
+
+
+def memory_device(spec, what=None, program=None, erase=None, ispp=None, bake=None, points=None, out=None,
+                  threads=None, log=None):
+    """0.3.2: a memory cell (semimemory): what = 'window' (program and erase
+    from the fresh cell: transients, V_th, the threshold window), 'ispp'
+    (floating gate: incremental step pulses from the erased cell), 'retention'
+    (the programmed cell at a bake temperature) for a floating-gate or
+    charge-trap cell; 'sram' (hold and read static noise margins, the write
+    margin) for the 6T SRAM half-cell.  program/erase 'V,t', ispp
+    'V0,dV,tp,n', bake 'T_C,years', points: per SRAM curve.  out: a CSV of the
+    transients / curves."""
+    import semimemory as MM
+    log = log or (lambda *a: None)
+    d, src = load_device(spec)
+    t, solver, models, T, graded = unpack(d)
+    mem = t.get("memory") or {}
+    if not mem:
+        raise AgentError("not a memory cell (no 'memory' entry): use a memory template - NAND flash: floating-gate "
+                         "cell, NAND flash: charge-trap cell (TANOS), 6T SRAM cell")
+    kind = mem.get("kind", "fg")
+    what = what or ("sram" if kind == "sram" else "window")
+    if (what == "sram") != (kind == "sram"):
+        raise AgentError(f"'{what}' does not apply to this cell ({kind})")
+    if what == "ispp" and kind != "fg":
+        raise AgentError("ISPP is the floating-gate cell's analysis")
+    if t.get("mesh") == "tri":
+        t["mesh"] = "rect"; log("memory cells run on the rectangular mesh: switched to it")
+    if threads:
+        M.api_threads(int(threads))
+    M.api_unstop()
+    res = dict(device=d.get("name"), source=src, kind=kind, analysis=what)
+    pg = dict(zip(("V", "t"), _nums(program, 2, "--program"))) if program else None
+    er = dict(zip(("V", "t"), _nums(erase, 2, "--erase"))) if erase else None
+    rows_out = []
+    if what == "sram":
+        R = MM.sram_analyse(t, solver, models, T, N=int(points or 17), log=log)
+        res.update(snm_hold_V=R["snm_hold"][0], snm_read_V=R["snm_read"][0], read_bump_V=R["bump"],
+                   trip_V=R["trip"], write_margin_V=R["wm"], writable=bool(R["wnm"][0] < MM.WNM_TOL) if "wnm" in R else None,
+                   converged=bool(R["ok"]), text=MM.sram_text(R))
+        for key in ("hold", "read", "write", "blsweep"):
+            if key in R:
+                for a, b in zip(*R[key]):
+                    rows_out.append((key, float(a), float(b)))
+        hdr = "curve,V_in_V,V_Q_V"
+    elif what == "window":
+        R = (MM.fg_window if kind == "fg" else MM.ct_window)(t, solver, models, T, pgm=pg, ers=er, log=log)
+        res.update(Vth_fresh_V=R["Vth0"], Vth_programmed_V=R["Vth_p"], Vth_erased_V=R["Vth_e"], window_V=R["window"],
+                   program=R["pgm"], erase=R["ers"], converged=True,
+                   text=MM.fg_text(R) if kind == "fg" else MM.ct_text(R))
+        if kind == "fg":
+            res.update(coupling=R["coupling"], electrons_programmed_cm2=-R["Qp"] / MM.Q / R["A"],
+                       electrons_erased_cm2=-R["Qe"] / MM.Q / R["A"])
+        else:
+            res.update(electrons_programmed_cm2=R["rows_p"][-1]["ne"], electrons_erased_cm2=R["rows_e"][-1]["ne"],
+                       centroid_nm=R["rows_p"][-1]["centroid"], k2d=R["k2d"])
+        for nm, rows in (("program", R["rows_p"]), ("erase", R["rows_e"])):
+            for r in rows:
+                rows_out.append((nm, r["t"], r["Vth"], r["ne"]))
+        hdr = "phase,t_s,Vth_V,electrons_cm2"
+    elif what == "ispp":
+        P = dict(zip(("V0", "dV", "tp", "n"), _nums(ispp, 4, "--ispp"))) if ispp else None
+        if P: P["n"] = int(P["n"])
+        R = MM.fg_ispp(t, solver, models, T, ispp=P, start="erased", log=log)
+        res.update(slope=R["slope"], Vth_fresh_V=R["Vth0"], pulses=[dict(V=r["V"], Vth=r["Vth"]) for r in R["rows"]],
+                   converged=True, text=MM.fg_text(R))
+        rows_out = [("pulse", r["V"], r["Vth"], r["ne"]) for r in R["rows"]]
+        hdr = "kind,Vpgm_V,Vth_V,electrons_cm2"
+    else:
+        TC, yrs = _nums(bake, 2, "--bake") if bake else ((mem.get("ret") or {}).get("T", 358.) - 273.15,
+                                                          (mem.get("ret") or {}).get("t", 3.2e8) / 3.156e7)
+        log("programming the cell first ...")
+        if kind == "fg":
+            W = MM.fg_window(t, solver, models, T, pgm=pg, read=False, erase=False, log=log)
+            R = MM.fg_retention(t, solver, models, TC + 273.15, yrs * 3.156e7, Qs=W["Qp"], Vth0=W["Vth0"],
+                                CCG=W["coupling"]["CCG"], log=log)
+            txt = MM.fg_text(R)
+        else:
+            W = MM.ct_window(t, solver, models, T, pgm=pg, erase=False, log=log)
+            c = W["cell"]
+            R = MM.ct_retention(t, solver, models, TC + 273.15, yrs * 3.156e7, cell=c, Vth0=W["Vth0"], k2d=W["k2d"],
+                                log=log)
+            txt = MM.ct_text(R)
+        res.update(T_C=TC, years=yrs, loss_rel=R["loss"], dVth_V=R["dVth"], converged=True, text=txt)
+        rows_out = [("retention", r["t"], r["Vth"], r["ne"]) for r in R["rows"]]
+        hdr = "phase,t_s,Vth_V,electrons_cm2"
+    if out:
+        with open(out, "w", encoding="utf-8", newline="") as f:
+            f.write(f"# SemiSim 3D memory cell ({what}): {d.get('name') or 'device'}\n{hdr}\n")
+            for r in rows_out:
+                f.write(",".join(str(x) if isinstance(x, str) else f"{x:.6g}" for x in r) + "\n")
+        res["csv"] = os.path.abspath(out)
+    return res
+
+
 def hot_device(spec, gate=None, drain=None, bias=None, age=None, monitor=None, K=None, n=None, reverse=True,
                out=None, threads=None, log=None):
     """0.3.1: hot carriers of a planar MOSFET (semihot): the lucky-electron
@@ -5751,6 +5857,14 @@ def main(argv=None):
     s.add_argument("--forward", action="store_true", help="forward monitor (default: source and drain swapped)")
     s.add_argument("--K", type=float, help="damage prefactor (default 4e11)"); s.add_argument("--n", type=float)
     s.add_argument("--out", metavar="FILE.csv"); s.add_argument("--threads", type=int); s.add_argument("--json", action="store_true")
+    s = sub.add_parser("memory", help="a memory cell: program/erase window, ISPP, retention (floating gate, "
+                                      "charge trap); butterfly, noise margins, write margin (6T SRAM)")
+    s.add_argument("device"); s.add_argument("--analysis", choices=("window", "ispp", "retention", "sram"),
+                                             help="default: window for flash cells, sram for the SRAM half-cell")
+    s.add_argument("--program", metavar="V,t"); s.add_argument("--erase", metavar="V,t")
+    s.add_argument("--ispp", metavar="V0,dV,tp,n"); s.add_argument("--bake", metavar="T_C,years")
+    s.add_argument("--points", type=int, help="points per SRAM transfer curve (default 17)")
+    s.add_argument("--out", metavar="FILE.csv"); s.add_argument("--threads", type=int); s.add_argument("--json", action="store_true")
     s = sub.add_parser("assess", help="judge a run against theory and typical values")
     s.add_argument("run"); s.add_argument("--json", action="store_true"); s.add_argument("--quiet", action="store_true")
     s = sub.add_parser("diagnose", help="why a device does not converge, and a fix")
@@ -5917,6 +6031,11 @@ def main(argv=None):
                            not args.forward, args.out, args.threads, log=say)
             _emit(R, args.json, R["text"])
             return 0 if R["converged"] else 1
+        elif args.cmd == "memory":
+            R = memory_device(args.device, args.analysis, args.program, args.erase, args.ispp, args.bake, args.points,
+                              args.out, args.threads, log=say)
+            _emit(R, args.json, R["text"])
+            return 0 if R.get("converged", True) else 1
         elif args.cmd == "assess":
             Ra = assess(args.run); _emit(Ra.as_dict(), args.json, Ra.text(show_ok=not args.quiet))
         elif args.cmd == "diagnose":
