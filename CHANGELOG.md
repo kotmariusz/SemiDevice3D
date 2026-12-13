@@ -2,11 +2,12 @@
 
 ## Unreleased
 
-- Transients: where BDF2's history would leave less than 5 % of a trace
+- Transients: where BDF2's history would leave less than 10 % of a trace
   carrier's density (below 1e-4 of the local n + p + |N|, collapsing by more
-  than ~20 times a step: the last electrons swept out of a photodiode's
-  absorber once its light goes off), that node's storage term is backward
-  Euler. BDF2 asked for a negative
+  than ~10 times a step: the last electrons swept out of a photodiode's
+  absorber once its light goes off), that node's storage term moves to
+  backward Euler (a smooth blend, entirely below 5 %, so that runs a
+  round-off apart stay a round-off apart). BDF2 asked for a negative
   density there, which Newton cannot reach: the light-pulse template had 20+
   failed Newton solves after the light went off, and with a core built by
   gcc 15 (GitHub's Ubuntu 26.04 runner) it stopped on a state that is no

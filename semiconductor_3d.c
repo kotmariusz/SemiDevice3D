@@ -3516,34 +3516,37 @@ static void mob_display(Dev *d){
 }
 
 /* The BDF storage (a0 c + a1 c_0 + a2 c_1)/dt of a carrier at node k (q 3:
-   electrons, 4: holes): returns the history part a1 c_0 + a2 c_1, *ae the
-   implicit coefficient a0.  BDF2, except where its history would leave
-   less than TR_POS of c_0: a density collapsing by more than ~20 times a
-   step (the last electrons swept out of a depleted absorber once its light
-   goes off fall by orders of magnitude a step) - BDF2 then asks for a
-   negative density, which the Newton update (it keeps densities positive)
-   cannot reach: it stalls, or stops at a state that is no solution and the
-   steps after it carry a false current.  There backward Euler, which keeps
-   a decaying density positive - for a trace carrier only (both held
-   densities below TR_TRACE of the node's n + p + |N|): the step's order
-   stays (the step control holds the change of any density that matters to
-   rtol of that scale), and the terminals' charges, whose displacement
-   current takes the step's BDF formula, still balance the carriers' storage
-   (Kirchhoff to ~1e-6 of the peak current in a reverse recovery).  A
-   density that matters and collapses as fast fails the step, which the
-   step control then shortens. */
-#define TR_POS 0.05
+   electrons, 4: holes): returns the history part, *ae the implicit
+   coefficient.  BDF2, except for a trace carrier whose density collapses:
+   the last electrons swept out of a depleted absorber once its light goes
+   off fall by orders of magnitude a step, and BDF2's history
+   c_h = -(a1 c_0 + a2 c_1)/a0 (what the density would be with no flux) turns
+   negative - a negative density, which the Newton update (it keeps
+   densities positive) cannot reach: it stalls, or stops at a state that is
+   no solution and the steps after it carry a false current.  There
+   backward Euler, which keeps a decaying density positive: blended in as
+   c_h falls from 10 % to 5 % of c_0, for a carrier whose held densities lie
+   below 1e-4 of the node's n + p + |N| (fading out up to 2e-4) - a smooth
+   switch, so that two runs a round-off apart (a circuit solved as a netlist
+   or built in) stay a round-off apart.  The step's order stays (the step
+   control holds the change of any density that matters to rtol of that
+   scale), and the terminals' charges, whose displacement current takes the
+   step's BDF formula, still balance the carriers' storage (Kirchhoff to
+   ~1e-6 of the peak current in a reverse recovery).  A density that
+   matters and collapses as fast fails the step, which the step control
+   then shortens. */
 #define TR_TRACE 1e-4
 static inline double tr_hist(const Dev *d, int q, size_t k, double *ae){
     const double a0=d->tr_a[0], a1=d->tr_a[1], a2=d->tr_a[2], c0=d->tr_x[0][q][k];
-    if(a2!=0.){
-        const double c1=d->tr_x[1][q][k], h=a1*c0+a2*c1;
-        if(-h>=TR_POS*a0*c0 || fmax(c0,c1)>TR_TRACE*(d->tr_x[0][3][k]+d->tr_x[0][4][k]+fabs(d->Nd[k]-d->Na[k])+d->tr_Sfl)){
-            *ae=a0; return h;
-        }
-        *ae=1.; return -c0;
-    }
-    *ae=a0; return a1*c0;
+    if(a2==0.){ *ae=a0; return a1*c0; }
+    const double c1=d->tr_x[1][q][k], h=a1*c0+a2*c1;
+    double br=(0.1*c0+h/a0)/(0.05*c0);                  /* 0 at c_h = 0.1 c_0, 1 at 0.05 c_0 */
+    if(!(br>0.)){ *ae=a0; return h; }
+    const double S=d->tr_x[0][3][k]+d->tr_x[0][4][k]+fabs(d->Nd[k]-d->Na[k])+d->tr_Sfl;
+    double bt=2.-fmax(c0,c1)/(TR_TRACE*S);              /* 1 below TR_TRACE S, 0 above twice that */
+    if(!(bt>0.)){ *ae=a0; return h; }
+    const double b=fmin(br,1.)*fmin(bt,1.);
+    *ae=(1.-b)*a0+b; return (1.-b)*h-b*c0;
 }
 /* Transient storage of node k (not a contact node): the BDF time derivative
    of the carrier being solved (tr_hist), its implicit part on the diagonal,

@@ -73,10 +73,15 @@ light goes off, the last electrons near the p⁺ side of the absorber fall by
 orders of magnitude a step. No positive density satisfies that node's
 equation, so Newton (its update keeps densities positive) stalls, or stops
 on a state that is no solution, and the steps after it carry a false
-current. So where the history part would leave less than 5 % of
-$`n^{(0)}`$ and the carrier is a trace one (both held densities below
-$`10^{-4}`$ of the local $`n + p + |N|`$), that node's storage term is
-BDF1, which keeps a decaying density positive. Such carriers do not matter
+current. So for a trace carrier (both held densities below $`10^{-4}`$ of
+the local $`n + p + |N|`$) whose history part falls below 10 % of
+$`n^{(0)}`$, that node's storage term moves to BDF1, which keeps a
+decaying density positive - entirely below 5 %. The switch is a smooth
+blend (also fading out between $`10^{-4}`$ and $`2\cdot10^{-4}`$), so
+two runs a round-off apart stay a round-off apart: section 29's PiN
+recovery solved as a netlist and with the built-in circuit agrees to
+1.5e-9 (a hard switch flipped at different nodes on one compiler, and the
+runs took different steps: 1e-4). Such carriers do not matter
 to the step control (it holds every density to rtol of that scale), so the
 step keeps its order, and the terminal currents still add up to zero
 (within 1.1e-6 of the peak in section 26's reverse recovery; the limit
