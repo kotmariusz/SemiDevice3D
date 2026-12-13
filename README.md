@@ -227,7 +227,7 @@ maximise button). On a Mac, ⌘R runs and ⌘. stops.
 
 ## Status
 
-- The physics is checked against textbook theory (`validate.py`, 496
+- The physics is checked against textbook theory (`validate.py`, 497
   checks), not yet against measurements of real devices.
 - 0.3.2's memory cells tunnel through ideal oxides only (no trap-assisted
   or stress-induced leakage: a floating gate keeps its charge), in a 2-D

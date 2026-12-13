@@ -3552,6 +3552,11 @@ def s47_halo_mesh_light():
     It = np.abs(np.asarray(R["I"])[:, 0]) * float(R.get("m", 1.))       # (per cell -> die)
     check(47, "... no current above the flat-top photocurrent (no false spike)", float(It.max() / abs(mt["Iph"])),
           0.99, 1.02, "range")
+    # once the light goes off the last electrons leave the absorber's top by orders of magnitude a step: BDF2 asks
+    # for negative densities there (backward Euler is used where it would), else Newton fails 20+ times and, on
+    # some builds (gcc 15), stops at a state that is no solution - a false current of amperes follows
+    check(47, "... failed Newton solves of the time steps (the collapsing electron density after the light goes off)",
+          float(R["stats"].get("failed", 0)), 0., 3., "range")
     # (6) the false-level guard
     check(47, "transient guard: a level 3x its local scale away from the extrapolation is thrown away",
           float(M.tr_false_level([0.] * 8 + [3.])), 1., 0., "abs")

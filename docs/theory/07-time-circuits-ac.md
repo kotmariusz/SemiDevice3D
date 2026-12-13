@@ -64,6 +64,29 @@ which makes each level better conditioned than a steady state (a floating
 region is anchored by its stored charge). The coupled Newton method solves
 each level where it fits the mesh, the Gummel loop otherwise.
 
+**Positivity.** BDF2 can ask for a negative density. Its history part,
+$`-(a_1 n^{(0)} + a_2 n^{(1)})/a_0`$, is the density the node would have
+with no flux and no recombination; for $`\omega = 1`$ it is
+$`(4n^{(0)} - n^{(1)})/3`$, negative once the density fell more than
+fourfold in the last step. Trace carriers do that: when a photodiode's
+light goes off, the last electrons near the p⁺ side of the absorber fall by
+orders of magnitude a step. No positive density satisfies that node's
+equation, so Newton (its update keeps densities positive) stalls, or stops
+on a state that is no solution, and the steps after it carry a false
+current. So where the history part would leave less than 5 % of
+$`n^{(0)}`$ and the carrier is a trace one (both held densities below
+$`10^{-4}`$ of the local $`n + p + |N|`$), that node's storage term is
+BDF1, which keeps a decaying density positive. Such carriers do not matter
+to the step control (it holds every density to rtol of that scale), so the
+step keeps its order, and the terminal currents still add up to zero
+(within 1.1e-6 of the peak in section 26's reverse recovery; the limit
+there is 1e-5). A density that matters and collapses as fast fails the
+step, and the step control shortens it. Without this the light-pulse template's Newton failed
+over 20 times after the light went off, and a core built by gcc 15 took
+one wrong state there: a spike of amperes against 41 µA. With it none fail
+(section 47), the run takes half the time, and the same pulse through a
+50 Ω load (which used to glitch) gives 41.3 µA with a 3.5 ns rise.
+
 **Terminal currents in time** are the conduction current (chapter 5) plus
 the displacement current, the time derivative of the electrode's charge:
 
@@ -74,7 +97,7 @@ I_c = I_{\text{cond},c} + \frac{a_0\,Q_c + a_1\,Q_c^{(0)} + a_2\,Q_c^{(1)}}{h},
 $`Q_c`$ from Gauss's law (the flux of $`\mathbf D`$ out of the electrode's
 nodes). Because the same BDF formula serves the charges and the storage
 terms, the currents of all terminals add up to zero at every step (section
-26: within 3e-6 of the peak, median 1e-10). A gate's current in a
+26: within 1.1e-6 of the peak, median 3e-9). A gate's current in a
 switching transient is entirely displacement current.
 
 ## 7.3 Step-size control
@@ -120,11 +143,11 @@ for the storage time $`t_s`$, given by Kingston (1954):
 \operatorname{erf}\sqrt{t_s/\tau} = \frac{1}{1 + I_R/I_F}.
 ```
 
-| $`I_R/I_F`$ | $`\sqrt{t_s/\tau}`$ | $`t_s`$ (closed form) | simulated |
+| $`I_R/I_F`$ (as run) | $`t_s`$ (closed form) | $`t_s`$ (simulated) | difference |
 |---|---|---|---|
-| 0.3 | 0.847 | 71.8 µs | +1.1 % |
-| 1 | 0.477 | 22.7 µs | +0.9 % |
-| 3 | 0.225 | 5.08 µs | +2.7 % |
+| 0.30 | 71.65 µs | 72.44 µs | +1.1 % |
+| 1.01 | 22.58 µs | 22.83 µs | +1.1 % |
+| 3.04 | 4.97 µs | 5.13 µs | +3.1 % |
 
 Kingston's formula assumes low injection and a perfectly long base; the
 remaining difference is of that order.
@@ -270,7 +293,7 @@ as admittance spectroscopy predicts.
 
 | | |
 |---|---|
-| BDF storage terms, displacement current | `tr_store`, `contact_charges`, `tr_displacement`, `api3_tr_*` (`semiconductor_3d.c`) |
+| BDF storage terms (BDF1 where BDF2 would ask for a negative density), displacement current | `tr_hist`, `tr_store`, `contact_charges`, `tr_displacement`, `api3_tr_*` (`semiconductor_3d.c`) |
 | time loop, error control, PI controller | `run_transient`, `run_netlist` (`main.py`) |
 | netlists, MNA, Lauritzen-Ma | `parse_netlist`, `_NL` (`lm_qe`, `diode`), `lm_fit`, `tr_lm_tail` (`main.py`) |
 | stabilized cycles | `run_transient(steady=...)`, `_geo_ratio` (`main.py`) |
@@ -280,5 +303,6 @@ as admittance spectroscopy predicts.
 
 Sections 26 (transients: order, Kirchhoff, Kingston, stabilized cycles),
 29-31 (netlists, gate drivers, stabilized cycles of a netlist), 36 (trap
-dynamics in time), 38 (small-signal AC) and 44 (the Lauritzen-Ma fit and
-the soft and snappy PiN templates).
+dynamics in time), 38 (small-signal AC), 44 (the Lauritzen-Ma fit and
+the soft and snappy PiN templates) and 47 (the photodiode light pulse:
+photocurrent, rise, no false spike, no failed Newton solves).

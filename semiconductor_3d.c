@@ -3515,23 +3515,48 @@ static void mob_display(Dev *d){
     for(size_t k=0;k<N;k++) if(d->kind[k]==K_SEMI){ d->mu_n[k]=d->wk[0][k]; d->mu_p[k]=d->wk[1][k]; }
 }
 
+/* The BDF storage (a0 c + a1 c_0 + a2 c_1)/dt of a carrier at node k (q 3:
+   electrons, 4: holes): returns the history part a1 c_0 + a2 c_1, *ae the
+   implicit coefficient a0.  BDF2, except where its history would leave
+   less than TR_POS of c_0: a density collapsing by more than ~20 times a
+   step (the last electrons swept out of a depleted absorber once its light
+   goes off fall by orders of magnitude a step) - BDF2 then asks for a
+   negative density, which the Newton update (it keeps densities positive)
+   cannot reach: it stalls, or stops at a state that is no solution and the
+   steps after it carry a false current.  There backward Euler, which keeps
+   a decaying density positive - for a trace carrier only (both held
+   densities below TR_TRACE of the node's n + p + |N|): the step's order
+   stays (the step control holds the change of any density that matters to
+   rtol of that scale), and the terminals' charges, whose displacement
+   current takes the step's BDF formula, still balance the carriers' storage
+   (Kirchhoff to ~1e-6 of the peak current in a reverse recovery).  A
+   density that matters and collapses as fast fails the step, which the
+   step control then shortens. */
+#define TR_POS 0.05
+#define TR_TRACE 1e-4
+static inline double tr_hist(const Dev *d, int q, size_t k, double *ae){
+    const double a0=d->tr_a[0], a1=d->tr_a[1], a2=d->tr_a[2], c0=d->tr_x[0][q][k];
+    if(a2!=0.){
+        const double c1=d->tr_x[1][q][k], h=a1*c0+a2*c1;
+        if(-h>=TR_POS*a0*c0 || fmax(c0,c1)>TR_TRACE*(d->tr_x[0][3][k]+d->tr_x[0][4][k]+fabs(d->Nd[k]-d->Na[k])+d->tr_Sfl)){
+            *ae=a0; return h;
+        }
+        *ae=1.; return -c0;
+    }
+    *ae=a0; return a1*c0;
+}
 /* Transient storage of node k (not a contact node): the BDF time derivative
-   vol (a0 c + a1 c_0 + a2 c_1)/dt of the carrier being solved, its implicit
-   part on the diagonal, the history on the right-hand side. */
+   of the carrier being solved (tr_hist), its implicit part on the diagonal,
+   the history on the right-hand side. */
 static inline void tr_store(const Dev *d, size_t k, int hole, double vol, double *dg, double *b){
-    double cs=vol/d->tr_dt; const int q=hole?4:3;
-    *dg+=cs*d->tr_a[0];
-    double h=d->tr_a[1]*d->tr_x[0][q][k];
-    if(d->tr_a[2]!=0.) h+=d->tr_a[2]*d->tr_x[1][q][k];
-    *b-=cs*h;
+    double cs=vol/d->tr_dt, ae, h=tr_hist(d,hole?4:3,k,&ae);
+    *dg+=cs*ae; *b-=cs*h;
 }
 /* the same in the balance of a floating block (float_fix): the storage at
    density c and its derivative c d/dc */
 static inline void tr_store_bal(const Dev *d, size_t k, int hole, double vol, double c, double *G, double *dG){
-    double cs=vol/d->tr_dt; const int q=hole?4:3;
-    double h=d->tr_a[1]*d->tr_x[0][q][k];
-    if(d->tr_a[2]!=0.) h+=d->tr_a[2]*d->tr_x[1][q][k];
-    *G+=cs*(d->tr_a[0]*c+h); *dG+=cs*d->tr_a[0]*c;
+    double cs=vol/d->tr_dt, ae, h=tr_hist(d,hole?4:3,k,&ae);
+    *G+=cs*(ae*c+h); *dG+=cs*ae*c;
 }
 
 /* Scaled SG continuity. Electrons (hole=0), holes (hole=1).
@@ -7389,8 +7414,7 @@ static void nw_assemble_p(Dev *d, const double *Va, int np, const unsigned *pm, 
     for(int c=0;c<NC_MAX;c++){ pc[c+1]=-1; for(int j=0;j<np;j++) if((pm[j]>>c)&1u){ pc[c+1]=(signed char)j; break; } }
     const unsigned drv = np>0;                          /* (any port) */
     const int st = !g_nw.dc;                            /* storage terms (a transient level) */
-    const double a0=st?d->tr_a[0]:0., a1=st?d->tr_a[1]:0., a2=st?d->tr_a[2]:0., idt=st?1./d->tr_dt:0.;
-    const double *n0=st?d->tr_x[0][3]:NULL, *p0=st?d->tr_x[0][4]:NULL, *n1=st?d->tr_x[1][3]:NULL, *p1=st?d->tr_x[1][4]:NULL;
+    const double a0=st?d->tr_a[0]:0., idt=st?1./d->tr_dt:0.;   /* (the carriers' storage: tr_hist) */
     const int tdyn = st && trap_dyn_on(d);
     const int iij = (d->models&256) && (NW_IIJ==2 || (NW_IIJ==1 && g_iij_dc));   /* exact avalanche derivatives */
     const double *dmu = g_nw.dmu_on ? g_nw.dmu : NULL;
@@ -7506,9 +7530,9 @@ static void nw_assemble_p(Dev *d, const double *Va, int np, const unsigned *pm, 
             }
         }
         if(st && !d->con_mask[k]){                          /* storage */
-            double cs=vol*idt;
-            fn+=cs*(a0*n+a1*n0[k]+(a2!=0.?a2*n1[k]:0.)); JB(k,0,1,1)+=cs*a0;
-            fp+=cs*(a0*p+a1*p0[k]+(a2!=0.?a2*p1[k]:0.)); JB(k,0,2,2)+=cs*a0;
+            double cs=vol*idt, aen, aep, hn=tr_hist(d,3,k,&aen), hp=tr_hist(d,4,k,&aep);
+            fn+=cs*(aen*n+hn); JB(k,0,1,1)+=cs*aen;
+            fp+=cs*(aep*p+hp); JB(k,0,2,2)+=cs*aep;
         }
         Fk[1]=fn; Fk[2]=fp;
     }

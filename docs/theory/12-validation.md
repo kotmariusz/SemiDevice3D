@@ -3,7 +3,7 @@
 [Theory guide](README.md) · previous: [11. Extracting numbers](11-extracting-numbers.md)
 
 A simulator is only as good as the evidence that it solves the equations
-it claims to solve. SemiSim's evidence is `validate.py`: 496 checks in 46
+it claims to solve. SemiSim's evidence is `validate.py`: 497 checks in 46
 sections that build a device on the core, solve it and compare the result
 with a closed-form solution of the same physics. This chapter explains
 the method, derives the main closed forms, and lists every section with
@@ -45,7 +45,7 @@ The tolerance is set by the reference, not by the solver:
 | `python3 validate.py` | sections 1-8 and 10-47 | about 50 min |
 | `python3 validate.py --quick` | the first two checks of every section (what GitHub's CI runs on every push) | a few min |
 | `python3 validate.py --only 3,33` | chosen sections | |
-| `python3 validate.py --templates` | + section 9: every template solves at its default bias (606 checks) | about 55 min |
+| `python3 validate.py --templates` | + section 9: every template solves at its default bias (607 checks) | about 55 min |
 | `python3 tests/check_release.py` | the release checks: sections 27, 40-47, the quick battery, agent and GUI tests, every template in one session | 50-60 min |
 
 **What it does not do.** The checks compare the program with theory, not
@@ -159,7 +159,7 @@ stress (9.2), Fowler-Nordheim and the floating gate's coupling (10.1,
 | 23 | doping profiles, junction depth, dose, sheet resistance | the profile formulas | 2e-16; 0.1 nm; −0.37 % | 9 |
 | 24 | device files, short-channel grid | the same mesh and solution bit for bit | 7e-12 V | - |
 | 25 | comparison grid, bundled results, Si and GaN BV | Baliga | −1.4 % | 3, 11 |
-| 26 | transients: DC hold, Kirchhoff, charge, order, Kingston, rectifier, stabilized cycles | exact identities; Kingston; phasor solution | 2e-8 ... 2.7 % | 7 |
+| 26 | transients: DC hold, Kirchhoff, charge, order, Kingston, rectifier, stabilized cycles | exact identities; Kingston; phasor solution | 2e-8 ... 3.1 % | 7 |
 | 27 | coupled Newton: banded, sparse, one-layer paths; Jacobian | each other; the Gummel loop | 1e-9; 1e-6 | 6 |
 | 28 | BJT grid: crowding, Kirk, Early, Johnson | $`q v_\text{sat} N_C`$; Johnson's limit | below the limit | 11 |
 | 29 | netlists: equivalents, inductor, Tellegen, motor drive, double pulse | built-in circuits; energy balance | 1e-9; 1e-10 | 7 |
@@ -180,7 +180,7 @@ stress (9.2), Fowler-Nordheim and the floating gate's coupling (10.1,
 | 44 | Lauritzen-Ma fit, PiN recovery, LM2940 with Fermi-Dirac, C4D net, p⁺n knee | known τ, $`T_M`$; ionisation integral | exact; 51.84 V (51.9) | 6, 7 |
 | 45 | non-local BTBT: Esaki diode, local against non-local, tunnel FET, GAA stacks | band overlap; reference numbers | 160 A/cm², PVCR 8600; 37.5 mV/dec | 3, 10 |
 | 46 | memory: Tsu-Esaki against Fowler-Nordheim, coupling relation, window, ISPP, retention, TANOS, SRAM | closed forms; reference numbers | 2.6-4.2 %; 12 mV; slope 1.03 | 10 |
-| 47 | halo grid, rectangular against triangular mesh, Light view, photodiode pulse, false-level guard | each other; Beer-Lambert | 6 mV; 1e-3 | 5, 8, 11 |
+| 47 | halo grid, rectangular against triangular mesh, Light view, photodiode pulse (no failed Newton solves), false-level guard | each other; Beer-Lambert | 6 mV; 1e-3 | 5, 7, 8, 11 |
 
 ## 12.4 Reading a failure
 

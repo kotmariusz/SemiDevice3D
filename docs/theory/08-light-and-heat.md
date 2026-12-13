@@ -66,7 +66,7 @@ silicon between thin p⁺ and n⁺ layers, at −5 V, lit with 10 W/m² at
   closed form and agrees to −0.05 %.
 
 A 1 ns light pulse on the same diode gives a collected charge equal to the
-steady photocurrent times the pulse (to 0.1 %), with rise and fall times of
+steady photocurrent times the pulse (within 0.2 %), with rise and fall times of
 about 150 ps, set by the holes' transit across 10 µm at their saturation
 velocity (10 µm / 8.4·10⁶ cm/s = 119 ps).
 

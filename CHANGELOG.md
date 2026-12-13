@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Transients: where BDF2's history would leave less than 5 % of a trace
+  carrier's density (below 1e-4 of the local n + p + |N|, collapsing by more
+  than ~20 times a step: the last electrons swept out of a photodiode's
+  absorber once its light goes off), that node's storage term is backward
+  Euler. BDF2 asked for a negative
+  density there, which Newton cannot reach: the light-pulse template had 20+
+  failed Newton solves after the light went off, and with a core built by
+  gcc 15 (GitHub's Ubuntu 26.04 runner) it stopped on a state that is no
+  solution - a false current of 21 A against 41 µA, which failed the GUI
+  smoke test. Now no solve fails and the run takes half the time; the same
+  pulse through a 50 Ω load, which glitched after the light went off, gives
+  41.3 µA with a 3.5 ns rise. `validate.py` section 47 checks the failures
+  (497 checks, 607 with the templates); the theory guide's chapter 7
+  explains it.
 - `validate.py` section 33: the 2 V point of the uniform-field check compares
   the current inside the intrinsic layer with q∫G(F)·window dx (0.01 %). Its
   terminal current, 2e-5 A/cm², is under the 1e19 contacts' resolution floor
