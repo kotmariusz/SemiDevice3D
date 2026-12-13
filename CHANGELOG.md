@@ -14,6 +14,20 @@
   this file) and a CI badge; two incomplete citations in `docs/SOURCES.md`
   completed (the 4H-SiC channel mobilities: Vidarsson et al. 2023, Kimoto et
   al. 2004); the manual's and Help's template and check counts.
+- Docs: a theory guide in `docs/theory/`, twelve chapters that go model by
+  model through what the program computes - bands and statistics, transport
+  and mobility, generation and recombination, contacts and interfaces, the
+  discretisation (the Scharfetter-Gummel flux derived, terminal currents and
+  their resolution), the solvers, time, circuits and AC, light and heat,
+  process, strain and hot carriers, memory and tunnel devices, the numbers
+  taken from a solution, and every section of `validate.py` - each with the
+  equations, the parameter values in the code, a worked example to redo by
+  hand against the simulator, where it is in the code and the checks that
+  test it. Linked from the README and `docs/PHYSICS.md`. The manual's row for
+  section 33 gives the avalanche diode's temperature coefficient as a range,
+  +10 to +13 mV/K (it said +10.7): the breakdown voltage is extrapolated at
+  the runaway and the coefficient came out 10.3 on one machine, 12.7 on
+  another.
 
 ## 0.3.2 (2026-12-13) - memory cells (NAND floating gate, charge trap, 6T SRAM); band-to-band tunnelling along paths (Esaki diode, tunnel FET); stacked GAA nanosheets and nanowires; a soft-recovery diode; sweeps through the avalanche knee; real contacts on the SiC JBS; solver fixes
 

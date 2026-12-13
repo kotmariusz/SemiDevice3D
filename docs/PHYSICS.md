@@ -7,7 +7,9 @@ checked. It is written for a reader who knows a little semiconductor physics
 and wants to see inside. The compact list of what the core implements is in
 the manual ([How the core works](MANUAL.md#how-the-core-works)), what it
 does not model under [Limitations](MANUAL.md#limitations), and every model's
-source in [SOURCES](SOURCES.md).
+source in [SOURCES](SOURCES.md). The [theory guide](theory/README.md) is the
+long version: twelve chapters with the derivations, the parameter values,
+worked examples and the checks of every model.
 
 The two animations computed by the simulator show converged solutions of
 the core, frame by frame; the three drawn with Manim are schematics. How to

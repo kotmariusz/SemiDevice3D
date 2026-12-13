@@ -149,7 +149,10 @@ dissection, multifrontal LU) where it fits the mesh, a Gummel iteration
 accelerated by Anderson mixing with multigrid-preconditioned Krylov solvers
 elsewhere, and BDF time stepping for transients.
 [docs/PHYSICS.md](docs/PHYSICS.md) goes through it step by step with the
-equations and animations, and shows how `validate.py` checks each part.
+equations and animations, and shows how `validate.py` checks each part. The
+[theory guide](docs/theory/README.md) goes deeper, model by model: the
+physics and its derivation, the parameter values, the numerical method, a
+worked example to redo by hand, and the check that tests it.
 
 | The current along a mesh edge (Scharfetter-Gummel) | A p-n junction from reverse to forward bias, solved by the core |
 |---|---|
@@ -266,6 +269,7 @@ Problems and ideas:
 
 - [docs/MANUAL.md](docs/MANUAL.md) - user manual (also Help, F1)
 - [docs/PHYSICS.md](docs/PHYSICS.md) - how it works: the equations, the numerics and the checks, with animations
+- [docs/theory/](docs/theory/README.md) - the theory guide: every model and numerical method in detail, with derivations, worked examples and the checks, in 12 chapters
 - [docs/SOURCES.md](docs/SOURCES.md) - all sources: models, parameters, devices, tests, software
 - [docs/AGENT.md](docs/AGENT.md) - the agent toolkit (`semiagent.py`) and the Claude agent and skill
 - [CHANGELOG.md](CHANGELOG.md) - versions
