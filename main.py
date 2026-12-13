@@ -2250,8 +2250,8 @@ def T_rw_pin_photodiode():
     across the absorber).
     Expect: 0.55 A/W at 850 nm (EQE 80 %), flat from -20 to -0.5 V: 98 % of the generated carriers
     are collected, and 30 um of silicon absorbs ~80 % of 850 nm light.
-    Try: Solver page: light at 950 nm (weaker absorption, lower responsivity); Sweep page: a
-    light pulse in time (the photodiode's speed).
+    Try: Solver page: light at 950 nm (weaker absorption, lower responsivity); the template
+    'Transient: photodiode light pulse (BPW34 class)' (the photodiode's speed); Analysis → Light.
     Limits: the dark current is below the resolution floor of this slice; no reflection at the top
     surface; isothermal.
     Sources: Sze and Ng 2007; Green 2008; data sheets."""
@@ -2273,6 +2273,43 @@ def T_rw_pin_photodiode():
                 dense_x=[],dense_y=[],dense_z=[],power=dict(area=7.5),
                 light=dict(on=True,spectrum="mono",wl=850.,P=10.,face="y-",R=0.,shade=False),
                 desc="Si PIN photodiode (BPW34-like) - 30um depleted absorber, 850 nm light")
+
+def _pd_pulse(R=0.,V=-5.):
+    """The BPW34-class photodiode at V (through R ohm, die; 0 = an ideal
+    source) under a 20 ns pulse of its 850 nm light (0.3.2)."""
+    t=T_rw_pin_photodiode()
+    for c in t["cons"]:
+        if c.label.startswith("Anode"): c.V=V
+    t.update(run="transient",
+             tran=dict(tgt="Anode (p+)",wave=dict(kind="dc",v0=V,v1=V),
+                       circ=dict(kind="RL",R=R,L=0.) if R>0 else dict(kind="V"),t_end=6e-8,rtol=1e-3,dtmax=5e-11,
+                       light=dict(kind="pulse",v0=0.,v1=1.,td=2e-9,tr=1e-10,tw=2e-8,tf=1e-10,f=0.,duty=0.5,pts=[])),
+             desc=f"Time domain: the BPW34-class photodiode at {V:g} V"+(f" through {R:g} Ω" if R>0 else "")
+                  +" under a 20 ns pulse of 850 nm light - photocurrent, rise and fall times, collected charge")
+    return t
+
+def T_tr_photodiode_pulse():
+    """Transient: photodiode light pulse (BPW34 class) - how fast the photocurrent follows a 20 ns pulse of light.
+
+    Device: the BPW34-class Si PIN photodiode (30 um absorber, die 7.5 mm2) held at -5 V (fully
+    depleted); its 850 nm light (1 mW/cm2 through the top) switches on at 2 ns in 0.1 ns, stays on
+    for 20 ns and switches off in 0.1 ns. Steps of at most 50 ps.
+    Run: Run starts the transient (about 30 s).
+    Look at: Transient (the photocurrent against the light; I_ph, the 10-90 % rise and fall and the
+    collected charge in the title and the Results log), the time slider with 3D Slicer log10(n) and
+    log10 G light (pairs made along the 30 um and swept out), Analysis → Light (where the light goes
+    in, the 1/alpha depth, the pulse in time).
+    Expect: I_ph = 41.4 uA (0.55 A/W), rise 1.5 ns and fall 1.5 ns - the holes' transit across the
+    depleted 30 um - and 98.4 % of the pairs made are collected.
+    Variants: A/B at -1 V: only ~20 um depleted, the pairs made below diffuse to it - 36.5 uA, rise
+    7.0 ns, fall 11.8 ns, 94.3 % collected.
+    Try: Solver page: light at 950 nm (made deeper: slower and weaker); Sweep page: a longer or
+    repeating pulse (a fifth number, Hz, in the Light pulse field).
+    Limits: an ideal voltage source (a 50 Ohm load adds its RC time, ~1.3 ns with the ~26 pF of the
+    depleted die); one 2 x 32 um slice scaled to the die (no edge or package capacitance); no
+    reflection at the top surface; isothermal.
+    Sources: Sze and Ng 2007 (photodiode speed); Green 2008 (Si absorption); data sheets."""
+    return _pd_pulse(0.,-5.)
 
 def T_rw_ge_photodiode():
     """RW: a germanium PIN photodiode for the 1310 and 1550 nm fibre windows.
@@ -6007,25 +6044,71 @@ def T_inv65_strained():
     return _inv65(strain=True)
 
 HALO_L = (30., 45., 65., 90., 130.)
+HALO_VD = (0.05, 1.2)              # 0.3.2: the linear and the saturation transfer curve of every gate length
+HALO_ROWS = ("halo B 7 keV 4e13 30° ×4", "no halo")
+HALO_VG = (-0.6, 1.2, 37)          # the gate sweep: from below the no-halo devices' threshold
 HALO_CMP_TITLE = "Halo: V_th roll-off, 65 nm NMOS"
 def halo_comparison():
     """The halo grid: the 65 nm NMOS at five gate lengths (columns), with and
-    without its halo (rows); each cell sweeps its transfer curve at V_D =
-    0.05 V - the V_th column of the table is the roll-off (Run missing)."""
-    cmp = cmp_new(rows=2, cols=len(HALO_L), title=HALO_CMP_TITLE)
-    cmp.update(rows=["halo B 7 keV 4e13 30° ×4", "no halo"], cols=[f"L = {L:g} nm" for L in HALO_L],
-               note=("The 65 nm NMOS at five gate lengths with and without its halo, each swept along its "
-                     "transfer curve at V_D = 0.05 V. Without the halo V_th falls as the gate shortens (the "
-                     "source and drain depletion take over the channel); the halo pockets at the gate edges add "
-                     "more doping the shorter the channel, so V_th first rises (reverse short-channel effect) "
-                     "and the roll-off moves to shorter gates. Run missing computes the cells (~10 s each)."))
-    for r, h in enumerate((True, False)):
-        for c, L in enumerate(HALO_L):
-            nm = f"L {L:g} nm, " + ("halo" if h else "no halo")
-            t = _mos65("n", halo=h, L=L, vd=0.05)
-            cmp_put(cmp, r, c, template_device_json(nm, t), nm)
+    without its halo, each at V_D = 0.05 and 1.2 V (rows: halo lin, halo sat,
+    no halo lin, no halo sat); each cell sweeps its transfer curve from
+    -0.6 V - halo_rolloff() turns the cells into V_th(L) and DIBL(L)."""
+    cmp = cmp_new(rows=2 * len(HALO_ROWS), cols=len(HALO_L), title=HALO_CMP_TITLE)
+    cmp.update(rows=[f"{h} · V_D {vd:g} V" for h in HALO_ROWS for vd in HALO_VD],
+               cols=[f"L = {L:g} nm" for L in HALO_L], kind="halo",
+               note=("The 65 nm NMOS at five gate lengths with and without its halo, each swept along its transfer "
+                     "curve at V_D = 0.05 V (linear) and 1.2 V (saturation). Without the halo V_th falls as the gate "
+                     "shortens (the source and drain depletion take over the channel). The halo pockets at the gate "
+                     "edges add more doping the shorter the channel, so the linear V_th RISES as the gate shortens "
+                     "(the reverse short-channel effect) - a longer gate has the lower V_th, down to the well's own. "
+                     "At V_D = 1.2 V the drain lowers the barrier (DIBL), so the saturation V_th peaks near 45 nm and "
+                     "rolls off at 30 nm. Show → 'V_th and DIBL vs L' plots both; Run missing computes the cells "
+                     "(~15 s each)."))
+    for hi, h in enumerate((True, False)):
+        for vi, vd in enumerate(HALO_VD):
+            for c, L in enumerate(HALO_L):
+                nm = f"L {L:g} nm, " + ("halo" if h else "no halo") + f", V_D {vd:g} V"
+                t = _mos65("n", halo=h, L=L, vd=vd)
+                t.update(ivS=HALO_VG[0], ivE=HALO_VG[1], ivN=HALO_VG[2])
+                cmp_put(cmp, 2 * hi + vi, c, template_device_json(nm, t), nm)
     return cmp
 
+def halo_rolloff(cmp, data):
+    """V_th against the gate length from the halo grid's cells (data: cell key
+    -> panel dict of cmp_load_cell): the constant-current threshold, I_D =
+    100 nA x W/L (W the section's depth), of the linear (V_D 0.05 V) and the
+    saturation (1.2 V) curve, and DIBL = (V_th,lin - V_th,sat) / 1.15 V in
+    mV/V; NaN where a cell is missing or its curve never crosses the
+    criterion (a device already on at V_G = -0.6 V: punch-through).
+    Returns dict(L, halo=dict(lin, sat, dibl), nohalo=...)."""
+    out = dict(L=list(HALO_L))
+    if len(cmp.get("rows") or []) != 2 * len(HALO_ROWS):
+        return out
+    for hi, key in enumerate(("halo", "nohalo")):
+        vt = {}
+        for vi, vd in enumerate(HALO_VD):
+            row = []
+            for c, L in enumerate(HALO_L):
+                k = cmp_key(2 * hi + vi, c); d = data.get(k); cell = (cmp.get("cells") or {}).get(k)
+                v = float("nan")
+                if d is not None and cell is not None and d.get("R") is not None:
+                    try:
+                        R = d["R"]; okey = (d.get("metrics") or {}).get("okey") or "Drain"
+                        idx = dict(d["groups"]).get(okey, [])
+                        I = np.abs(np.asarray(R["I"], float)[:, idx].sum(axis=1)); V = np.asarray(R["V"], float)
+                        cv = np.asarray(R["conv"], bool)
+                        W = float(cell["device"].get("Lz", 100.))
+                        if cv.sum() >= 3:
+                            v = vth_constant_current(V[cv], I[cv], 1e-7 * W / L)
+                            if v == v and abs(v - V[cv][0]) < 1e-9: v = float("nan")    # on from the first point
+                    except Exception:
+                        v = float("nan")
+                row.append(v)
+            vt[vd] = np.asarray(row, float)
+        lin, sat = vt[HALO_VD[0]], vt[HALO_VD[1]]
+        out[key] = dict(lin=lin.tolist(), sat=sat.tolist(),
+                        dibl=((lin - sat) / (HALO_VD[1] - HALO_VD[0]) * 1e3).tolist())
+    return out
 
 TEMPLATES = {
     # ── textbook / idealised structures ──────────────────────────
@@ -6103,6 +6186,7 @@ TEMPLATES = {
     "Transient: PiN recovery, snappy (40 um drift)":  T_tr_pin_snappy,
     "Transient: PiN recovery, soft (100 um drift)":   T_tr_pin_soft,
     "Transient: Si PiN half-wave rectifier with capacitor": T_tr_pin_smoothing,
+    "Transient: photodiode light pulse (BPW34 class)": T_tr_photodiode_pulse,
     "Circuit: double-pulse test, PiN as the DUT":  T_nl_dpt,
     "Circuit: PWM motor drive, PiN freewheeling":  T_nl_motor,
     "Circuit: double-pulse test, Si power MOSFET": T_nl_dpt_mos,
@@ -6132,7 +6216,7 @@ TEMPLATE_VARIANTS = {
     "NAND flash: floating-gate cell": [("12 nm Al2O3 IPD",lambda:T_nand_fg()),
                                        ("20 nm Al2O3 IPD (lower coupling)",lambda:T_nand_fg_thick())],
     "NAND flash: charge-trap cell (TANOS)": [("TANOS: 4 nm tunnel oxide, Al2O3, TaN",lambda:T_tanos()),
-                                             ("SONOS: 2.5 nm tunnel oxide, SiO2, n+ poly",lambda:T_sonos())],
+                                             ("SONOS: 2 nm tunnel oxide, 5 nm SiO2 block, n+ poly",lambda:T_sonos())],
     "6T SRAM cell (65 nm, half-cell)": [("access transistor 70 nm (cell ratio ~1.5)",lambda:_sram65()),
                                         ("access transistor 45 nm (cell ratio ~1)",lambda:_sram65(L_pg=45.))],
     "NMOS": [("box source/drain (as drawn)",lambda:T_nmos()),
@@ -6145,6 +6229,8 @@ TEMPLATE_VARIANTS = {
         ("40 um drift (snappy)",lambda:T_tr_pin_snappy()),("100 um drift (soft)",lambda:T_tr_pin_soft())],
     "Transient: PiN recovery, soft (100 um drift)": [
         ("100 um drift (soft)",lambda:T_tr_pin_soft()),("40 um drift (snappy)",lambda:T_tr_pin_snappy())],
+    "Transient: photodiode light pulse (BPW34 class)": [
+        ("-5 V (fully depleted)",lambda:_pd_pulse(0.,-5.)),("-1 V (partly depleted)",lambda:_pd_pulse(0.,-1.))],
     "Circuit: double-pulse test, Si power MOSFET, soft-recovery diode": [
         ("Lauritzen-Ma diode",lambda:T_nl_dpt_mos_lm()),("plain compact diode (tt)",lambda:T_nl_dpt_mos())],
     "RW: Si MOSFET 55V (IRLZ44N)": [
@@ -6222,6 +6308,7 @@ TEMPLATE_GROUPS = [
     ("Time domain (transient)", ["Transient: Si PiN rectifier vs frequency",
         "Transient: Si PiN reverse recovery (t_rr)", "Transient: PiN recovery, snappy (40 um drift)",
         "Transient: PiN recovery, soft (100 um drift)", "Transient: Si PiN half-wave rectifier with capacitor",
+        "Transient: photodiode light pulse (BPW34 class)",
         "Circuit: double-pulse test, PiN as the DUT", "Circuit: PWM motor drive, PiN freewheeling",
         "Circuit: double-pulse test, Si power MOSFET", "Circuit: double-pulse test, Si power MOSFET, soft-recovery diode",
         "Circuit: gate charge, Si power MOSFET",
@@ -6754,6 +6841,193 @@ def light_estimate(t):
     dark=sorted(set(str(n) for n in names[semi].ravel() if str(n) and not SO.has_data(str(n))))
     return dict(L=L,P_in=info["P_in"],area=A,lit=info["lit"],photons=ph,made=made,
                 Jmade=QE*made/(A*1e4) if A>0 else 0.,frac=made/ph if ph>0 else 0.,mats=dark)
+def light_view_data(t,pulse=None):
+    """What the light does in a device, for the Light view (0.3.2) - with the
+    light as set, switched on if it is off: the section through the middle of
+    the device that contains the light's direction and the wider lateral
+    axis, with the optical generation G (m^-3 s^-1) and the material of every
+    node there; the column under the lit window with the most generation (G
+    and the fraction of the entering photons absorbed down to each depth);
+    the shaded stretches of the lit face; the totals of light_estimate; the
+    1/alpha depth of each lit semiconductor (monochromatic light); pulse: a
+    transient's light block (kind pulse: td, tr, tw, tf, f) for its time
+    shape.  Distances in nm."""
+    L=dict(SO.light_settings(t.get("light")),on=True); was_on=bool(SO.light_settings(t.get("light"))["on"])
+    xs,ys,zs=make_grid(t)
+    names=_node_names(t["regs"],owner_grid(t["regs"],xs,ys,zs)).reshape(len(zs),len(ys),len(xs))
+    nm=np.where(np.isin(names.astype(str),[m for m in INSULATORS if m not in SO.OPAQUE]),"",names)
+    sh=_light_shade(t,L,xs,ys,zs)
+    G,info=SO.tensor_generation(L,xs,ys,zs,nm,sh)
+    ax="xyz".index(L["face"][0]); lat=[a for a in range(3) if a!=ax]
+    ext=(float(t["Lx"]),float(t["Ly"]),float(t["Lz"]))
+    u=max(lat,key=lambda a:ext[a]); w=next(a for a in lat if a!=u)
+    lines=[np.asarray(v,float)*1e9 for v in (xs,ys,zs)]
+    iw=int(np.argmin(np.abs(lines[w]-0.5*ext[w])))
+    def sec(A):                                       # (Nz, Ny, Nx) -> (n_ax, n_u) at the middle of w
+        B=np.moveaxis(np.asarray(A),[2-ax,2-u,2-w],[0,1,2]); return B[:,:,iw]
+    G2=sec(G); M2=sec(names.astype(str)); S2=sec(sh) if sh is not None else np.zeros_like(G2,bool)
+    shaded_u=S2.any(axis=0)
+    tot=np.where(shaded_u,-1.,G2.sum(axis=0)); iu=int(np.argmax(tot))
+    depth=lines[ax]; flip=L["face"][1]=="+"
+    d=(depth[-1]-depth) if flip else (depth-depth[0])
+    order=np.argsort(d); dz=d[order]; Gc=G2[order,iu]; Mc=M2[order,iu]
+    b=np.concatenate([[dz[0]],0.5*(dz[1:]+dz[:-1]),[dz[-1]]]); dl=np.diff(b)*1e-9
+    absorbed=np.cumsum(np.where(np.isin(Mc,list(INSULATORS)),0.,Gc)*dl)
+    frac=absorbed/info["phi_in"] if info["phi_in"]>0 else np.zeros_like(absorbed)
+    wl,phi,Pin=SO.spectrum(L)
+    pen={}
+    if L["spectrum"]=="mono":
+        for mat in dict.fromkeys(str(x) for x in Mc):
+            if mat and mat not in INSULATORS:
+                a=float(SO.alpha(mat,L["wl"])[0])
+                pen[mat]=1e7/a if a>0 else float("inf")    # 1/alpha in nm
+    est=light_estimate(dict(t,light=L)) or {}
+    pl=None
+    if isinstance(pulse,dict) and pulse.get("kind"):
+        pl={k:float(pulse.get(k,0.) or 0.) for k in ("td","tr","tw","tf","f")}
+    return dict(L=L,on=was_on,axis="xyz"[ax],u="xyz"[u],w="xyz"[w],w_at=float(lines[w][iw]),
+                ca=lines[ax],cu=lines[u],G=G2,mat=M2,shaded=shaded_u,col_u=float(lines[u][iu]),
+                depth=dz,Gcol=Gc,matcol=Mc,frac=frac,pen=pen,P_in=float(Pin),R=float(L["R"]),
+                phi_in=float(info["phi_in"]),lit=float(info["lit"]),est=est,pulse=pl,flip=flip,
+                ext=ext)
+
+def light_pulse_shape(p,n=400):
+    """(t, level 0-1) of a light pulse dict (td, tr, tw, tf; f > 0 repeats
+    it) over its first period, or 3 x its length when it does not repeat."""
+    td,tr,tw,tf,f=(p.get(k,0.) for k in ("td","tr","tw","tf","f"))
+    T=1./f if f>0 else 3.*(td+tr+tw+tf) or 1e-9
+    tt=np.linspace(0.,T,n)
+    def one(x):
+        x=x-td
+        return np.where(x<0,0.,np.where(x<tr,x/max(tr,1e-30),np.where(x<tr+tw,1.,
+                        np.where(x<tr+tw+tf,1.-(x-tr-tw)/max(tf,1e-30),0.))))
+    return tt,np.clip(one(tt),0.,1.)
+
+def light_view_text(D):
+    """One paragraph of the Light view's numbers (light_view_data)."""
+    L=D["L"]; e=D["est"] or {}
+    src=SO.describe(L)
+    J=float(e.get("Jmade",0.) or 0.); P=D["P_in"]*1e-4                # W/cm^2
+    txt=(("" if D["on"] else "The light is OFF on the Solver page - shown as it would be when on.  ")
+         +f"{src}: {D['P_in']:.4g} W/m² arrive"+(f", {D['R']*100:.3g} % is reflected" if D["R"]>0 else "")
+         +f", {D['phi_in']:.3g} photons m⁻² s⁻¹ enter; {D['lit']*100:.3g} % of the face is lit"
+         +(" (contacts shade the rest)" if D["lit"]<0.999 else "")
+         +f"; {float(e.get('frac',0.) or 0.)*100:.3g} % of the photons that enter make pairs in the semiconductor"
+         +(f" → at most {J:.3g} A/cm² of photocurrent ({J/P:.3g} A/W) if every pair is collected" if P>0 else "")+".")
+    if D["pen"]:
+        txt+="  1/α at "+f"{L['wl']:g} nm: "+", ".join(f"{m} {v/1e3:.3g} µm" if v<1e9 else f"{m} transparent"
+                                                      for m,v in D["pen"].items())+"."
+    if e.get("mats"): txt+="  No absorption data (stay dark): "+", ".join(e["mats"])+"."
+    return txt
+
+def draw_light_view(fig,D):
+    """The Light view into a figure: the section along the light (materials,
+    log10 of the optical generation, the beam on the lit face, the shade
+    under contacts, the reflected part, 1/alpha), generation and absorbed
+    fraction against depth under the most-lit window, and the light pulse in
+    time (light_view_data)."""
+    import matplotlib.colors as mcolors
+    fig.clear()
+    gs=fig.add_gridspec(2,2,left=0.06,right=0.975,top=0.93,bottom=0.08,wspace=0.28,hspace=0.42,width_ratios=[1.25,1.])
+    a0=fig.add_subplot(gs[:,0]); a1=fig.add_subplot(gs[0,1]); a2=fig.add_subplot(gs[1,1])
+    ext=max(D["ext"]); um=ext>=5000.; s=1e-3 if um else 1.; un="µm" if um else "nm"
+    cu,ca=D["cu"]*s,D["ca"]*s; Lu=D["ext"]["xyz".index(D["u"])]*s; La=D["ext"]["xyz".index(D["axis"])]*s
+    mats=list(dict.fromkeys(str(x) for x in D["mat"].ravel()))
+    code={m:i for i,m in enumerate(mats)}
+    def mcol(m):
+        if m in SO.OPAQUE or m.startswith("Metal"): return "#7a7a7a"
+        if m in INSULATORS: return "#9fc5e8"
+        return "#d9d2c3"
+    cmap_m=mcolors.ListedColormap([mcol(m) for m in mats] or ["#d9d2c3"])
+    Mi=np.vectorize(lambda m:code.get(str(m),0))(D["mat"])
+    a0.pcolormesh(cu,ca,Mi,cmap=cmap_m,vmin=-0.5,vmax=len(mats)-0.5,shading="nearest",zorder=1)
+    G=D["G"]*1e-6                                          # cm^-3 s^-1
+    pos=G>0
+    if pos.any():
+        lg=np.where(pos,np.log10(np.where(pos,G,1.)),np.nan); hi=np.nanmax(lg); lo=max(hi-8.,np.nanmin(lg))
+        if hi-lo<0.5: lo=hi-0.5
+        im=a0.pcolormesh(cu,ca,np.ma.masked_invalid(np.where(lg>=lo,lg,np.nan)),cmap="inferno",vmin=lo,vmax=hi,
+                         shading="nearest",alpha=0.9,zorder=2)
+        cb=fig.colorbar(im,ax=a0,fraction=0.04,pad=0.02); cb.set_label("log10 G (pairs cm⁻³ s⁻¹)",fontsize=8)
+        cb.ax.tick_params(labelsize=7)
+    for m in mats:                                         # material labels at the middle of their nodes
+        k=np.where(D["mat"]==m)
+        if len(k[0]):
+            i,j=int(np.median(k[0])),int(np.median(k[1]))
+            a0.text(cu[j],ca[i],m or "?",fontsize=7,color="k",ha="center",va="center",alpha=0.75,zorder=5,
+                    bbox=dict(boxstyle="round,pad=0.15",fc="white",ec="none",alpha=0.55))
+    face=ca[-1] if D["flip"] else ca[0]; sgn=-1. if D["flip"] else 1.          # sgn: the light's direction along the axis
+    gap=0.22*La; src=face-sgn*gap
+    for x in np.linspace(cu[0]+0.04*Lu,cu[-1]-0.04*Lu,11):
+        j=int(np.argmin(np.abs(cu-x))); shd=bool(D["shaded"][j])
+        a0.annotate("",xy=(x,face),xytext=(x,src),zorder=6,
+                    arrowprops=dict(arrowstyle="-|>",color="#888888" if shd else "#ffd400",lw=1.6))
+        if shd: a0.plot([x],[face-sgn*0.02*La],marker="x",color="#555555",ms=6,zorder=7)
+        elif D["R"]>0:
+            a0.annotate("",xy=(x+0.015*Lu,face-sgn*gap*min(0.9,0.25+D["R"])),xytext=(x+0.015*Lu,face),zorder=6,
+                        arrowprops=dict(arrowstyle="-|>",color="#ff8c00",lw=0.9,alpha=0.85))
+    sh=np.asarray(D["shaded"],bool)
+    if sh.any():                                           # the contacts that shade, as bars on the face
+        edges=np.flatnonzero(np.diff(np.concatenate([[0],sh.astype(int),[0]])))
+        for i0,i1 in zip(edges[::2],edges[1::2]):
+            a0.fill_between([cu[i0],cu[i1-1]],face,face-sgn*0.03*La,color="#3a3a3a",zorder=7)
+    lab=(f"{D['L']['wl']:g} nm, {D['P_in']:.3g} W/m²" if D["L"]["spectrum"]=="mono" else
+         f"AM1.5G, {D['L']['suns']:g} sun ({D['P_in']:.4g} W/m²)")
+    a0.text(cu[0]+0.5*(cu[-1]-cu[0]),src-sgn*0.04*La,lab+(f"  ·  R = {D['R']*100:.3g} % reflected" if D["R"]>0 else ""),
+            ha="center",va="center",fontsize=8.5,color="#b38f00",zorder=8,fontweight="bold")
+    for m,p in D["pen"].items():                            # 1/alpha below the face
+        if p*s<La:
+            y=face+sgn*p*s
+            a0.axhline(y,color="#00b3b3",ls="--",lw=1.0,zorder=6)
+            a0.text(cu[-1],y,f" 1/α ({m}) = {p*s:.3g} {un}: 63 % absorbed above",color="#40e0e0",fontsize=7.5,
+                    ha="right",va="bottom" if sgn>0 else "top",zorder=8)
+    a0.axvline(D["col_u"]*s,color="w",ls=":",lw=0.9,zorder=6)
+    a0.set_xlim(cu[0],cu[-1])
+    lo,hi=(min(ca[0],src-sgn*0.08*La),max(ca[-1],src-sgn*0.08*La))
+    a0.set_ylim(hi,lo) if not D["flip"] else a0.set_ylim(lo,hi)
+    if not D["flip"]: a0.set_ylim(hi,min(lo,src-0.08*La))
+    from matplotlib.ticker import MaxNLocator
+    a0.set_yticks([v for v in MaxNLocator(7).tick_values(ca[0],ca[-1]) if ca[0]-1e-9<=v<=ca[-1]+1e-9])
+    sax(a0,f"{D['u']} ({un})",f"{D['axis']} ({un})",
+        f"Section {D['u']}-{D['axis']} at {D['w']} = {D['w_at']*s:.3g} {un}: the light enters through {D['axis']}"
+        f"{'+' if D['flip'] else '-'}")
+    # generation and absorbed fraction against depth
+    dz=D["depth"]*s; g=D["Gcol"]*1e-6
+    segs=[]; k0=0
+    for k in range(1,len(dz)+1):
+        if k==len(dz) or D["matcol"][k]!=D["matcol"][k0]:
+            segs.append((dz[k0],dz[k-1],str(D["matcol"][k0]))); k0=k
+    for i,(x0,x1,m) in enumerate(segs):
+        a1.axvspan(x0,x1 if x1>x0 else x0+1e-9,color=mcol(m),alpha=0.35,lw=0)
+        if x1-x0>0.06*(dz[-1]-dz[0]+1e-30): a1.text(0.5*(x0+x1),0.97,m,transform=a1.get_xaxis_transform(),ha="center",
+                                                    va="top",fontsize=7,color=C["sub"])
+    gp=np.where(g>0,g,np.nan)
+    if np.isfinite(gp).any(): a1.semilogy(dz,gp,color="#e07b00",lw=1.6,label="generation G")
+    a1b=a1.twinx(); a1b.plot(dz,np.asarray(D["frac"])*100.,color="#00a0a0",lw=1.3,ls="--",label="absorbed above (%)")
+    a1b.set_ylim(0,100); a1b.set_ylabel("photons absorbed above (%)",fontsize=8); a1b.tick_params(labelsize=7)
+    sax(a1,f"depth below the lit face ({un})","G (pairs cm⁻³ s⁻¹)",
+        f"Under the lit window at {D['u']} = {D['col_u']*s:.3g} {un}" if not np.all(D["shaded"]) else
+        "No lit window: the contacts on the lit face shade all of it")
+    h1,l1=a1.get_legend_handles_labels(); h2,l2=a1b.get_legend_handles_labels()
+    if h1 or h2: a1.legend(h1+h2,l1+l2,fontsize=7,loc="center right")
+    # the light in time
+    p=D.get("pulse")
+    if p:
+        tt,lv=light_pulse_shape(p); sc,tu=(1e9,"ns") if tt[-1]<2e-6 else ((1e6,"µs") if tt[-1]<2e-3 else (1e3,"ms"))
+        a2.fill_between(tt*sc,lv*D["P_in"],color="#ffd400",alpha=0.35); a2.plot(tt*sc,lv*D["P_in"],color="#b38f00",lw=1.6)
+        a2.set_ylim(0,D["P_in"]*1.25 if D["P_in"]>0 else 1)
+        a2.text(0.98,0.95,f"delay {p['td']*sc:.3g}, rise {p['tr']*sc:.3g}, width {p['tw']*sc:.3g}, fall {p['tf']*sc:.3g} {tu}"
+                +(f", repeats at {p['f']:.3g} Hz" if p.get("f",0)>0 else ""),transform=a2.transAxes,ha="right",va="top",
+                fontsize=7.5,color=C["sub"])
+        sax(a2,f"t ({tu})","light (W/m²)","The light pulse in time (Transient run)")
+    else:
+        a2.plot([0,1],[D["P_in"]]*2 if D["on"] else [0,0],color="#b38f00",lw=1.6)
+        a2.set_xticks([]); a2.set_ylim(0,D["P_in"]*1.4 if D["P_in"]>0 else 1)
+        a2.text(0.5,0.55,("steady light: on in every run (Run, Sweep, AC, Transient)" if D["on"] else
+                          "dark: the light is off (Solver page → Light)")+"\n(a Transient can switch it: Sweep page → "
+                "Transient → Light pulse)",transform=a2.transAxes,ha="center",va="center",fontsize=8,color=C["sub"])
+        sax(a2,"time","light (W/m²)","The light in time")
+
 def _light_shade(t,L,xs,ys,zs):
     """True on the tensor-grid columns under a contact on the lit face (contacts shade unless L['shade'] is off)."""
     if not L.get("shade",True): return None
@@ -6767,6 +7041,25 @@ def _light_shade(t,L,xs,ys,zs):
         else: sh[:,j0:j1+1,i0:i1+1]=True           # z faces: i over x, j over y
         any_=True
     return sh if any_ else None
+
+def curved_on_rect(t):
+    """The regions and box contacts with a curved (fillet radius > 0) or
+    slanted (an edge along neither axis) outline when the device is on the
+    rectangular mesh, which turns such an outline into a staircase:
+    [(kind, label, shape, material)]; empty on the triangular mesh."""
+    if t.get("mesh", "rect") == "tri":
+        return []
+    out = []
+    for kind, objs in (("Region", t["regs"]), ("Contact", t["cons"])):
+        for o in objs:
+            sh = getattr(o, "shape", None)
+            if sh is None:
+                continue
+            E = np.roll(sh.P, -1, 0) - sh.P
+            slanted = bool(np.any((np.abs(E[:, 0]) > 1e-6) & (np.abs(E[:, 1]) > 1e-6)))
+            if np.any(sh.R > 1e-9) or slanted:
+                out.append((kind, o.label, sh, getattr(o, "mat", "Metal (incl.)")))
+    return out
 
 def _apply_light(t,xs,ys,zs,pos=None,own_t=None):
     """Light the device in the core when t['light'] is on (setup_device): the
@@ -6975,7 +7268,7 @@ api_getlight= _opt("api3_get_light",D,default=0.)
 # transient (time domain, see run_transient): BDF1/BDF2 storage terms in the core
 api_trbegin = _opt("api3_tr_begin",I,default=0)                             # present state = level at t = 0
 api_trrest  = _opt("api3_tr_restart",V)                                     # input corner: BDF1 from the newest level
-api_trstep  = _opt("api3_tr_step",I,D,I,I,D,DP,default=0)                   # dt, order, guess, vscale, out[8]
+api_trstep  = _opt("api3_tr_step",I,D,I,I,D,DP,default=0)                   # dt, order, guess, vscale, out[9]
 api_trstep2 = _opt("api3_tr_step2",I,D,I,I,D,I,I,D,D,D,DP,default=0)       # ... + driven mask, mode, p1, p2, p3 (see core)
 api_trnewton= _opt("api3_tr_newton_ok",I,default=0)                         # 1: coupled Newton fits this mesh
 api_trmethod= _opt("api3_tr_method",V,I,D)                                  # 0 Newton where it fits, 1 Gummel; max flops
@@ -7812,6 +8105,29 @@ def _tr_mask(drv):
     for c in drv: m|=1<<int(c)
     return m
 
+def light_dtmax(lw):
+    """The longest time step under a light pulse when none is set (0.3.2):
+    half its shorter edge, at most a hundredth of its width - after the light
+    switches, longer automatic steps let the photocarriers' sweep-out stall
+    the solver into very short steps, whose solver noise shows as false
+    spikes of the displacement current.  None: no pulse timing."""
+    ed=[float(lw.get(k,0.) or 0.) for k in ("tr","tf")]; ed=[x for x in ed if x>0]
+    tw=float(lw.get("tw",0.) or 0.)
+    c=[0.5*min(ed)] if ed else []
+    if tw>0: c.append(tw/100.)
+    return min(c) if c else None
+
+TR_JUMP_MAX=1.     # (0.3.2) a level whose carrier density left its own extrapolation by more than the local scale
+def tr_false_level(o):
+    """A solved time level to throw away although Newton converged: some
+    node's electron or hole density differs from the extrapolation of the
+    held levels by more than its local scale (n + p + |N|) - on a step much
+    shorter than the ones before, where the local-error estimate scales that
+    difference down to nothing, this is a false solution (a current spike
+    that undoes itself in the next steps), not the device.  o: the core's
+    step output (out[8] = that raw difference, -1 when not estimated)."""
+    return len(o)>8 and o[8] is not None and o[8]>TR_JUMP_MAX
+
 def run_transient(cons,drv,wave,circ,t_end,job=None,on_step=None,rtol=1e-3,dt_max=None,dt_first=None,
                   nsnap=TR_MAX_SNAPS,vapp=None,settle=True,max_steps=1000000,snap_span=None,order=2,steady=None,
                   light=None):
@@ -7882,7 +8198,7 @@ def run_transient(cons,drv,wave,circ,t_end,job=None,on_step=None,rtol=1e-3,dt_ma
             for x in (float(wave.get("v0",0.)),float(wave.get("v1",1.))): vs.append(abs(x))
         return max(max(vs),1.)
     VSc=[vscale()]                                   # potential scale of the error norm (grows with the voltages seen)
-    out=(D*8)()
+    out=(D*9)()
     stats=dict(steps=0,rejected=0,failed=0,its=0,newton=newton,settle_steps=0,t0=time.time())
     gstate={"I_prev":None}
     def step(h,src,guess):
@@ -8074,7 +8390,10 @@ def run_transient(cons,drv,wave,circ,t_end,job=None,on_step=None,rtol=1e-3,dt_ma
         te_=t+h-1e-9*h if (tb_corner and abs(t+h-tb)<=1e-12*max(t_end,1e-30)) else t+h
         src=wave_value(wave,te_); lset(te_)
         ok,o=step(h,src,0)
-        if _TR_DEBUG: print(f"  tr t={t:.4e} h={h:.3e} ok={ok} its={o[3]:.0f} ord={o[4]:.0f} lte={o[0]:.2e},{o[1]:.2e},{o[2]:.2e} V={o[7]:.5g} nh={nh}",file=sys.stderr)
+        if _TR_DEBUG: print(f"  tr t={t:.4e} h={h:.3e} ok={ok} its={o[3]:.0f} ord={o[4]:.0f} lte={o[0]:.2e},{o[1]:.2e},{o[2]:.2e} "
+                            f"jump={o[8] if len(o)>8 else -1:.2e} V={o[7]:.5g} nh={nh}",file=sys.stderr)
+        if ok and tr_false_level(o):                   # 0.3.2: a level that jumped away from its own history
+            ok=False; stats["false"]=stats.get("false",0)+1
         if not ok:
             api_trback(); stats["failed"]+=1; h*=0.25; cut=True
             if h<dtmin: break
@@ -8844,7 +9163,7 @@ def run_netlist(cons,net,t_end,m=1.,job=None,on_step=None,rtol=1e-3,dt_max=None,
     pmask=[sum(1<<c for c,nd in dev.items() if nd==n) for n in pnodes]
     pidx=[S.idx(n) for n in pnodes]
     rest=[i for i in range(S.n) if i not in pidx]
-    out=(D*8)(); diodes=[e for e in net["elems"] if e["type"]=="D"]
+    out=(D*9)(); diodes=[e for e in net["elems"] if e["type"]=="D"]
     stats=dict(steps=0,rejected=0,failed=0,its=0,newton=True,settle_steps=0,t0=time.time(),passes=0)
     corners=set()
     for e in net["elems"]:
@@ -9039,6 +9358,8 @@ def run_netlist(cons,net,t_end,m=1.,job=None,on_step=None,rtol=1e-3,dt_max=None,
         # a step that ends on a corner sees the sources just before it
         tsrc=t+h-1e-9*h if abs(t+h-tb)<=1e-12*max(t_end,1e-30) else t+h
         ok,o,x=level(tsrc,h,a,ordr,0)
+        if ok and o and tr_false_level(o):             # 0.3.2: a level that jumped away from its own history
+            ok=False; stats["false"]=stats.get("false",0)+1
         if not ok:
             if _TR_DEBUG: print(f"  t={t:.4e} h={h:.3e} FAILED ({'device' if o and not o[3] else 'diodes/device'}, its {o[3] if o else '?'}, "
                                 f"passes {stats['passes']})",file=sys.stderr)
@@ -9371,6 +9692,7 @@ def run_transient_dev(cons,s,L,power=None,vapp=None,job=None,on_step=None,nsnap=
     T=wave_period(w); st=tr_steady(s)
     span=("last" if st else (t_end-T,t_end)) if (last_period and T and t_end>T) else None
     lw=s.get("light") if isinstance(s.get("light"),dict) and (s.get("light") or {}).get("kind") else None
+    if lw is not None and dtm is None: dtm=light_dtmax(lw)
     R=run_transient(cons,tgt,w,c,t_end,job=job,on_step=on_step,rtol=float(s.get("rtol",1e-3)),dt_max=dtm,
                     nsnap=nsnap,vapp=vapp,snap_span=span,steady=st,light=lw)
     if lw is not None and LIGHT_INFO.get("on"): R["light_abs"]=LIGHT_INFO.get("absorbed")
@@ -13341,6 +13663,7 @@ class App(tk.Tk):
         self.tr_delay=tk.DoubleVar(value=0.); self.tr_width=tk.DoubleVar(value=0.); self.tr_pts=tk.StringVar(value="")
         self.tr_circ=tk.StringVar(value=dict(TR_CIRCUITS)["RL"]); self.tr_R=tk.DoubleVar(value=1.); self.tr_L=tk.DoubleVar(value=0.)
         self.tr_periods=tk.DoubleVar(value=3.); self.tr_tend=tk.DoubleVar(value=0.); self.tr_rtol=tk.DoubleVar(value=1e-3)
+        self.tr_dtmax=tk.DoubleVar(value=0.)            # 0.3.2: the longest time step (0 = automatic)
         self.tr_C=tk.DoubleVar(value=0.); self.tr_Rp=tk.DoubleVar(value=0.)      # load capacitor in series, R across it
         self.tr_ss=tk.BooleanVar(value=False); self.tr_ss_tol=tk.DoubleVar(value=1e-3)   # stabilized cycles
         self.tr_lp=tk.BooleanVar(value=False); self.tr_lp_t=tk.StringVar(value="1e-9, 1e-11, 5e-9, 1e-11")  # light pulse
@@ -14176,6 +14499,7 @@ class App(tk.Tk):
         an.add_command(label="On-resistance by region…",command=self._ron_here)
         an.add_command(label="Hot carriers: gate current and ageing…",command=self._hot_win)
         an.add_command(label="Memory cell: program, erase, retention, SRAM margins…",command=self._mem_win)
+        an.add_command(label="Light: where it enters and what it makes…",command=self._light_win)
         an.add_separator()
         an.add_command(label="Short-channel effects: planar, FinFET, GAA…",command=self._cmp_sce_open)
         an.add_command(label="BJT design: crowding, Kirk, Early, breakdown…",command=self._cmp_bjt_open)
@@ -15244,6 +15568,7 @@ class App(tk.Tk):
         self._L(fm,"Front reflectance (%)",6,0); self._E(fm,self.lt_R,6,1,8)
         ttk.Checkbutton(fm,text="Contacts on that face shade",variable=self.lt_shade).grid(row=7,column=0,columnspan=3,
                                                                                           sticky="w",padx=4,pady=1)
+        self._btn(fm,"Show the light…",self._light_win).grid(row=8,column=0,columnspan=3,sticky="w",padx=4,pady=(3,1))
         self._hint(fr,"Light makes electron-hole pairs where the semiconductor absorbs it (Beer-Lambert along the "
                       "light, absorption of Si (Green 2008), GaAs (Aspnes 1986) and Ge (Nunley 2016); other "
                       "materials stay dark, insulators are transparent; no multiple reflections or interference). "
@@ -15965,6 +16290,9 @@ class App(tk.Tk):
         self._L(fm,"Accuracy",11,0); e=self._E(fm,self.tr_rtol,11,1,9)
         Tip(e,"Relative error per step (local truncation error, 1e-3 is a good default;\n"
               "1e-4 for precise waveforms - more steps)",self.F["small"])
+        self._L(fm,"max step (s)",11,2); e=self._E(fm,self.tr_dtmax,11,3,9)
+        Tip(e,"The longest time step (0 = automatic). A light pulse or a fast edge on a slow device\n"
+              "follows more steadily with steps no longer than a tenth of its rise or fall time.",self.F["small"])
         cb=tk.Checkbutton(fm,text="Stabilized cycles",variable=self.tr_ss,command=self._tr_kind_changed,bg=C["panel"],
                           fg=C["text"],selectcolor=C["field"],activebackground=C["panel"],activeforeground=C["text"],
                           font=self.F["ui"],anchor="w")
@@ -16105,7 +16433,7 @@ class App(tk.Tk):
                            circ=dict(kind=ck,R=f(self.tr_R,"R",0.),L=f(self.tr_L,"L",0.),
                                      C=f(self.tr_C,"load C",0.),Rp=f(self.tr_Rp,"R across C",0.)),
                            periods=f(self.tr_periods,"periods",0.),t_end=f(self.tr_tend,"end time",0.),
-                           rtol=f(self.tr_rtol,"accuracy",0.),
+                           rtol=f(self.tr_rtol,"accuracy",0.),dtmax=f(self.tr_dtmax,"max step",0.),
                            steady=dict(on=bool(self.tr_ss.get()),tol=f(self.tr_ss_tol,"cycle tolerance",0.),
                                        max=int(f(self.tr_ss_max,"at most (cycles)",0.)),
                                        out=int(f(self.tr_ss_out,"record (cycles)",0.)),
@@ -16135,7 +16463,7 @@ class App(tk.Tk):
         self._tr_acc=bool(st.get("acc",True))
         self.tr_ss_max.set(int(st.get("max",100) or 100)); self.tr_ss_out.set(int(st.get("out",1) or 1))
         self.tr_periods.set(float(s.get("periods",3.) or 0.)); self.tr_tend.set(float(s.get("t_end",0.) or 0.))
-        self.tr_rtol.set(float(s.get("rtol",1e-3)))
+        self.tr_rtol.set(float(s.get("rtol",1e-3))); self.tr_dtmax.set(float(s.get("dtmax",0.) or 0.))
         lw=s.get("light") if isinstance(s.get("light"),dict) and (s.get("light") or {}).get("kind") else None
         self.tr_lp.set(lw is not None)
         if lw is not None:
@@ -16742,6 +17070,21 @@ class App(tk.Tk):
                     (self.m_lb,M_LB),(self.m_tun,M_TUN),(self.m_te,M_TE),(self.m_sbt,M_SBT),
                     (self.m_ii,M_II),(self.m_inc,M_INC),(self.m_btb,M_BTB),(self.m_btbnl,M_BTBNL),(self.m_trd,M_TRD),
                     (self.m_fd,M_FD)): v.set(bool(mdl&b))
+        # 0.3.2: the rest of the Solver and Sweep pages back to the defaults every template is made and checked with
+        # (template_device_json): a temperature, a solver or tolerances, C-V or mesh refinement left from the
+        # device before must not decide whether this one converges
+        back=[]
+        for v,dflt,lab in ((self.T,300.,"T (K)"),(self.max_p,2000,"CG iterations"),(self.max_c,1000,"BiCGSTAB iterations"),
+                           (self.max_g,500,"Gummel iterations"),(self.tol_p,1e-8,"tolerance"),(self.tol_c,1e-6,"current tolerance"),
+                           (self.dc_method,"auto","solver"),(self.iv_cap,False,"C-V"),(self.iv_capf,"0","C-V frequency"),
+                           (self.iv_refine,True,"refine near jumps"),(self.amr_on,False,"mesh refinement"),
+                           (self.reuse_sol,True,"continue from the previous solution")):
+            try: old=v.get()
+            except Exception: old=None
+            if old!=dflt and not (isinstance(dflt,float) and isinstance(old,(int,float)) and abs(old-dflt)<=1e-12*abs(dflt)):
+                back.append(f"{lab} {old:g}" if isinstance(old,float) else f"{lab} {old}")
+            v.set(dflt)
+        if back: self._log("Solver/Sweep settings back to the template defaults (were: "+", ".join(back)+")")
         self._light_set(t.get("light"))
         _sh=t.get("selfheat") or {}
         self.sh_on.set(bool(_sh.get("on",False)))
@@ -16896,6 +17239,17 @@ class App(tk.Tk):
     def _mesh_changed(self):
         self._mesh_update(); self._log(f"Mesh: {'triangular prisms' if self.mesh_type.get()=='tri' else 'rectangular'}"
                                        +(f", prism axis {self.prism_ax.get()}" if self.mesh_type.get()=='tri' else ""))
+        self._staircase_note()
+    def _staircase_note(self):
+        """0.3.2: say so in the log when curved or slanted outlines sit on the
+        rectangular mesh (their edges become staircases of mesh cells)."""
+        if self.mesh_type.get()=="tri": return
+        try: cur=curved_on_rect(dict(mesh="rect",regs=self.regs,cons=self.cons))
+        except Exception: return
+        if cur:
+            nm=", ".join(f"'{lab}'" for _,lab,_,_ in cur[:4])+(f" and {len(cur)-4} more" if len(cur)>4 else "")
+            self._log(f"Note: {len(cur)} curved or slanted outline(s) on the rectangular mesh ({nm}) become staircases of "
+                      "mesh cells - films along them change thickness from step to step. The triangular mesh follows them.")
     def _mesh_update(self,redraw=True):
         m=self._mesh()
         if m is None: self.mesh_lbl.config(text="mesh: invalid domain / node counts"); return
@@ -17401,6 +17755,48 @@ class App(tk.Tk):
         self._btn(bf,"Run ageing",self._hot_age).pack(side=tk.LEFT,padx=3)
         self._btn(bf,"Close",top.destroy,bg=C["border"]).pack(side=tk.RIGHT,padx=3)
         self._hot_draw(getattr(self,"_hot_last",None))
+    def _light_win(self):
+        """Analysis → Light (0.3.2): how the light of the Solver page hits the
+        device - the beam on the lit face (shaded under contacts, the reflected
+        part), the optical generation in a section along the light, generation
+        and absorbed fraction against depth, and the light pulse in time."""
+        if getattr(self,"_lv_top",None) is not None and self._lv_top.winfo_exists():
+            self._lv_top.lift(); self._light_draw(); return
+        top=tk.Toplevel(self); top.title("Light: where it enters and what it makes"); top.configure(bg=C["panel"])
+        sw,sh=self.winfo_screenwidth(),self.winfo_screenheight()
+        top.geometry(f"{min(1200,sw-60)}x{min(780,sh-100)}+{self.winfo_rootx()+40}+{self.winfo_rooty()+30}")
+        top.minsize(640,480); top.bind("<Escape>",lambda e:top.destroy()); self._lv_top=top
+        bf=tk.Frame(top,bg=C["panel"]); bf.pack(fill=tk.X,padx=8,pady=(8,2))
+        self._lv_lbl=tk.Label(bf,text="",bg=C["panel"],fg=C["text"],font=self.F["ui"],justify="left",anchor="w",
+                              wraplength=900)
+        self._lv_lbl.pack(side=tk.LEFT,fill=tk.X,expand=True)
+        self._btn(bf,"Close",top.destroy,bg=C["border"]).pack(side=tk.RIGHT,padx=3)
+        self._btn(bf,"Refresh",self._light_draw).pack(side=tk.RIGHT,padx=3)
+        tk.Label(top,text="Beer-Lambert along the light with the absorption of Si (Green 2008), GaAs (Aspnes 1986) and Ge "
+                 "(Nunley 2016); insulators are transparent, metals opaque; no interference or multiple reflections. "
+                 "Change the light on the Solver page (Light) and the pulse on the Sweep page (Transient → Light "
+                 "pulse), then Refresh.",bg=C["panel"],fg=C["sub"],font=self.F["small"],justify="left",
+                 wraplength=1100).pack(anchor="w",padx=10)
+        pf=tk.Frame(top,bg=C["bg"]); pf.pack(fill=tk.BOTH,expand=True,padx=6,pady=(0,6))
+        self._lv_fig,self._lv_cv=mfig(pf)
+        self._light_draw()
+    def _light_draw(self):
+        if getattr(self,"_lv_top",None) is None or not self._lv_top.winfo_exists(): return
+        fig=self._lv_fig; fig.clear()
+        try:
+            t=self._device_dict(deep=False); t["light"]=self._light()
+            pulse=None
+            if self.tr_lp.get():
+                try: pulse=self._tr_settings(strict=False).get("light")
+                except Exception: pulse=None
+            D=light_view_data(t,pulse)
+        except Exception as e:
+            ax=fig.add_subplot(111); ax.set_axis_off()
+            ax.text(0.5,0.5,f"Cannot show the light: {e}",ha="center",va="center",color=C["red"],transform=ax.transAxes)
+            self._lv_cv.draw_idle(); return
+        self._lv_lbl.config(text=light_view_text(D))
+        draw_light_view(fig,D)
+        self._lv_cv.draw_idle()
     def _hot_draw(self,res):
         """Along the channel: the heating field, the gate-current density and
         the interface traps; the degradation against the stress time."""
@@ -21701,6 +22097,8 @@ class App(tk.Tk):
         p=os.path.join(CMP_EXAMPLES,"halo_vth_rolloff_65nm.json")
         if os.path.isfile(p): self._cmp_example(p)
         elif self._cmp_keep_going(): self._cmp_set(halo_comparison())
+        if self._cmp_is_halo():                       # 0.3.2: open on V_th and DIBL against L
+            self.cmp_view.set("rolloff"); self._cmp_bars(); self._cmp_draw()
     def _cmp_sce_open(self):
         """Analysis → Short-channel effects: Compare devices with the planar /
         FinFET / GAA grid (its results come with the program)."""
@@ -21816,6 +22214,42 @@ class App(tk.Tk):
         ax.tick_params(labelsize=7)
         if xlabel: ax.set_xlabel("x from the gate's source edge (nm)",fontsize=7.5,labelpad=1)
         if legend: ax.legend(fontsize=7,loc="lower left",bbox_to_anchor=(0.0,0.12),framealpha=0.6)
+    def _halo_draw_into(self,fig,ro):
+        """The halo grid's 'V_th and DIBL vs L' view: the constant-current V_th
+        (100 nA × W/L) of the linear and the saturation curves against the gate
+        length, with and without the halo, and DIBL (halo_rolloff)."""
+        fig.clear()
+        gs=fig.add_gridspec(1,2,left=0.07,right=0.985,top=0.80,bottom=0.12,wspace=0.22)
+        a1=fig.add_subplot(gs[0,0]); a2=fig.add_subplot(gs[0,1]); L=np.asarray(ro.get("L") or HALO_L,float)
+        cols={"halo":C["accent"],"nohalo":C["orange"]}; labs={"halo":"halo","nohalo":"no halo"}
+        have=False
+        for k in ("halo","nohalo"):
+            r=ro.get(k)
+            if not r: continue
+            for q,ls,mk,vd in (("lin","-","o",HALO_VD[0]),("sat","--","s",HALO_VD[1])):
+                y=np.asarray(r[q],float)
+                if np.isfinite(y).any(): have=True
+                a1.plot(L,y,ls=ls,marker=mk,ms=5,lw=1.6,color=cols[k],label=f"{labs[k]}, V_D = {vd:g} V")
+                for x,v in zip(L,y):
+                    if v==v: a1.annotate(f"{v:.3f}",(x,v),xytext=(4,4 if q=="lin" else -11),textcoords="offset points",
+                                         fontsize=7.5,color=cols[k])
+            d=np.asarray(r["dibl"],float)
+            a2.plot(L,d,marker="o",ms=5,lw=1.6,color=cols[k],label=labs[k])
+            for x,v in zip(L,d):
+                if v==v: a2.annotate(f"{v:.0f}",(x,v),xytext=(4,4),textcoords="offset points",fontsize=7.5,color=cols[k])
+        a1.set_xlabel("gate length L (nm)"); a1.set_ylabel("V_th (V)  at I_D = 100 nA × W/L")
+        a1.set_title("Threshold voltage against the gate length",fontsize=10,color=C["text"])
+        a2.set_xlabel("gate length L (nm)"); a2.set_ylabel("DIBL (mV/V)")
+        a2.set_title("Drain-induced barrier lowering, V_D 0.05 → 1.2 V",fontsize=10,color=C["text"])
+        for a in (a1,a2):
+            a.set_xticks(L); a.grid(True,alpha=0.25)
+            if have: a.legend(fontsize=8,loc="best",framealpha=0.6)
+        if not have:
+            a1.text(0.5,0.5,"no cell computed yet - ▶ Run missing",transform=a1.transAxes,ha="center",va="center",color=C["sub"])
+        fig.suptitle(HALO_CMP_TITLE+"  ·  the halo raises the linear V_th as the gate shortens (reverse short-channel "
+                     "effect);\nat V_D = 1.2 V the drain lowers the barrier, so the saturation V_th peaks and then rolls off. "
+                     "No-halo points missing: the device is already on at V_G = -0.6 V (punch-through).",
+                     fontsize=9.5,color=C["text"],y=0.975)
     def _sce_iv(self,ax,c,legend=False,xlabel=True):
         m=c["sce"]; me=c["metrics"]; W=m.get("W",1.)*1e-3
         for tag,col,lab,vk in (("lo",SCE_LINE["lo"],f"V_D = {SCE_VDL:g} V","Vth_lo"),("hi",SCE_LINE["hi"],f"V_D = {SCE_VDD:g} V","Vth_hi")):
@@ -22138,8 +22572,9 @@ class App(tk.Tk):
                  font=self.F["ui"]).pack(side=tk.LEFT)
         self._btn(rb_,"Why? (help)",lambda:self._help("BJT design"),bg=C["border"]).pack(side=tk.LEFT,padx=(12,2))
         tk.Label(r4,text="Show",**pn,fg=C["sub"],font=self.F["ui"]).pack(side=tk.LEFT)
-        self._cmp_sce_rb=[]; self._cmp_bjt_rb=[]
-        for v,lab in (("maps","Maps"),("curves","Curves (I-V / I(t))"),("depletion","Depletion & potential"),
+        self._cmp_sce_rb=[]; self._cmp_bjt_rb=[]; self._cmp_halo_rb=[]
+        for v,lab in (("maps","Maps"),("curves","Curves (I-V / I(t))"),("rolloff","V_th and DIBL vs L"),
+                      ("depletion","Depletion & potential"),
                       ("barrier","Barrier along the channel"),("transfer","Transfer curves"),
                       ("bjt_char","Characteristics"),("bjt_maps","Inside the devices")):
             rb=tk.Radiobutton(r4,text=lab,variable=self.cmp_view,value=v,command=self._cmp_view_changed,**pn,fg=C["text"],
@@ -22148,6 +22583,7 @@ class App(tk.Tk):
             rb.pack(side=tk.LEFT,padx=3)
             if v in ("depletion","barrier","transfer"): self._cmp_sce_rb.append(rb)
             if v in ("bjt_char","bjt_maps"): self._cmp_bjt_rb.append(rb)
+            if v=="rolloff": self._cmp_halo_rb.append(rb)
         cb=ttk.Combobox(r4,textvariable=self.cmp_qty,values=[q[1] for q in CMP_QTY],state="readonly",width=30,
                         font=self.F["ui"]); cb.pack(side=tk.LEFT,padx=(8,2)); self._cmp_qty_cb=cb
         cb.bind("<<ComboboxSelected>>",lambda e:self._cmp_draw())
@@ -22447,12 +22883,19 @@ class App(tk.Tk):
         return dict(hit[1]) if hit[1] is not None else None
     def _cmp_is_sce(self): return self._cmp.get("kind")=="sce"
     def _cmp_is_bjt(self): return self._cmp.get("kind")=="bjt"
+    def _cmp_is_halo(self):
+        """The halo grid of 0.3.2 (four rows: halo / no halo at the linear and the saturation drain voltage)."""
+        return self._cmp.get("title")==HALO_CMP_TITLE and len(self._cmp.get("rows") or [])==2*len(HALO_ROWS)
     def _cmp_bars(self):
         """The short-channel and BJT grids' own views (radio buttons next to
         Maps and Curves; those two hidden for the BJT grid) and their extras
         bars: shown only while that grid is loaded."""
-        sce=self._cmp_is_sce(); bjt=self._cmp_is_bjt()
+        sce=self._cmp_is_sce(); bjt=self._cmp_is_bjt(); halo=self._cmp_is_halo()
         try:
+            for rb in self._cmp_halo_rb:
+                if halo: rb.pack(side=tk.LEFT,padx=3,before=self._cmp_qty_cb)
+                else: rb.pack_forget()
+            if not halo and self.cmp_view.get()=="rolloff": self.cmp_view.set("curves")
             for rb in self._cmp_sce_rb:
                 if sce: rb.pack(side=tk.LEFT,padx=3,before=self._cmp_qty_cb)
                 else: rb.pack_forget()
@@ -22769,6 +23212,9 @@ class App(tk.Tk):
                                 self.cmp_view.get() if self.cmp_view.get() in ("bjt_char","bjt_maps") else "bjt_char",
                                 keyof=lambda r,c:bjt_cmp_key(self._cmp,r,c),sel=self._cmp_sel,title=self._cmp["title"])
             self._cmp_cv.draw_idle(); return
+        if self._cmp_is_halo() and self.cmp_view.get()=="rolloff":
+            self._halo_draw_into(self._cmp_fig,halo_rolloff(self._cmp,self._cmp_data))
+            self._cmp_cv.draw_idle(); return
         if self._cmp_is_sce() and self.cmp_view.get() in ("depletion","barrier","transfer"):
             self._sce_draw_into(self._cmp_fig,getattr(self,"_cmp_sce",{}),self.cmp_view.get(),self.cmp_sce_vd.get(),
                                 keyof=lambda a,L:sce_cmp_key(self._cmp,a,L),sel=self._cmp_sel,title=self._cmp["title"])
@@ -23038,6 +23484,7 @@ class App(tk.Tk):
         self._amr_label()
         self.dense_x,self.dense_y,self.dense_z=d.get("dense_x",[]),d.get("dense_y",[]),d.get("dense_z",[])
         self.regs,self.cons,self.sheets,self.defects=regs,cons,sheets,defects
+        self._staircase_note()
         self._light_set(d.get("light"))
         self.implants=[Implant(**x) for x in (d.get("implants") or [])]
         self._paths_load(d.get("paths"),d.get("path_plane"))

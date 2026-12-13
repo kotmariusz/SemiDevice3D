@@ -9027,7 +9027,7 @@ static int tr_solve(double dt, int order, int guess, double vscale, unsigned drv
                     double p1, double p2, double p3, double *out){
     Dev *d=&gdev;
     if(mode==4){ drv=0u; for(int j=0;j<g_tp.np;j++) drv|=g_tp.pm[j]; if(!g_tp.np) mode=0; }
-    if(out) for(int q=0;q<8;q++) out[q]=0.;
+    if(out){ for(int q=0;q<8;q++) out[q]=0.; out[8]=-1.; }   /* out[8]: the raw jump (0.3.2) */
     if(!d->allocated || d->tr_nh<1 || !d->tr_x[0][0] || !(dt>0.)) return 0;
     size_t N=NN(d); int nc=d->n_cons, nh=d->tr_nh;
     if(nc<32) drv&=(1u<<nc)-1u;
@@ -9110,7 +9110,7 @@ static int tr_solve(double dt, int order, int guess, double vscale, unsigned drv
     report_currents(d,ok);
     d->converged=ok; d->conv_iter=tot; d->conv_res=res;
     if(out){
-        out[0]=out[1]=out[2]=-1.;
+        out[0]=out[1]=out[2]=-1.; out[8]=-1.;
         int mp = ord==1 ? 2 : 3;               /* levels of the extrapolation */
         if(ok && nh>=mp){
             double w[3]; tr_weights(d,mp,t1,w);
@@ -9118,7 +9118,7 @@ static int tr_solve(double dt, int order, int guess, double vscale, unsigned drv
             if(ord==1) K=dt/(2.*dt+h0);
             else { double h1=d->tr_t[1]-d->tr_t[2];
                    double Kc=dt*dt*(dt+h0)/(6.*a0), Kp=dt*(dt+h0)*(dt+h0+h1)/6.; K=Kc/(Kc+Kp); }
-            double vs = vscale>0. ? vscale : 1., sv=0., sc=0., sp=0., mx=0.;
+            double vs = vscale>0. ? vscale : 1., sv=0., sc=0., sp=0., mx=0., rx=0.;
             for(size_t k=0;k<N;k++){                 /* serial: the same bits on every run */
                 if(d->kind[k]!=K_SEMI || d->con_mask[k]) continue;
                 double v=nvol(d,k), S=d->n[k]+d->p[k]+fabs(d->Nd[k]-d->Na[k])+d->tr_Sfl;
@@ -9127,6 +9127,7 @@ static int tr_solve(double dt, int order, int guess, double vscale, unsigned drv
                 double en=K*(d->n[k]-pn)/S, ep=K*(d->p[k]-pp)/S, es=K*(d->phi[k]-ps)/vs;
                 sv+=v; sc+=v*0.5*(en*en+ep*ep); sp+=v*es*es;
                 mx=fmax(mx,fmax(fabs(es),fmax(fabs(en),fabs(ep))));
+                if(K>0.) rx=fmax(rx,fmax(fabs(en),fabs(ep))/K);   /* (the raw jump from the extrapolation) */
             }
             if(trap_dyn_on(d)){                      /* trap dynamics: the occupancy's own error, relative to
                                                         the smaller of f and 1 - f (floor 0.01), so that an
@@ -9145,7 +9146,7 @@ static int tr_solve(double dt, int order, int guess, double vscale, unsigned drv
                     sc+=nvol(d,k)*ef*ef; mx=fmax(mx,ef);
                 }
             }
-            if(sv>0.){ out[0]=sqrt(sc/sv); out[1]=sqrt(sp/sv); out[2]=mx; }
+            if(sv>0.){ out[0]=sqrt(sc/sv); out[1]=sqrt(sp/sv); out[2]=mx; out[8]=rx; }
         }
         out[3]=tot; out[4]=ord; out[5]=res; out[6]=newton;
         for(int c=0;c<nc;c++) if((drv>>c)&1u){ out[7]=Va[c]; break; }

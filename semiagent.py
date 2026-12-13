@@ -1382,6 +1382,20 @@ def _check_traps(d, S, R, t, T, models):
               "collapse or hysteresis.")
 
 
+def _shape_step(sh, lines):
+    """The largest mesh step (nm) across an outline's bounding box, in the
+    plane of the outline (lines: the x, y, z mesh lines in nm)."""
+    ax = "xyz".index(sh.axis); other = [a for a in range(3) if a != ax]
+    h = 0.
+    for k, a in enumerate(other):
+        lo, hi = float(sh.P[:, k].min()), float(sh.P[:, k].max())
+        v = np.asarray(lines[a], float); m = (v >= lo - 1e-6) & (v <= hi + 1e-6)
+        w = v[max(int(np.argmax(m)) - 1, 0):len(v) - max(int(np.argmax(m[::-1])) - 1, 0)] if m.any() else v
+        if len(w) > 1:
+            h = max(h, float(np.max(np.diff(w))))
+    return h
+
+
 def check_device(spec):
     """Physics check of a device before it is run.  Returns a Report."""
     d, src = load_device(spec)
@@ -1427,6 +1441,19 @@ def check_device(spec):
         if i not in owned:
             R.add("warn", "struct.hidden", f"Region '{r.label}' owns no mesh node: later regions cover it, "
                   "or it is thinner than the mesh there.", "Move it after the regions that cover it, or add mesh lines.")
+    cur = M.curved_on_rect(t)                         # 0.3.2: curved or slanted outlines on the rectangular mesh
+    if cur:
+        h = max(_shape_step(sh, S.lines) for _, _, sh, _ in cur)
+        ins = [lab for kind, lab, _, m in cur if kind == "Region" and m in M.INSULATORS]
+        names = ", ".join(f"'{lab}'" for _, lab, _, _ in cur[:6]) + (f" and {len(cur) - 6} more" if len(cur) > 6 else "")
+        R.facts["staircase"] = [lab for _, lab, _, _ in cur]
+        R.add("warn", "mesh.staircase",
+              f"{len(cur)} curved or slanted outline(s) on the rectangular mesh ({names}): each edge becomes a staircase "
+              f"of mesh cells, steps up to ~{h:.3g} nm here"
+              + (f"; the insulator film(s) {', '.join(repr(x) for x in ins[:4])} change thickness from step to step, "
+                 "which moves V_th and the field at the corners" if ins else "; the junctions and interfaces along them "
+                 "are that rough") + ". The triangular mesh follows the outlines.",
+              "Device page → Mesh: triangular prisms.")
     nmat = len(set(r.mat for r in regs) | {m for c in cons if c.stack for m, _ in c.stack})
     if nmat > M.MAX_MATERIALS:
         R.add("error", "struct.materials", f"{nmat} materials: the core holds at most {M.MAX_MATERIALS}.")
@@ -5670,6 +5697,40 @@ def hot_device(spec, gate=None, drain=None, bias=None, age=None, monitor=None, K
     return res
 
 
+def light_device(spec, out=None, log=None):
+    """0.3.2: where a device's light enters and what it makes, without a
+    solve (Analysis → Light): the totals (incident power, reflected part,
+    photons entering, the lit fraction of the face, the fraction absorbed in
+    the semiconductor, the photocurrent if every pair were collected and its
+    responsivity), 1/alpha of each lit semiconductor, generation against
+    depth under the most-lit window and the light pulse of a transient; out:
+    a PNG of the Light view.  The light is shown as if on when it is off."""
+    log = log or (lambda *a: None)
+    d, src = load_device(spec)
+    t = unpack(d)[0]
+    tr = d.get("transient") or {}
+    pulse = tr.get("light") if isinstance(tr.get("light"), dict) and tr["light"].get("kind") else None
+    D = M.light_view_data(t, pulse)
+    e = D["est"] or {}
+    P = D["P_in"] * 1e-4
+    R = dict(device=d.get("name") or src, light=M.SO.describe(D["L"]), on=D["on"], P_in_W_m2=D["P_in"],
+             reflected=D["R"], photons_in_m2_s=D["phi_in"], lit_fraction=D["lit"],
+             absorbed_fraction=float(e.get("frac", 0.) or 0.), J_max_A_cm2=float(e.get("Jmade", 0.) or 0.),
+             responsivity_max_A_W=(float(e.get("Jmade", 0.) or 0.) / P) if P > 0 else None,
+             one_over_alpha_um={m: (v / 1e3 if v < 1e9 else None) for m, v in D["pen"].items()},
+             dark_materials=e.get("mats") or [], pulse=D["pulse"],
+             depth_um=[float(x) / 1e3 for x in D["depth"]], G_cm3_s=[float(x) * 1e-6 for x in D["Gcol"]],
+             absorbed_above=[float(x) for x in D["frac"]])
+    R["text"] = M.light_view_text(D)
+    if out:
+        from matplotlib.figure import Figure
+        fig = Figure(figsize=(13, 7), facecolor=M.C["bg"]); M.draw_light_view(fig, D)
+        fig.savefig(out, dpi=100, facecolor=fig.get_facecolor()); R["png"] = out
+        R["text"] += f"\n  the Light view: {out}"
+        log(f"  wrote {out}")
+    return R
+
+
 def cut_device(spec, path=None, name=None, straight=False, bias=None, out=None, threads=None, log=None):
     """0.3.1: solve a device's bias point and sample it along a path (a
     polyline or a smooth curve through points, nm) - the Bands tab's Path mode
@@ -5847,6 +5908,10 @@ def main(argv=None):
     s.add_argument("--straight", action="store_true", help="straight segments (default: a smooth curve)")
     s.add_argument("--bias", metavar="TERMINAL=V[,...]"); s.add_argument("--out", metavar="FILE.csv")
     s.add_argument("--threads", type=int); s.add_argument("--json", action="store_true")
+    s = sub.add_parser("light", help="where the device's light enters and what it makes, without a solve: the "
+                                     "beam, shade, reflection, generation against depth, 1/alpha, the pulse (PNG)")
+    s.add_argument("device"); s.add_argument("--out", metavar="FILE.png", help="save the Light view")
+    s.add_argument("--json", action="store_true")
     s = sub.add_parser("hot", help="hot carriers of a planar MOSFET: lucky-electron gate current, substrate "
                                    "current; with --age, ageing (interface traps, dV_th, dg_m, lifetime)")
     s.add_argument("device"); s.add_argument("--bias", metavar="TERMINAL=V[,...]",
@@ -6026,6 +6091,9 @@ def main(argv=None):
             R = cut_device(args.device, args.path, args.name, args.straight, args.bias, args.out, args.threads, log=say)
             _emit(R, args.json, cut_text(R))
             return 0 if R["converged"] else 1
+        elif args.cmd == "light":
+            R = light_device(args.device, args.out, log=say)
+            _emit(R, args.json, R["text"])
         elif args.cmd == "hot":
             R = hot_device(args.device, args.gate, args.drain, args.bias, args.age, args.monitor, args.K, args.n,
                            not args.forward, args.out, args.threads, log=say)
