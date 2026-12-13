@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- `validate.py` section 33: the 2 V point of the uniform-field check compares
+  the current inside the intrinsic layer with q∫G(F)·window dx (0.01 %). Its
+  terminal current, 2e-5 A/cm², is under the 1e19 contacts' resolution floor
+  (35-160 % of it, the core's own estimate) and moved by -7 to +5 % with the
+  mesh and the CPU, so the old 5 % tolerance failed on GitHub's CI runners. All
+  four voltages now use a 1 % tolerance; 4-8 V still read the terminal current.
+
 ## 0.3.2 (2026-12-12) - memory cells (NAND floating gate, charge trap, 6T SRAM); band-to-band tunnelling along paths (Esaki diode, tunnel FET); stacked GAA nanosheets and nanowires; a soft-recovery diode; sweeps through the avalanche knee; real contacts on the SiC JBS; solver fixes
 
 What was planned for 0.3.3 is in this release too (the roadmap now ends at 0.3.4).

@@ -2498,7 +2498,12 @@ def s33_btbt():
     #    factor integrated over the field the simulation solves, times the occupation of the energy window between
     #    the contacts' quasi-Fermi levels at each node's mid-gap, f(phi_p - psi) - f(phi_n - psi) - up to a hundred
     #    A/cm2, where the drifting carriers push n p far above ni^2 in the layer (Hurkx's factor at the node is -1
-    #    there, a recombination: the current would stop near q ni v_sat ~ 0.03 A/cm2)
+    #    there, a recombination: the current would stop near q ni v_sat ~ 0.03 A/cm2).
+    #    At 2 V the current (2e-5 A/cm2) is ~1e-14 of the 1e19 regions' own hole and electron fluxes: the terminal
+    #    current is under the contacts' resolution floor (the core's own estimate, api_conF, 35-160 % of it) and
+    #    moves by -7 .. +5 % with the mesh and the CPU's rounding (it failed 5 % on GitHub's runners, 0.3.2).
+    #    Where that floor is above 1 % of the current, the current inside the layer (47-63 nm, J_n + J_p,
+    #    densities ~1e7 cm^-3) is compared instead: q int G to 0.01 % on 401 to 1761 nodes.
     Wi = 30.; xs = np.linspace(0, 110e-9, 441)
     worst = 0.; rows = []
     for VR in (2., 4., 6., 8.):
@@ -2509,15 +2514,23 @@ def s33_btbt():
         fermi = lambda e: 0.5 * (1.0 - np.tanh(0.5 * e))                       # 1/(1 + exp(e))
         win = np.clip(fermi((-VR - phi) / VT) - fermi((0.0 - phi) / VT), 0.0, 1.0)
         Jref = Q * np.trapezoid(_G0_si(Fcm) * win, xs * 1e2)
-        J = abs(M.api_conI(0)) / (L.api3_get_contact_A(0) * 1e4)
+        A = L.api3_get_contact_A(0) * 1e4
+        J = abs(M.api_conI(0)) / A; Jfl = abs(M.api_conF(0)) / A
         n = line(NN_, xs, xs[:3], xs[:3]); p = line(PP, xs, xs[:3], xs[:3]); ni = line(NIE, xs, xs[:3], xs[:3])
         k = int(np.argmax(Fcm)); Dh = (ni[k] ** 2 - n[k] * p[k]) / ((n[k] + ni[k]) * (p[k] + ni[k]))
         mid = (xs > 45e-9) & (xs < 65e-9)
-        rows.append((VR, J, Jref, float(np.mean(Fcm[mid])), Dh, ok))
+        how = ""
+        if not (Jfl < 0.01 * J):                          # the terminal current is under its resolution floor
+            lay = (xs > 47e-9) & (xs < 63e-9)
+            Jl = abs(float(np.mean(line(JNX, xs, xs[:3], xs[:3])[lay] + line(JPX, xs, xs[:3], xs[:3])[lay]))) * 1e-4
+            how = (f" (J inside the layer; the terminal current {J:.4g} A/cm2 is under the contacts' resolution "
+                   f"floor {Jfl:.2g} A/cm2)")
+            J = Jl
+        rows.append((VR, J, Jref, float(np.mean(Fcm[mid])), Dh, ok, how))
         worst = max(worst, abs(J / Jref - 1.0))
-    for VR, J, Jref, Fm, Dh, ok in rows:                  # (2 V: the window's edges carry much of it - 5 %)
+    for VR, J, Jref, Fm, Dh, ok, how in rows:
         check(33, f"uniform field: {VR:g} V across 30 nm i-Si (F = {Fm / 1e6:.2f} MV/cm): J against q int G(F) window dx",
-              J, Jref, 0.05 if VR < 3 else 0.01, "rel", f"(Hurkx's node factor at the peak: {Dh:+.2f}){'' if ok else ' (not converged)'}")
+              J, Jref, 0.01, "rel", f"(Hurkx's node factor at the peak: {Dh:+.2f}){how}{'' if ok else ' (not converged)'}")
     # 3. the Zener voltage's temperature coefficient: tunnelling breakdown (p+/n 3e18: the gap shrinks with
     #    temperature, the voltage falls) against avalanche (p+/n 3e17: phonon scattering rises, the voltage rises);
     #    both mechanisms on in both diodes; V at 1 A/cm2 from 300 to 350 K
