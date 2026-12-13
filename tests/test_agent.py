@@ -716,6 +716,15 @@ def t_032c():
     check("the halo grid: four rows (halo / no halo at V_D 0.05 and 1.2 V) of five gate lengths, the gate from -0.6 V",
           len(cmp["rows"]) == 4 and len(cmp["cells"]) == 20
           and all(c["device"]["sweep"]["Vs"] == -0.6 for c in cmp["cells"].values()), str(cmp["rows"]))
+    # the NPN avalanche template's BV_CES sweep: leakage rising ~20x per 2 V below the knee, a voltage that stalls
+    # at 34.3 V, a current drive whose voltage falls back (snapback), the high-current branch after it
+    V = [20, 22, 24, 26, 28, 30, 32, 34, 34.2, 34.275, 33.9, 33.1, 32.2, 32.0, 33.7, 36, 38]
+    I = [2.7e-16, 4.7e-16, 8.9e-15, 3.0e-13, 7.2e-12, 1.35e-10, 1.77e-9, 3.0e-8, 4.7e-8, 1.3e-7,
+         2.5e-7, 4.9e-7, 8.7e-7, 1.46e-6, 2.34e-6, 2.95e-6, 3.38e-6]
+    kn = [False] * 10 + [True] * 5 + [False] * 2
+    bv, how = M.avalanche_bv(V, I, [True] * len(V), floor=[6.1e-17] * len(V), knee=kn)
+    check("BV of a knee with snapback climbed by a current drive: the trigger (34.3 V), not the leakage's tenfold "
+          "rise at 22 V", bv is not None and abs(bv - 34.275) < 1e-9, f"{bv} ({how})")
 
 if __name__ == "__main__":
     t0 = time.time()

@@ -13,6 +13,7 @@ display (Linux CI: xvfb-run).
     python3 tests/template_cycle.py --max 600     # seconds per template before it is stopped (default 900)
 """
 import os, sys, time, json, re, tempfile, traceback, argparse
+import numpy as np
 
 for _s in (sys.stdout, sys.stderr):
     try:
@@ -56,6 +57,22 @@ def wait(tmax):
     pump(0.4); return True
 
 
+def past_breakdown(app):
+    """A sweep with impact ionisation or band-to-band tunnelling on that ended
+    early because its last points, past the breakdown, did not converge (the
+    open-base BV_CEO sweeps of the BJT design templates stop there by design):
+    the number of those points, else 0."""
+    try:
+        iv = app.ivd; R = iv["R"]; conv = np.asarray(R["conv"], bool)
+        sf = float(R.get("stop_fail", float("nan")))
+        if sf != sf or not (int(iv.get("models") or 0) & M.M_GEN):
+            return 0
+        k = np.where(conv)[0]
+        return int(len(conv) - k[-1] - 1) if len(k) and conv[:k[-1] + 1].all() else 0
+    except Exception:
+        return 0
+
+
 names = [n for _, ns in M.template_groups() for n in ns]
 if a.reverse: names = names[::-1]
 if a.only: names = [n for n in names if any(o.lower() in n.lower() for o in a.only)]
@@ -75,14 +92,18 @@ for n in names:
         fin = wait(a.max); st = app.sv.get()
     except Exception:
         fin = False; st = "EXCEPTION " + traceback.format_exc()[-300:]
-    m = re.search(r"(\d+) of (\d+) points converged", st)
-    if a.sweep and m: ok = fin and m.group(1) == m.group(2)
+    m = re.search(r"(\d+) of (\d+) points converged", st); pb = 0
+    if a.sweep and m:
+        pb = past_breakdown(app) if m.group(1) != m.group(2) else 0
+        ok = fin and (m.group(1) == m.group(2) or pb > 0)
     elif a.sweep: ok = fin and ("Transient done" in st or "Small-signal AC done" in st)
     else: ok = fin and "CONVERGED" in st and "NOT" not in st
     errs = [str(e)[:240] for e in ERR[e0:]]
     ok = ok and not errs
     out.append(dict(name=n, mode=mode, ok=ok, finished=fin, status=st[:200], s=round(time.time() - t0, 1), errors=errs))
+    if pb: out[-1]["past_breakdown"] = pb
     print(("  ok  " if ok else "  BAD ") + f"{out[-1]['s']:7.1f} s  {n}  |  {st[:140]}"
+          + (f"  (ended past the breakdown: the last {pb} point(s) did not converge, as it should)" if pb else "")
           + (f"  || {errs}" if errs else "") + ("" if fin else "  (stopped: took too long)"), flush=True)
 bad = [r["name"] for r in out if not r["ok"]]
 with open(os.path.join(TMP, "template_cycle.json"), "w", encoding="utf-8") as f:

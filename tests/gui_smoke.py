@@ -804,8 +804,17 @@ try:
         ro = M.halo_rolloff(app._cmp, app._cmp_data)
         h = ro["halo"]; assert h["lin"][0] > h["lin"][-1] and h["sat"][0] < h["sat"][1], h       # RSCE, then roll-off
         app._cmp_top.destroy(); pump(0.3)
+        # a circuit transient on a device set up afresh starts from its solved DC state (it used to crawl through the
+        # circuit's operating point from the unsolved initial guess: over 10 minutes before the first step)
+        app._load("Circuit: double-pulse test, Si power MOSFET"); pump(0.4); app._c_sig = None
+        t0 = time.time(); app._sweep()
+        while app.busy and len(app._trlive["t"]) < 4 and time.time() - t0 < 300:
+            pump(0.3)
+        n, dt = len(app._trlive["t"]), time.time() - t0
+        app._stop(); wait(300)
+        assert n >= 4 and dt < 120, f"the double-pulse transient's first steps: {n} after {dt:.0f} s"
     step("0.3.2 templates reset the solver page; staircase note; the Light view; a photodiode light pulse; "
-         "the halo grid's V_th and DIBL against L", light032)
+         "the halo grid's V_th and DIBL against L; a circuit transient starts at once", light032)
 
     def buttons():
         b = app.b_run   # a toolbar button: disabled while busy, invokable when idle

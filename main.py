@@ -3632,13 +3632,16 @@ def T_fx_bv_bjt():
     Run: Run solves 0 V; Sweep is the collector, with the base shorted to the emitter (BV_CES).
     Look at: I-V (semi-log; a floating base's voltage on the right axis), 3D Slicer log10 G
     avalanche.
-    Expect: BV_CES ~34 V: the avalanche holes flowing to the base contact turn the emitter edge on.
+    Expect: BV_CES ~34 V: the avalanche holes flowing to the base contact turn the emitter edge on;
+    the sweep climbs that knee by a current drive (the voltage snaps back to ~32 V) and goes on along
+    the high-current branch to ~55 V; BV is the snapback's trigger, 34.3 V.
     Variants: BV_CEO (the base floating, I = 0) runs away once M = 1 + 1/beta, at ~21 V (Miller:
     BV_CBO / beta^(1/n), beta ~40, n ~4); BV_CBO (the emitter left out) at ~56 V (I-V tab, A/B
     compare). BV_CBO > BV_CES > BV_CEO: the order of every bipolar transistor's ratings.
     Try: the Snapback template (the BV_CES transistor on a current drive).
-    Limits: below breakdown the leakage is under the resolution floor (grey points); ~0.5-2 min per
-    variant, most of it in the failed points at breakdown; isothermal.
+    Limits: below breakdown the leakage is under the resolution floor (grey points); BV_CES takes
+    10-15 min (0.3.2: most of it in the voltage steps that stall at the knee before the current
+    drive climbs it), the variants ~0.5-2 min; isothermal.
     Sources: Miller 1955; Sze and Ng 2007; Amerasekera and Duvvury 2002."""
     # Design notes (the description before 0.3.0):
     # Avalanche breakdown: NPN BV_CBO, BV_CES and BV_CEO.
@@ -4175,7 +4178,9 @@ def T_rw_thyristor_800v():
     add up and the thyristor latches near V_G = 0.65 V; the anode current jumps by ~3 decades.
     Try: Anode = 400 V at gate 0 (the blocking state; slower: the floating n- base needs its own
     balance step).
-    Limits: the gate is voltage-forced, so after latching it sinks current; no avalanche, no turn-off
+    Limits: the gate is voltage-forced, so after latching it sinks current; 2-3 gate points right at the
+    latching jump (0.62-0.75 V) do not converge (the regenerative switch-on has no gradual path at a fixed
+    gate voltage), the points after it do; the sweep takes 10-20 minutes. No avalanche, no turn-off
     transient, no self-heating.
     Sources: Baliga 2019; Sze and Ng 2007; data sheets."""
     # Design notes (the description before 0.3.0):
@@ -10034,6 +10039,15 @@ def avalanche_bv(V,J,conv,thr=0.,vmin=3.,floor=None,knee=None):
                 la,lb=np.log(max(J[a],1e-300)),np.log(J[b]); f=(np.log(100.*ref)-la)/(lb-la) if lb>la else 1.
                 f=min(max(f,0.),1.)
                 return float(V[a]+f*(V[b]-V[a])),"the knee traced by a current drive: the current 100 x its value before it"
+            # 0.3.2: a knee with snapback (a transistor's BV_CES, the emitter turned on by the avalanche holes): the
+            # current drive's voltage falls back while its current rises, so the 100 x multiplication may never come
+            # at a higher voltage - the breakdown is the trigger, the highest voltage before the trace turns back
+            # (without this the steep but resolved leakage below it read as a tenfold jump far below the knee)
+            upto=[k for k in pre if big[k]]+list(kk)
+            if upto:
+                kt=max(upto,key=lambda k:abs(V[k])); Vtop=abs(V[kt])
+                if float(np.min(np.abs(V[kk])))<Vtop-max(0.01*Vtop,0.05):
+                    return float(V[kt]),"the trigger of a snapback: the highest voltage before the current drive's voltage falls back"
     conv_idx=np.where(cv)[0]
     fail=[k for k in range(n) if not cv[k] and big[k] and np.any(conv_idx<k)]
     if fail:
@@ -16493,6 +16507,10 @@ class App(tk.Tk):
         def on_step(k,rec): self._q.put(("trpoint",rec))
         def work(job):
             fresh=self._prepare(job,t,solver,models,T,graded,sig,reuse)
+            # 0.3.2: a device set up afresh starts from its DC state at the Contacts-page voltages, as the agent and
+            # the comparison grid start it - from the unsolved initial guess a circuit's operating-point search
+            # crawled (the MOSFET double-pulse template: over 10 minutes before its first step instead of 10 s)
+            if fresh and not job.stop: api_resolve()
             R=run_transient_dev(cons,s,L,pw,vapp=vapp,job=job,on_step=on_step)
             self._c_ok=True
             s_=pull()

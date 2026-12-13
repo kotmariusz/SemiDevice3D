@@ -52,7 +52,12 @@ What was planned for 0.3.3 is in this release too (the roadmap now ends at 0.3.4
   stop a template from converging. Every template's bias point was run one
   after another in one session over such leftovers: all 110 converge.
   `tests/template_cycle.py` does this on any computer (`--sweep` runs what
-  F6 runs, `--reverse` the menu backwards).
+  F6 runs, `--reverse` the menu backwards; a breakdown sweep whose last
+  points past the knee do not converge, as the BJT design templates' open-base
+  sweeps end, counts as passed). Every template's own sweep, transient or AC
+  run that way: all pass (the C4D's 39-minute sweep checked on its own)
+  but the thyristor's gate sweep (2-3 points at latching, 0.62-0.75 V, as
+  in 0.3.1; its description says so).
 - Curved or slanted outlines (a corner radius, a tapered side, a round wire)
   on the rectangular mesh become staircases of mesh cells: the Results log
   says so when such a device opens or its mesh is switched to rectangular,
@@ -81,7 +86,17 @@ What was planned for 0.3.3 is in this release too (the roadmap now ends at 0.3.4
   shortest edge unless it is set; a time level far from the step's own
   extrapolation (more than its local error scale; a false Newton solution
   on a step much shorter than the history) is solved again with a shorter
-  step.
+  step. A transient on a device the window has just set up starts from its
+  solved DC state, as the agent and the comparison grid start it: from the
+  unsolved initial guess a circuit's operating-point search crawled (the
+  MOSFET double-pulse templates spent over 10 minutes before their first
+  step and looked stuck; now about 10 s).
+- A knee with snapback that the sweep climbs by a current drive (the NPN
+  avalanche template's BV_CES: the voltage falls back to ~32 V while the
+  current rises) gives the snapback's trigger as BV, 34.3 V; it read 22 V,
+  a tenfold rise of the resolved leakage far below the knee. That sweep now
+  goes on along the high-current branch to ~55 V and takes 10-15 minutes
+  (0.3.1: 47 s, stopping at the knee); its description says so.
 
 - Soft-recovery diode in circuit netlists: `Dname a k model=lm tau= tm= [is= n= cj=]`
   (Lauritzen and Ma 1991). The stored charge is split into q_E and q_M with an
