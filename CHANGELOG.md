@@ -8,8 +8,14 @@
   (35-160 % of it, the core's own estimate) and moved by -7 to +5 % with the
   mesh and the CPU, so the old 5 % tolerance failed on GitHub's CI runners. All
   four voltages now use a 1 % tolerance; 4-8 V still read the terminal current.
+- Docs: `CITATION.cff` (GitHub's "Cite this repository") brought up to 0.3.2 -
+  released 13 Dec, 110 templates, 496 checks, the 0.3.1 and 0.3.2 models in
+  its abstract; the README opens with what is new in 0.3.2 (the history is in
+  this file) and a CI badge; two incomplete citations in `docs/SOURCES.md`
+  completed (the 4H-SiC channel mobilities: Vidarsson et al. 2023, Kimoto et
+  al. 2004); the manual's and Help's template and check counts.
 
-## 0.3.2 (2026-12-12) - memory cells (NAND floating gate, charge trap, 6T SRAM); band-to-band tunnelling along paths (Esaki diode, tunnel FET); stacked GAA nanosheets and nanowires; a soft-recovery diode; sweeps through the avalanche knee; real contacts on the SiC JBS; solver fixes
+## 0.3.2 (2026-12-13) - memory cells (NAND floating gate, charge trap, 6T SRAM); band-to-band tunnelling along paths (Esaki diode, tunnel FET); stacked GAA nanosheets and nanowires; a soft-recovery diode; sweeps through the avalanche knee; real contacts on the SiC JBS; solver fixes
 
 What was planned for 0.3.3 is in this release too (the roadmap now ends at 0.3.4).
 

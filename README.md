@@ -1,5 +1,7 @@
 # SemiSim 3D — semiconductor device simulator (v0.3.2)
 
+[![CI](https://github.com/kotmariusz/Semiconductor_devices_simulator/actions/workflows/ci.yml/badge.svg)](https://github.com/kotmariusz/Semiconductor_devices_simulator/actions/workflows/ci.yml)
+
 A 3-D drift-diffusion simulator for semiconductor devices with a desktop
 interface: build a device from blocks of material and doping, solve it, and
 look at its bands, fields, current flow (flowlines, particles animated in
@@ -11,51 +13,39 @@ comb-emitter power transistors, the lateral PNP of an LDO regulator, and
 small sections that show the Kirk effect, emitter current crowding, the
 Early effect, avalanche breakdown and snapback), MOSFETs, FinFETs, stacked nanosheet and nanowire GAA FETs, a CMOS inverter,
 JFETs, GaN HEMTs, Si and SiC power devices, solar cells, LEDs and
-photodiodes, flash and SRAM memory cells, a tunnel diode and a tunnel FET. New in 0.3.2: memory cells - NAND floating-gate and charge-trap (TANOS, SONOS) cells programmed, erased and baked in time with the tunnelling through every column of the stack (threshold window, ISPP, retention), and a 6T SRAM half-cell's butterflies, static noise margins and write margin; band-to-band tunnelling along non-local paths (the forward peak and valley of an Esaki diode, a tunnel FET below 60 mV/dec); stacked three-sheet and three-wire GAA FETs; a soft-recovery (Lauritzen-Ma) diode for circuit netlists, fitted to any simulated recovery, with snappy and soft PiN templates and a double-pulse test; voltage sweeps that go through an avalanche knee (the knee traced by a current drive by itself, BV where the current is 100 times its leakage); real Schottky contact models on the SiC JBS template; Fermi-Dirac statistics on large Gummel-only devices; the agent judges AC and self-heated runs; the old 0.25 µm MOSFETs built from implants; a drawer that fits from 340 px; a Light view (where the light enters, what it generates and how deep) and a photodiode light-pulse template; templates that reset the solver settings left from the device before; a warning for curved outlines on the rectangular mesh; the halo grid's V_th and DIBL against the gate length. In 0.3.1: maps you can zoom with contour lines on all of them, the electric field on planes and each material's critical field, bands, field and current along a path you draw (straight or curved), a breakdown estimate from one solution; process implants (ion, energy, dose, a tilted beam in rotations shadowed by the gate, an anneal); strain from SiGe and stressed layers through an elastic solver (piezoresistive mobility, band shifts); hot carriers (the lucky-electron gate current and hot-carrier ageing); and six 65 nm planar CMOS templates built from their process, with a halo V_th roll-off grid. In 0.3.0: small-signal AC - the admittance matrix Y(f) at a
-bias point, f_T and f_max of a transistor, C(f) and G(f), with traps that
-answer at their own rates (admittance spectroscopy) - and high-frequency C-V
-(an MOS capacitor's inversion layer no longer follows at 1 MHz); Fermi-Dirac
-statistics for degenerate layers; and self-heating of the bias point (the
-lattice heat equation on the device's mesh with heat-sink contacts: T_max,
-R_th and the current at the heated temperature, with five templates from a
-power MOSFET that heats to 384 K to an NPN in thermal runaway) - each a
-switch, off by default, so earlier results do not move. Every template's
-description now has the same parts (what it is, what Run and Sweep do,
-where to look, the numbers to expect, what to try, its limits and sources),
-and a run that does not converge is shown in red over the plots, with the
-voltage it reached and what to try. In 0.2.10: the MOSFET double-pulse template runs in minutes
-(snubbers, the real die's gate charge) and switching runs are judged as
-switching. New in 0.2.9: circuit netlists - the device as a multi-port in
-a SPICE-like circuit (R, L, C, sources, diodes, switches, controlled sources,
-a DC motor; up to four device nodes solved together with the device in the
-coupled Newton), with a double-pulse test, a PWM motor drive and MOSFET
-switching times and gate charge as templates, and stabilized cycles for
-circuits; band-to-band tunnelling (Zener breakdown: a 5.1 V Zener that meets
-the 1N4733A data sheet, its temperature coefficient included); light
-(AM1.5G or one wavelength, absorption of Si, GaAs and Ge: a solar cell's
-J_sc, V_oc, fill factor and efficiency, a photodiode's responsivity and its
-response to a light pulse); trap dynamics in transients (deep levels that
-fill and empty at their own rates: DLTS, current collapse); sweeps driven by a
-current, through a load line or along the curve itself (arc length), which
-trace snapback; `tune` and `calibrate` in the agent toolkit
-(parameters for a target, or fitted to a measured I-V); and a BJT design
-grid that shows how a bipolar transistor's designs fight emitter crowding,
-the Kirk effect, the Early effect and breakdown against speed. In 0.2.8: a coupled Newton solver with its own sparse
-direct solver for 2-D devices - DC sweeps of the 2-D power templates run
-5-25× faster than before and transients ~15× faster, with more accurate
-results (the Gummel loop stays as an option and as the fallback); the sweep
-parameters table docked under the I-V plots. In 0.2.7: transient (time-domain) simulation - a source
-(sine, square, pulse, step, piecewise linear) drives one terminal through a
-series R and L, and the device is solved in time: reverse recovery of a power
-diode (I_RM, t_rr, Q_rr), switching, the frequency at which a PiN rectifier
-stops rectifying because its stored charge cannot leave in time, and a
-rectifier charging a smoothing capacitor run to its periodic state; an
-agent toolkit (`semiagent.py`) that designs, checks, runs and judges devices
-from the command line, with a physics check before every run. In 0.2.6: a
-short-channel-effects grid (planar, FinFET and gate-all-around at three gate
-lengths), comparison grids you build yourself (up to 6 × 6 devices side by
-side as field maps, curves and a table), results files, a light theme and
-adjustable plot colours. Since 0.2.5 it runs natively on Windows.
+photodiodes, flash and SRAM memory cells, a tunnel diode and a tunnel FET. It runs on Windows, Linux and macOS.
+
+**New in 0.3.2**
+
+- Memory cells: NAND floating-gate and charge-trap (TANOS, SONOS) cells
+  programmed, erased and baked in time with the tunnelling through every
+  column of the gate stack (threshold window, ISPP, retention), and a 6T SRAM
+  half-cell's butterflies, static noise margins and write margin.
+- Band-to-band tunnelling along non-local paths: the forward peak and valley
+  of an Esaki diode, a tunnel FET below 60 mV/dec.
+- Stacked three-sheet and three-wire gate-all-around FETs.
+- A soft-recovery (Lauritzen-Ma) diode for circuit netlists, fitted to any
+  simulated recovery, with snappy and soft PiN templates and a double-pulse
+  test.
+- Voltage sweeps that go through an avalanche knee (the knee traced by a
+  current drive by itself, BV where the current is 100 times its leakage).
+- A Light view (where the light enters, what it generates and how deep) and
+  a photodiode light-pulse template; the halo grid's V_th and DIBL against
+  the gate length.
+- Smaller things: real Schottky contacts on the SiC JBS template,
+  Fermi-Dirac statistics on large Gummel-only devices, the agent judges AC
+  and self-heated runs, the old 0.25 µm MOSFETs built from implants,
+  templates reset the solver settings left from the device before, a warning
+  for curved outlines on the rectangular mesh, a drawer that fits from
+  340 px.
+
+Earlier versions brought zoomable maps with contour lines, fields on planes
+and along drawn paths, process implants, strain and hot carriers (0.3.1);
+small-signal AC, Fermi-Dirac statistics and self-heating (0.3.0); circuit
+netlists, light, trap dynamics and snapback (0.2.9); the coupled Newton
+solver (0.2.8); transient simulation and the agent toolkit (0.2.7);
+comparison grids (0.2.6); and native Windows (0.2.5). Everything, version by
+version: [CHANGELOG.md](CHANGELOG.md).
 
 > **v0.3.2 is an early public version and still a test version.** Its results
 > can be wrong - see [Status](#status).

@@ -3,7 +3,7 @@ message: "If you use SemiSim 3D in your work, please cite it as below."
 title: "SemiSim 3D: a 3-D drift-diffusion semiconductor device simulator"
 type: software
 version: "0.3.2"
-date-released: "2026-12-10"
+date-released: "2026-12-13"
 authors:
   - family-names: "Kot"
     given-names: "Mariusz"
@@ -13,21 +13,20 @@ abstract: >-
   A 3-D drift-diffusion simulator for semiconductor devices with a Python/Tk
   interface and a C (OpenMP) core: box method on graded rectangular or
   triangular-prism meshes, Scharfetter-Gummel fluxes, a coupled Newton solver
-  with its own sparse direct solver and a Gummel loop, impact ionisation and
-  band-to-band tunnelling, Fermi-Dirac statistics, 91 device templates,
-  implanted and diffused doping profiles, a 4H-SiC MOSFET channel model with
-  incomplete ionisation and c-axis anisotropy, light (AM1.5G or one
-  wavelength), defects with trap dynamics, current-flow animation, R_DS(on)
-  and capacitance extraction, small-signal AC (the admittance matrix Y(f),
-  f_T, f_max and a high-frequency C-V), self-heating of the bias point
-  (the lattice heat equation with heat-sink contacts), sweeps driven by a
-  voltage, a current, a load line or along the curve (snapback), comparison
-  grids of device variants, transient (time-domain) simulation with BDF time
-  stepping and SPICE-like circuit netlists (reverse recovery, switching,
-  double-pulse tests, gate charge, rectification, stabilized periodic
-  cycles), a command-line agent toolkit that designs, checks, runs, tunes
-  and judges devices, results files, and a validation suite of 413 checks
-  against closed-form theory.
+  with its own sparse direct solver and a Gummel loop, Fermi-Dirac
+  statistics, impact ionisation, local and non-local band-to-band tunnelling,
+  tunnelling through gate stacks, light (AM1.5G or one wavelength), defects
+  with trap dynamics, process implants, strain and hot carriers. It does
+  transient (BDF) simulation with SPICE-like circuit netlists, small-signal
+  AC (Y(f), f_T, f_max, high-frequency C-V), self-heating of the bias point,
+  sweeps driven by a voltage, a current, a load line or along the curve
+  (snapback, avalanche knees), memory-cell analysis (NAND floating-gate and
+  charge-trap program, erase and retention; 6T SRAM noise margins) and
+  comparison grids of device variants. 110 device templates range from
+  textbook diodes to FinFETs, stacked GAA nanosheets, SiC and GaN power
+  devices and memory cells; a command-line agent toolkit designs, checks,
+  runs and judges devices; a validation suite of 496 checks compares the
+  core with closed-form theory.
 keywords:
   - semiconductor device simulation
   - drift-diffusion
@@ -39,3 +38,6 @@ keywords:
   - self-heating
   - Python
   - OpenMP
+  - band-to-band tunnelling
+  - impact ionisation
+  - flash memory
