@@ -148,7 +148,12 @@ View → `WSL: turn maximise into fill screen` switches this off.
 * `☰` (Ctrl+E; ⌘E on a Mac) hides the editor so the plots get the whole window. Drag the
   divider to resize the editor.
 * `Device ▾` opens the template library by category. Help → Template library
-  shows the full description of each device.
+  shows the full description of each device. Loading a template also sets
+  the Solver page and the sweep options back to the defaults every template
+  is made and checked with (300 K, the iteration limits and tolerances, the
+  automatic solver, C-V and mesh refinement off, continue from the previous
+  solution on); the Results log lists any it changed (0.3.2: a setting left
+  from the device before could stop a template from converging).
 * `▶ Run` (F5) solves at the contact voltages. `↔ Sweep` (F6) runs the sweep.
   `■ Stop` (Esc) stops within one Gummel iteration and keeps the last
   converged bias point.
@@ -170,7 +175,12 @@ View → `WSL: turn maximise into fill screen` switches this off.
 
 * `Device`: the template description, domain, base mesh, the mesh type
   (`Rectangular` or `Triangular (prisms)`, with the prism axis), adaptive
-  mesh refinement and the final mesh statistics.
+  mesh refinement and the final mesh statistics. A round or slanted outline
+  (a corner radius, a tapered side, a round wire) on the rectangular mesh
+  becomes a staircase of mesh cells: the Results log says so when such a
+  device opens or its mesh is switched to rectangular, and the agent's check
+  warns (`mesh.staircase`). The triangular mesh follows the outline; every
+  template with a curved outline uses it.
 * `Regions`: the regions table and, below it, the doping profiles
   (implants and diffusions: Gaussian or erfc through a mask window on a
   face, with lateral spread under the mask edges) that are added to the
@@ -590,6 +600,29 @@ the contacts collected); the 3D Slicer shows `log10 G light`. The
 solar-cell and photodiode templates have it on. Checked in validate.py
 section 34.
 
+**Where the light goes** (0.3.2). *Analysis → Light: where it enters and
+what it makes…* (or `Show the light…` in the Solver page's Light section)
+draws the device's section along the light: the incoming light on the lit
+face (yellow arrows; grey with a cross where a contact shades it; the part
+the front reflectance sends back in orange), the generation rate it makes
+(log10 G over the materials, with the 1/α depth of monochromatic light as a
+dashed line), the generation and the share absorbed against depth in the
+most-lit column, and, when the Transient page has a light pulse, the
+pulse's shape. The text beside it gives the absorbed fraction, the
+photocurrent if every pair were collected (A/W) and 1/α. It shows the light
+of the Solver page even while that light is switched off. `semiagent.py
+light DEVICE --out light.png --json` gives the same numbers and picture.
+
+![The Light view: 850 nm light into the BPW34-class photodiode - 81.9 % absorbed in the 32 µm, 1/α 18.7 µm, and the 20 ns pulse of the light-pulse template](screenshots/light_view.png)
+
+The template `Transient: photodiode light pulse (BPW34 class)` runs a 20 ns
+pulse of 850 nm light into the BPW34-class PIN at −5 V: I_ph 41.4 µA, rise
+and fall 1.5 ns (the holes' transit of the depleted 30 µm), 98.4 % of the
+pairs collected; its −1 V variant (not fully depleted) is slower (7.0 ns
+rise, 11.8 ns fall: diffusion from the undepleted part) and collects 94 %.
+A light pulse limits the time step to a hundredth of the pulse and half its
+shortest edge unless the Transient page's `max step` says otherwise.
+
 **Trap dynamics.** Solver page → `Trap dynamics in transients` (off by
 default; device files `solver.trapdyn`). In a transient every deep level of
 the Defects page - interface traps included - fills and empties at its own
@@ -992,7 +1025,11 @@ result in the Transient tab.
   die: currents, R, L, C and the load resistor are die values.
 - **Run length**: periods of a periodic source, an end time, or
   **Stabilized cycles** (below). **Accuracy**: the local error allowed per
-  step (1e-3; 1e-4 for precise waveforms).
+  step (1e-3; 1e-4 for precise waveforms). **max step** (0.3.2): the longest
+  time step (0 = none; with a light pulse a hundredth of the pulse and half
+  its shortest edge). A time level whose solution lies far outside the
+  step's own extrapolation (more than its local error scale) is solved
+  again with a shorter step instead of being accepted.
 
 **Stabilized cycles.** A circuit switched on needs a few cycles - or many -
 before each cycle repeats the one before: a capacitor charges, stored charge
@@ -1377,10 +1414,19 @@ nitride spacers (35 nm NMOS, 45 nm PMOS), deep source/drain, a spike anneal,
 | 65nm CMOS inverter, dual stress liners + eSiGe | V_M 0.61 V, supply peak 104 µA/µm | plain |
 
 *Analysis → Halo: V_th roll-off (65 nm NMOS)* opens the NMOS at L = 30,
-45, 65, 90 and 130 nm with and without its halo in Compare devices
-(results included): with the halo V_th rises from 0.29 to 0.40 V as the gate
-shortens (the halo pockets take a larger share of a shorter channel: the
-reverse short-channel effect); without it V_th falls from 0.12 V to 0 V.
+45, 65, 90 and 130 nm with and without its halo, each at V_D = 0.05 and
+1.2 V, in Compare devices (results included) and shows `V_th and DIBL vs L`
+(constant-current V_th at 100 nA·W/L). With the halo the linear V_th rises
+from 0.25 V at 130 nm to 0.39 V at 30 nm as the gate shortens: the halo
+pockets take a larger share of a shorter channel (the reverse short-channel
+effect, what the halo is for). At V_D = 1.2 V the V_th rises from 0.23 V
+to 0.29 V at 45 nm and falls again to 0.27 V at 30 nm, where the DIBL
+(21 mV/V at 130 nm, 108 mV/V at 30 nm) takes over. Without the halo V_th
+falls all the way (linear 0.08 V to −0.07 V; DIBL 177 mV/V at 45 nm). The
+rectangular and triangular meshes give the same V_th within 6 mV
+(validate.py section 47).
+
+![Halo grid, V_th and DIBL vs L: with the halo the linear V_th rises as the gate shortens (reverse short-channel effect), the saturation V_th peaks at 45 nm; without it both fall](screenshots/halo_rolloff.png)
 
 ## Memory cells (0.3.2)
 
@@ -1531,12 +1577,15 @@ sets the defaults and your choices override them.
 
 ## Validation
 
-`python3 validate.py` runs 477 checks against closed-form theory (about 50 min
-on two cores); `--templates` adds section 9: all 586 checks in about 55 min.
+`python3 validate.py` runs 496 checks against closed-form theory (about 50 min
+on two cores); `--templates` adds section 9: all 606 checks in about 55 min.
 `python tests/check_release.py` runs the release checks on your computer
-(sections 27 and 40-46, every section's first checks, the agent and platform
-tests, the GUI smoke test's 0.3.1 and 0.3.2 steps, the 65 nm and 1N4148
-numbers; about 40 min, `--full` about 2 h) and writes one short report, `check_release_output.txt`.
+(sections 27 and 40-47, every section's first checks, the agent and platform
+tests, the GUI smoke test's 0.3.1 and 0.3.2 steps, every template's Run one
+after another in one session, the 65 nm and 1N4148 numbers; about 50-60
+min, `--full` about 4 h with every template's sweep). `python tests/template_cycle.py`
+alone runs every template in one session (`--sweep` what F6 runs,
+`--reverse` the menu backwards) and lists any that fail and writes one short report, `check_release_output.txt`.
 Each check prints PASS/FAIL with its tolerance, and the script doubles as an
 example of driving the core without the interface. The references are in
 [SOURCES](SOURCES.md).
@@ -1551,7 +1600,7 @@ example of driving the core without the interface. The references are in
 | 6 | MOS capacitor: flat band, ψₛ(V_T) = 2φ_F, inversion charge | 0.06 mV; dQ/dV = 0.96 C_ox |
 | 7 | Long-channel NMOS, linear region: I_D vs μQ_inv V_DS/L | +1.25 % |
 | 8 | 2-D BJT (band-gap narrowing, τ(N)): base current vs Gummel number | within 0.45 % |
-| 9 | (`--templates`) all 109 templates converge at their default bias | all converge |
+| 9 | (`--templates`) all 110 templates converge at their default bias | all converge |
 | 10 | CMOS inverter, FinFET | V_T ±0.48 vs ±0.46 V; V_M 1.14 V; SS 67 mV/dec, DIBL 28 mV/V |
 | 11 | Gate tunnelling: Tsu-Esaki kernel, thin SiO2, high-k, Fowler-Nordheim | kernel 0.01 %; 81 A/cm² at 1 V (1.2 nm); FN slope 2.25e10 V/m |
 | 12 | MLDA quantum confinement, Lombardi mobility | ΔV_th +57 mV, centroid 0.82 nm; universal curve within 18 % |
@@ -1589,6 +1638,7 @@ example of driving the core without the interface. The references are in
 | 44 | 0.3.2: the Lauritzen-Ma fit (τ and T_M back from a known diode's recovery), the snappy and soft PiN recovery templates and their fitted diodes, the LM2940 cell with Fermi-Dirac statistics on the Gummel loop, the C4D with thermionic-emission contacts (a net of contacts), a p+n diode's avalanche knee traced in its voltage sweep | τ, T_M exact; I_RM −22.18 A, S 0.68, τ 391 ns, T_M 42.6 ns; soft S 2.63; β 26.0; 9/9 points; 84/84 points, BV 51.84 V (integral 51.9 V) |
 | 45 | 0.3.2: band-to-band tunnelling along non-local paths - the Ge Esaki diode's forward peak, peak voltage and peak-to-valley ratio, the local model against it (forward and reverse), the Si tunnel FET's swing and current; the stacked GAA nanosheet and nanowire currents | 160 A/cm² at 0.08 V, PVCR 8600, local < 1e-4 at the peak and 2.3× in reverse; SS 37.5 mV/dec, I_on 2.42e-9 A; 104.1 / 38.4 µA |
 | 46 | 0.3.2: memory cells - Tsu-Esaki/WKB against Fowler-Nordheim (7 nm SiO2, 8-12 MV/cm), the floating gate's V_th (transfer curves) against its coupling relation, the window, the coupling ratio, the ISPP slope, retention; the TANOS window and charge centroid; the SRAM half-cell's hold and read SNM and write margin | −2.6…−4.2 %; 12 / 9 mV; 6.60 V, 0.55; slope ~1.03; loss 4e-10; 5.97 V, 3.53 V, 1.85 nm; 419 mV, 209 mV, 0.175 V |
+| 47 | 0.3.2: the halo grid's V_th against the gate length (the linear V_th rises as the gate shortens with the halo, falls without it; the saturation V_th peaks at 45 nm; DIBL at 30 and 130 nm), a fresh solve against the bundled cell, rectangular against triangular mesh; no template with a curved outline on the rectangular mesh; the Light view against Beer-Lambert (absorbed fraction, 1 − 1/e above 1/α, A/W against qλ/hc); the photodiode light-pulse template (I_ph, rise, collection, no false spike); the transient's false-level guard | 0.39 / 0.25 V; 6 mV; 0 templates; 1e-3; 41.4 µA |
 
 ## Device templates
 
@@ -1637,6 +1687,7 @@ through that terminal. y is depth: the top surface is y = 0 in every template.
 | **Transient: Si PiN reverse recovery (t_rr)** | 600 V PiN diode (10 mm², τ = 1 µs), Sweep page in Transient mode: 10 A, then the source ramps to −300 V through 1.9 Ω | Source 20 V | Transient: I_RM −11.1 A, t_rr 615 ns, Q_rr 3.44 µC - see *Transient* |
 | **Transient: PiN recovery, snappy (40 µm drift) / soft (100 µm drift)** (0.3.2) | The 600 V class PiN (1e14, τ = 1 µs) with a thin drift that punches through at 300 V, or a thick one that keeps plasma at the cathode; 10 A, a 1 µs ramp to −300 V through 1.9 Ω and 100 nH (A/B twins) | Source 20 V | Snappy: I_RM −22 A, t_rr 257 ns, softness 0.68, fitted Lauritzen-Ma τ 391 ns, T_M 43 ns; soft: −20 A, 516 ns, S 2.6, τ 966 ns, T_M 324 ns |
 | **Circuit: double-pulse test, Si power MOSFET, soft-recovery diode** (0.3.2) | The MOSFET double-pulse test with its freewheeling diode as a Lauritzen-Ma model (τ 10 ns, T_M 5 ns: the plain diode's stored charge, leaving with a tail) | - | E_on 7.05 µJ, I_D peak 34.7 A (plain diode: 7.53 µJ, 40.7 A); A/B twin with the plain diode (~6 min) |
+| **Transient: photodiode light pulse (BPW34 class)** (0.3.2) | The BPW34-class PIN (30 µm intrinsic) at −5 V through an ideal source; a 20 ns pulse of 850 nm light (0.1 ns edges) | - | I_ph 41.4 µA, rise and fall 1.5 ns, 98.4 % collected; −1 V variant: 7.0 / 11.8 ns, 94 % - see *Where the light goes* |
 | **Transient: Si PiN rectifier vs frequency** | The same diode on a ±100 V sine through 10 Ω | - | Transient (3 periods of 100 kHz): η = 0.894 |
 | **Transient: Si PiN half-wave rectifier with capacitor** | The same diode on a ±100 V, 100 kHz sine through 5 Ω into 5 µF ∥ 200 Ω, stabilized cycles | - | Stable after 15 cycles: V_load 79.0 V, ripple 0.92 V |
 | **Circuit: double-pulse test, PiN as the DUT** | The same diode in a circuit netlist: 400 V, 100 µH load, a switch with 1 µs ramps, 100 nH stray, RC snubber | - | ~9.5 A at the second turn-on: I_RM −42.7 A at 184 A/µs, t_rr 197 ns, Q_rr 4.3 µC - see *Circuit netlist* |

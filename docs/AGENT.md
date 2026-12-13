@@ -48,6 +48,7 @@ without solving).
 | `waveform DEVICE --terminal T --shape sine …` | quasi-static response to V(t) (a quick sketch) | `waveform.csv`, `.png`, `.json` |
 | `cut DEVICE [--path 'x,y,z; x,y,z; …'] [--name P] [--straight] [--bias T=V,…] [--out FILE.csv]` | the bias point sampled along a path (a smooth curve through the points, or straight segments; default: the device's saved path): the bands, densities, net doping, \|E\|, the field along the path and the critical field, per sample's region; the field-line breakdown estimate | `*_cut.csv` |
 | `memory DEVICE [--analysis window\|ispp\|retention\|sram] [--program V,t] [--erase V,t] [--ispp V0,dV,tp,n] [--bake T_C,years] [--points N] [--out FILE.csv]` | a memory template (0.3.2): a floating-gate or charge-trap cell's program and erase transients and threshold window, ISPP, retention at a bake; the 6T SRAM half-cell's hold and read static noise margins, trip point and write margin | `FILE.csv` (transients or curves) |
+| `light DEVICE [--out FILE.png] [--json]` | where the device's light enters and what it makes, without a solve (0.3.2): the lit fraction of the face, the reflected share, the absorbed fraction, the photocurrent if every pair is collected (`J_max_A_cm2`, `responsivity_max_A_W`), `one_over_alpha_um` of each lit semiconductor, the generation against depth under the most-lit window (`depth_um`, `G_cm3_s`, `absorbed_above`) and the transient's light pulse; the light is shown as if on when it is switched off (`on` says) | the Light view `.png` |
 | `hot DEVICE [--bias T=V,…] [--gate G] [--drain D] [--age T1,T2,…] [--monitor VD,VG0,VG1,N] [--forward] [--K K] [--n N] [--out FILE.csv]` | hot carriers of a planar MOSFET: the lucky-electron gate current, the substrate-current estimate; with `--age`, ageing at that bias (interface traps at the drain end, the monitor curve again after each time: ΔV_th, Δg_m, the lifetime) | `FILE.csv` (with `--age`) |
 
 `DEVICE` is a device file (`.json`), a results file (`.npz`), a run folder or a template
@@ -119,7 +120,11 @@ From the device file alone (no solving), with the solver's own material paramete
   when `trapdyn` is on without deep levels or outside a transient.
 - **Contacts**: metal "ohmic" contacts on light doping (they rectify), Schottky contacts on
   heavy doping (they tunnel), contacts touching no semiconductor, shorts.
-- **Mesh and cost**: node count and memory; **sweep**: terminal, range and steps.
+- **Mesh and cost**: node count and memory; **sweep**: terminal, range and steps. A region or
+  contact with a round or slanted outline (a corner radius, a tapered side, a round wire) on the
+  rectangular mesh: `mesh.staircase` (⚠; 0.3.2) names them and the mesh step over each outline,
+  since every edge becomes a staircase of mesh cells (the triangular mesh, `mesh: "tri"`,
+  follows it; `facts.staircase` lists them).
 
 Levels: ✖ error (cannot run, or meaningless), ⚠ warning (likely a wrong or misleading
 result), ℹ note, ✔ passed. The same check is in the program: Analysis → Check the device's
@@ -341,6 +346,15 @@ their theory comparison and caveats, and never changes the program's source.
   `Rneg_ohm_cm2`) and `metrics.extras.reverse` (the current density at the most negative point).
   Templates: `Esaki tunnel diode (Ge)`, `Tunnel FET (Si, double gate)`, `GAA nanosheet stack
   (3 sheets)`, `GAA nanowire stack (3 wires)`.
+- `light DEVICE --out light.png --json` (see the table): the Light view without the window.
+  `Transient: photodiode light pulse (BPW34 class)`: `transient` gives `Iph`, `tr_ph`, `tf_ph`,
+  `Qph` and `coll` (41.4 uA, 1.5 / 1.5 ns, 98.4 % at -5 V); a light pulse limits the time step
+  to a hundredth of the pulse and half its shortest edge unless `transient.dtmax` (s) is set, and
+  a time level far outside the step's own extrapolation is solved again with a shorter step.
+- `check` warns `mesh.staircase` for curved or slanted outlines on the rectangular mesh (every
+  template with one uses the triangular mesh). The halo grid now has the NMOS at V_D 0.05 and
+  1.2 V with and without the halo (20 cells): the linear V_th rises as the gate shortens (the
+  reverse short-channel effect), the saturation V_th peaks at 45 nm where DIBL takes over.
 
 ## For developers
 

@@ -3467,6 +3467,84 @@ def s46_memory_cells():
     check(46, "... read SNM (mV): the read bump of the pass gate", S["snm_read"][0] * 1e3, 209.2, 0.08, "rel")
     check(46, "... write margin (V)", S["wm"], 0.175, 0.03, "abs")
 
+def s47_halo_mesh_light():
+    print("47. 0.3.2: the halo grid's V_th and DIBL against the gate length (reverse short-channel effect, then "
+          "roll-off) and its mesh independence; curved outlines only on the triangular mesh; the Light view's "
+          "Beer-Lambert numbers; the photodiode light-pulse template; the transient's false-level guard")
+    # (1) the bundled halo grid: the constant-current V_th (100 nA W/L) of the linear and the saturation curves
+    p = os.path.join(M.CMP_EXAMPLES, "halo_vth_rolloff_65nm.json"); cmp = M.cmp_load(p)
+    fold = os.path.join(M.CMP_EXAMPLES, cmp["bundled"])
+    data = {k: M.cmp_load_cell(M.cmp_cell_path(fold, c)) for k, c in cmp["cells"].items()}
+    ro = M.halo_rolloff(cmp, data); h, n = ro["halo"], ro["nohalo"]
+    check(47, "halo: the linear V_th RISES as the gate shortens, 130 -> 30 nm (V; reverse short-channel effect)",
+          h["lin"][0] - h["lin"][-1], 0.10, 0.20, "range")
+    check(47, "halo: the saturation V_th peaks at 45 nm (V above the 30 nm one: DIBL wins below)",
+          h["sat"][1] - h["sat"][0], 0.01, 0.06, "range")
+    check(47, "halo: DIBL at 30 nm (mV/V)", h["dibl"][0], 80., 140., "range")
+    check(47, "halo: DIBL at 130 nm (mV/V)", h["dibl"][-1], 10., 35., "range")
+    check(47, "no halo: the linear V_th FALLS as the gate shortens, 130 -> 30 nm (V)", n["lin"][-1] - n["lin"][0],
+          0.10, 0.25, "range")
+    # (2) a fresh solve of one cell against the bundled one, and the same device on the triangular mesh
+    t0 = time.time()
+    cell = cmp["cells"][M.cmp_key(1, 1)]                                 # halo, V_D 1.2 V, L 45 nm
+    d = M.cmp_run_cell(copy.deepcopy(cell))
+    v_new = M.halo_rolloff(cmp, dict(data, **{M.cmp_key(1, 1): d}))["halo"]["sat"][1]
+    check(47, "halo L 45 nm, V_D 1.2 V: a fresh solve against the bundled V_th (V)", v_new, h["sat"][1], 0.003, "abs",
+          f"[{time.time() - t0:.0f} s]")
+
+    def vth_lin(t):
+        M.setup_device(t, models=t["models"]); cons = t["cons"]; v = [0., 0.05, -0.6, 0.]
+        M.run_point(cons, [], None, v); R = M.run_sweep(cons, [2], -0.6, 1.2, 37, vapp=v, refine=False)
+        I = np.abs(np.asarray(R["I"])[:, 1])
+        return M.vth_constant_current(np.asarray(R["V"]), I, 1e-7 * t["Lz"] / 45.)
+    t0 = time.time(); a = vth_lin(M._mos65("n", halo=True, L=45., vd=0.05))
+    tt = M._mos65("n", halo=True, L=45., vd=0.05); tt["mesh"] = "tri"; b = vth_lin(tt)
+    check(47, "halo L 45 nm: linear V_th on the rectangular mesh vs the triangular one (V)", a, b, 0.01, "abs",
+          f"[{time.time() - t0:.0f} s]")
+    # (3) curved outlines: none of the templates leaves one on the rectangular mesh; the check finds them there
+    bad = []
+    for nm, fn in M.TEMPLATES.items():
+        try:
+            if M.curved_on_rect(fn()): bad.append(nm)
+        except Exception:
+            pass
+    check(47, "templates with a curved or slanted outline on the rectangular mesh", len(bad), 0, 0, "abs",
+          ", ".join(bad))
+    tg = M.TEMPLATES["GAA nanowire FET (round)"](); tg["mesh"] = "rect"
+    check(47, "the round GAA nanowire moved to the rectangular mesh: outlines reported", len(M.curved_on_rect(tg)), 3,
+          99, "range")
+    # (4) the Light view: Beer-Lambert in the all-Si BPW34 slice (850 nm)
+    tp = M.TEMPLATES["Transient: photodiode light pulse (BPW34 class)"]()
+    D = M.light_view_data(tp, tp["tran"]["light"]); a850 = 1. / D["pen"]["Si"]        # 1/nm
+    dz = D["depth"]; fr = np.asarray(D["frac"])
+    check(47, "Light view: absorbed fraction of the 32 um slice vs 1 - exp(-alpha d)", fr[-1],
+          1. - np.exp(-a850 * (dz[-1] - dz[0])), 0.01, "rel")
+    check(47, "... absorbed above the 1/alpha depth vs 1 - 1/e", float(np.interp(D["pen"]["Si"], dz, fr)),
+          1. - np.exp(-1.), 0.02, "rel")
+    check(47, "... the photocurrent if every pair is collected (A/W at 850 nm) vs the EQE bound q lambda / hc x 0.819",
+          D["est"]["Jmade"] / (D["P_in"] * 1e-4), 0.85e-6 / 1.23984e-6 * fr[-1], 0.01, "rel")
+    check(47, "... the step limit of a light pulse with 0.1 ns edges (s)", M.light_dtmax(tp["tran"]["light"]), 5e-11,
+          1e-6, "rel")
+    # (5) the light-pulse template: the photocurrent follows the pulse in the holes' transit time
+    t0 = time.time()
+    dv = M.template_device_json("pd", tp); tt_, solver, mdl, T, graded = M.device_from_json(dv)
+    s = M.tr_settings(dv["transient"]); M.setup_device(tt_, solver=solver, models=mdl, T=T, graded=graded)
+    M.api_resolve()
+    R = M.run_transient_dev(tt_["cons"], s, (tt_["Lx"], tt_["Ly"], tt_["Lz"]), dv.get("power"), nsnap=0)
+    mt = R["metrics"]
+    check(47, "photodiode pulse: I_ph (uA) as the description (0.55 A/W)", abs(mt["Iph"]) * 1e6, 41.4, 0.03, "rel",
+          f"[{time.time() - t0:.0f} s, {R['stats']['steps']} steps]")
+    check(47, "... 10-90 % rise (ns): the holes' transit across the depleted 30 um", mt["tr_ph"] * 1e9, 1.0, 2.5, "range")
+    check(47, "... collected / made", mt["coll"], 0.97, 1.005, "range")
+    It = np.abs(np.asarray(R["I"])[:, 0]) * float(R.get("m", 1.))       # (per cell -> die)
+    check(47, "... no current above the flat-top photocurrent (no false spike)", float(It.max() / abs(mt["Iph"])),
+          0.99, 1.02, "range")
+    # (6) the false-level guard
+    check(47, "transient guard: a level 3x its local scale away from the extrapolation is thrown away",
+          float(M.tr_false_level([0.] * 8 + [3.])), 1., 0., "abs")
+    check(47, "... a level without an estimate (-1) or within it (0.5) is kept",
+          float(M.tr_false_level([0.] * 8 + [-1.]) or M.tr_false_level([0.] * 8 + [0.5])), 0., 0., "abs")
+
 SECTIONS = {1: s1_equilibrium, 2: s2_reverse, 3: s3_forward, 4: s4_sic_blocking, 5: s5_hetero,
             6: s6_mos, 7: s7_nmos, 8: s8_bjt, 9: s9_templates, 10: s10_cmos_finfet,
             11: s11_tunnelling, 12: s12_mlda_lombardi, 13: s13_prism_mesh, 14: s14_metal_contacts,
@@ -3478,7 +3556,7 @@ SECTIONS = {1: s1_equilibrium, 2: s2_reverse, 3: s3_forward, 4: s4_sic_blocking,
             32: s32_tune_calibrate, 33: s33_btbt, 34: s34_light, 35: s35_weighted_currents,
             36: s36_trap_dynamics, 37: s37_current_drive, 38: s38_small_signal_ac, 39: s39_fermi_dirac, 40: s40_self_heating,
             41: s41_final_round, 42: s42_fields_implants, 43: s43_strain_hot_65nm,
-            44: s44_recovery_contacts_fd_trace, 45: s45_btbt_gaa, 46: s46_memory_cells}
+            44: s44_recovery_contacts_fd_trace, 45: s45_btbt_gaa, 46: s46_memory_cells, 47: s47_halo_mesh_light}
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -3488,7 +3566,7 @@ if __name__ == "__main__":
                     help="only the first checks of every section (a smoke test of the physics, a few minutes)")
     a = ap.parse_args()
     QUICK = 2 if a.quick else 0
-    sel = [int(s) for s in a.only.split(",") if s.strip()] or [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46] + ([9] if a.templates else [])
+    sel = [int(s) for s in a.only.split(",") if s.strip()] or [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47] + ([9] if a.templates else [])
     T0 = time.time(); times = []
     for s in sel:
         t = time.time()

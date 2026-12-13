@@ -44,6 +44,44 @@ What was planned for 0.3.3 is in this release too (the roadmap now ends at 0.3.4
   x 5 nm sheets, L_g 12 nm, inner spacers, 104 µA per stack at 0.7 V, SS 80
   mV/dec) and `GAA nanowire stack (3 wires)` (three 8 nm wires, 38 µA, SS 77
   mV/dec), A/B twins at the same pitch, full 3-D on the prism mesh.
+- Loading a template sets the Solver page and the sweep options back to the
+  defaults every template is made and checked with (300 K, the iteration
+  limits and tolerances, the automatic solver, C-V, mesh refinement, continue
+  from the previous solution) and the Results log lists what it changed: a
+  temperature, the Gummel solver or C-V left from the device before could
+  stop a template from converging. Every template's bias point was run one
+  after another in one session over such leftovers: all 110 converge.
+  `tests/template_cycle.py` does this on any computer (`--sweep` runs what
+  F6 runs, `--reverse` the menu backwards).
+- Curved or slanted outlines (a corner radius, a tapered side, a round wire)
+  on the rectangular mesh become staircases of mesh cells: the Results log
+  says so when such a device opens or its mesh is switched to rectangular,
+  and the agent's check warns (`mesh.staircase`, with the mesh step over each
+  outline). All 8 templates with such outlines already use the triangular
+  mesh.
+- Halo V_th roll-off grid: the 65 nm NMOS at L = 30-130 nm with and without
+  the halo, now each at V_D = 0.05 and 1.2 V (20 cells, results included),
+  and a `V_th and DIBL vs L` view (constant-current V_th at 100 nA·W/L). With
+  the halo the linear V_th rises from 0.25 V at 130 nm to 0.39 V at 30 nm as
+  the gate shortens - the reverse short-channel effect the halo is there for,
+  not a mesh effect (the rectangular and triangular meshes agree within 6
+  mV); at V_D = 1.2 V it peaks at 45 nm (0.29 V) and falls at 30 nm, where
+  DIBL (108 mV/V) wins. Without the halo V_th falls all the way.
+- Light view (*Analysis → Light: where it enters and what it makes…*, the
+  Solver page's `Show the light…`, `semiagent.py light`): the section along
+  the light with the incoming, shaded and reflected light, the generation it
+  makes, the 1/α depth, the generation and absorbed share against depth, and
+  the transient's light pulse; the absorbed fraction and the most a full
+  collection could give (A/W).
+- Template `Transient: photodiode light pulse (BPW34 class)`: a 20 ns pulse
+  of 850 nm light into the BPW34-class PIN at −5 V gives 41.4 µA, 1.5 ns rise
+  and fall, 98.4 % collected; at −1 V (A/B) 36.5 µA, 7.0 / 11.8 ns, 94 %.
+- Transient: a `max step` field (the Transient page, `transient.dtmax`); a
+  light pulse limits the step to a hundredth of the pulse and half its
+  shortest edge unless it is set; a time level far from the step's own
+  extrapolation (more than its local error scale; a false Newton solution
+  on a step much shorter than the history) is solved again with a shorter
+  step.
 
 - Soft-recovery diode in circuit netlists: `Dname a k model=lm tau= tm= [is= n= cj=]`
   (Lauritzen and Ma 1991). The stored charge is split into q_E and q_M with an
@@ -53,7 +91,7 @@ What was planned for 0.3.3 is in this release too (the roadmap now ends at 0.3.4
   `lm_tm`; `main.lm_fit` from I_F, di/dt, I_RM and the tail's decay), shown in
   the Results log and in the agent's assessment (`compact.lm`). A netlist with
   diodes and no device ports finds its operating point.
-- Templates (109 now, with the ones above): `Transient: PiN recovery, snappy (40 um drift)` (I_RM
+- Templates (110 now, with the ones above): `Transient: PiN recovery, snappy (40 um drift)` (I_RM
   −22 A, softness 0.68, fitted τ 391 ns, T_M 43 ns) and `... soft (100 um
   drift)` (softness 2.6) as A/B twins; `Circuit: double-pulse test, Si power
   MOSFET, soft-recovery diode` (E_on 7.05 µJ and a 34.7 A peak against 7.53 µJ
@@ -112,9 +150,16 @@ What was planned for 0.3.3 is in this release too (the roadmap now ends at 0.3.4
   tunnel FET's swing and current, the GAA stacks' currents) and 46 (15
   checks: Tsu-Esaki/WKB against Fowler-Nordheim, the floating gate's V_th
   against its coupling relation, the window, the ISPP slope, retention, the
-  TANOS window, the SRAM margins): 477 checks, 586 with the 109 templates.
-  check_release.py runs sections 27 and 40-46; test_agent.py section 19;
-  a GUI smoke step for the memory window.
+  TANOS window, the SRAM margins).
+- validate.py: section 47 (19 checks: the halo grid's V_th and DIBL against
+  the gate length, a fresh solve against the bundled cell, rectangular
+  against triangular mesh, no curved outline on a rectangular-mesh template,
+  the Light view against Beer-Lambert, the photodiode light-pulse template,
+  the transient's false-level guard): 496 checks, 606 with the 110
+  templates. check_release.py runs sections 27 and 40-47 and every
+  template's Run in one session; test_agent.py sections 19 and 20; GUI smoke
+  steps for the memory window and for the template reset, the staircase
+  note, the Light window, the light pulse and the halo view.
 
 ## 0.3.1 (2026-12-09) - plots you can zoom; fields on planes and along paths; process implants, strain and hot carriers; 65 nm planar CMOS
 

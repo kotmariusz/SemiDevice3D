@@ -679,11 +679,49 @@ def t_032b():
     ok = len(tb) >= 2 and all(M.TEMPLATES[k]()["models"] & M.M_BTBNL for k in tb)
     check("tunnel diode and TFET templates with non-local band-to-band tunnelling", ok, ", ".join(tb))
 
+
+def t_032c():
+    section("20. Curved outlines and the mesh, the Light view, the light-pulse template, the halo grid (0.3.2)")
+    exe = [sys.executable, os.path.join(HERE, "semiagent.py")]
+    t = M.TEMPLATES["GAA nanowire FET (round)"](); js = M.template_device_json("gaa", t); js["mesh"]["type"] = "rect"
+    f = os.path.join(TMP, "gaa_rect.json")
+    with open(f, "w", encoding="utf-8") as fh: json.dump(M._jsonable(js), fh)
+    r = subprocess.run(exe + ["check", f, "--json"], capture_output=True, text=True, encoding="utf-8")
+    try: codes = [i["code"] for i in json.loads(r.stdout)["findings"]]
+    except Exception as e: codes = [str(e)]
+    r2 = subprocess.run(exe + ["check", "GAA nanowire FET (round)", "--json"], capture_output=True, text=True,
+                        encoding="utf-8")
+    try: codes2 = [i["code"] for i in json.loads(r2.stdout)["findings"]]
+    except Exception as e: codes2 = [str(e)]
+    check("check: the round nanowire on the rectangular mesh is warned about (staircase), on its own "
+          "triangular mesh it is not", "mesh.staircase" in codes and "mesh.staircase" not in codes2,
+          f"{codes[:6]} / {codes2[:6]}")
+    png = os.path.join(TMP, "light.png")
+    r = subprocess.run(exe + ["light", "RW: Si PIN photodiode (BPW34)", "--out", png, "--json"], capture_output=True,
+                       text=True, encoding="utf-8")
+    try:
+        js = json.loads(r.stdout)
+        ok = (os.path.isfile(png) and abs(js["absorbed_fraction"] - 0.819) < 0.005
+              and abs(js["responsivity_max_A_W"] - 0.561) < 0.005 and abs(js["one_over_alpha_um"]["Si"] - 18.7) < 0.2)
+    except Exception as e:
+        ok = False; js = {"error": str(e)}
+    check("light: the BPW34's 850 nm light - 81.9 % absorbed in 32 um, at most 0.561 A/W, 1/alpha 18.7 um, the "
+          "Light view saved", ok, str({k: js.get(k) for k in ("absorbed_fraction", "responsivity_max_A_W", "error")}))
+    nm = "Transient: photodiode light pulse (BPW34 class)"
+    tp = M.TEMPLATES[nm]()
+    ok = (tp.get("run") == "transient" and (tp["tran"].get("light") or {}).get("kind") == "pulse"
+          and nm in M.TEMPLATE_VARIANTS and any(nm in ns for _, ns in M.template_groups()))
+    check("a light-pulse template (transient, light pulse, an A/B variant, in the time-domain menu)", ok, nm)
+    cmp = M.halo_comparison()
+    check("the halo grid: four rows (halo / no halo at V_D 0.05 and 1.2 V) of five gate lengths, the gate from -0.6 V",
+          len(cmp["rows"]) == 4 and len(cmp["cells"]) == 20
+          and all(c["device"]["sweep"]["Vs"] == -0.6 for c in cmp["cells"].values()), str(cmp["rows"]))
+
 if __name__ == "__main__":
     t0 = time.time()
     try:
         for fn in (t_materials, t_mobility, t_breakdown, t_templates, t_families, t_pn_physics, t_derive, t_grid,
-                   t_waveform, t_transient, t_cli, t_029, t_0210, t_ac, t_fd, t_selfheat, t_031, t_032, t_032b):
+                   t_waveform, t_transient, t_cli, t_029, t_0210, t_ac, t_fd, t_selfheat, t_031, t_032, t_032b, t_032c):
             fn()
     finally:
         shutil.rmtree(TMP, ignore_errors=True)

@@ -343,6 +343,23 @@ def _light(r):
     a.nb.select(a.tb); r.pump(0.5)
 
 
+@shot("light_view", size=(1200, 780), window="lv")
+def _light_view(r):
+    a = r.app
+    r.load("Transient: photodiode light pulse (BPW34 class)")
+    a._light_win(); r.pump(0.5)
+    a._lv_top.geometry("1200x780+0+0"); r.pump(0.5)
+    a._light_draw(); r.pump(1.0)
+
+
+@shot("halo_rolloff", size=(1600, 1000), window="cmp")
+def _halo(r):
+    a = r.app
+    a._cmp_win(); r.pump(0.5)
+    a._cmp_top.geometry("1600x1000+0+0"); r.pump(0.3)
+    a._cmp_halo_open(); r.pump(1.5)
+
+
 # ── plots alone, as File → Export visible plot (and the Compare window's PNG…) save them ──
 def export(fig, redraw, size_in, dpi):
     """Redraw a plot at a set size; main() saves it at this dpi."""
@@ -414,7 +431,7 @@ def main(argv=None):
                 fig.savefig(os.path.join(a.out, n + ".png"), dpi=dpi, facecolor=M.C["bg"])
             else:
                 r.pump(1.0)
-                w = r.app._cmp_top if window == "cmp" else r.app
+                w = {"cmp": getattr(r.app, "_cmp_top", None), "lv": getattr(r.app, "_lv_top", None)}.get(window) or r.app
                 r.grab(w, os.path.join(a.out, n + ".png"), size)
             print(f"{n}: {time.time() - t0:.0f} s" + (f"  (messages: {r.errors[:2]})" if r.errors else ""), flush=True)
         except Exception:
@@ -422,7 +439,7 @@ def main(argv=None):
             print(f"{n}: FAILED\n{traceback.format_exc()}", flush=True)
         finally:
             r.app._ptab_clear()
-            for t in ("_cmp_top", "_ab_top", "_pin_top"):
+            for t in ("_cmp_top", "_ab_top", "_pin_top", "_lv_top"):
                 top = getattr(r.app, t, None)
                 try:
                     if top is not None and top.winfo_exists():

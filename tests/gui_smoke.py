@@ -731,7 +731,7 @@ try:
         assert app._strain_set() == dict(on=True, typed=[-0.5, 0., 0.]), app._strain_set()
         app.strain_mode.set("computed"); pump(0.1)
         app._cmp_halo_open(); pump(2.0)
-        assert app._cmp.get("title") == M.HALO_CMP_TITLE and len(app._cmp_data) == 10, len(app._cmp_data)
+        assert app._cmp.get("title") == M.HALO_CMP_TITLE and len(app._cmp_data) == 20, len(app._cmp_data)
         app._cmp_top.destroy(); pump(0.3)
     step("0.3.1 65 nm CMOS: implants, layers and SiGe, the stress in the slicer, typed stress, the halo grid", cmos65)
 
@@ -781,6 +781,31 @@ try:
         assert "N" in app._mem_vars, "the SRAM window"
         app._mem_top.destroy(); pump(0.2)
     step("0.3.2 memory cells: floating-gate program/erase window, retention, a stored charge; the SRAM window", mem032)
+
+    def light032():                      # 0.3.2: template reset, staircase note, Light view, light pulse, halo roll-off
+        app.T.set(350.); app.dc_method.set("gummel"); app.iv_cap.set(True); app.amr_on.set(True); app.max_g.set(50)
+        app._load("PN Diode"); pump(0.3)
+        assert (app.T.get(), app.dc_method.get(), app.iv_cap.get(), app.amr_on.get(), app.max_g.get()) == \
+            (300., "auto", False, False, 500), "a template sets the solver page back to the defaults"
+        log = app.res_log.get("1.0", "end"); assert "back to the template defaults" in log and "T (K) 350" in log, log[-400:]
+        app._load("GAA nanowire FET (round)"); pump(0.3); app.mesh_type.set("rect"); app._mesh_changed(); pump(0.3)
+        assert "staircases of mesh cells" in app.res_log.get("1.0", "end"), "the staircase note"
+        app._load("Transient: photodiode light pulse (BPW34 class)"); pump(0.4)
+        assert app.run_mode.get() == "transient" and app.tr_lp.get() and abs(app.tr_dtmax.get() - 5e-11) < 1e-15
+        app._light_win(); pump(0.8)
+        assert len(app._lv_fig.axes) >= 3 and "A/W" in app._lv_lbl.cget("text"), app._lv_lbl.cget("text")
+        app._lv_top.destroy(); pump(0.2)
+        app._sweep(); wait(600)
+        assert "Transient done" in app.sv.get(), app.sv.get()
+        mt = app.trd["R"]["metrics"]
+        assert 38e-6 < abs(mt.get("Iph", 0.)) < 45e-6 and mt.get("tr_ph", 1.) < 3e-9 and 0.95 < mt.get("coll", 0.) < 1.01, mt
+        app._cmp_halo_open(); pump(2.0)
+        assert app.cmp_view.get() == "rolloff", app.cmp_view.get()
+        ro = M.halo_rolloff(app._cmp, app._cmp_data)
+        h = ro["halo"]; assert h["lin"][0] > h["lin"][-1] and h["sat"][0] < h["sat"][1], h       # RSCE, then roll-off
+        app._cmp_top.destroy(); pump(0.3)
+    step("0.3.2 templates reset the solver page; staircase note; the Light view; a photodiode light pulse; "
+         "the halo grid's V_th and DIBL against L", light032)
 
     def buttons():
         b = app.b_run   # a toolbar button: disabled while busy, invokable when idle
