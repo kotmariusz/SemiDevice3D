@@ -200,6 +200,9 @@ typedef struct {
     int    k0,k1;                 /* third index range, box contacts only     */
     double V,phi_m;
     double tox, qox;              /* gate oxide thickness (m), fixed charge (C/m^2) */
+    double npoly; int ptype;      /* 0.3.3: a face gate of doped poly-Si (doping m^-3, type
+                                     +1 n+ / -1 p+; npoly 0 = a metal): its own depletion
+                                     or accumulation is in series with the oxide (rob_q) */
     double Vprev;                 /* terminal voltage of the last solution    */
     double I, A;                  /* terminal current (A, into device), area (m^2) */
     double In, Iflr;              /* electron component; resolution floor (A) */
@@ -334,6 +337,11 @@ typedef struct {
                                      current at the last accepted Gummel iterate (A) */
     double cont_atol_f;                     /* factor on CONT_ATOL (lowered when a metal-contact current stalls) */
     int    nthreads;
+    double ii_lam[2];             /* 0.3.3: non-local impact ionisation - the energy-relaxation
+                                     length (m) of electrons, holes (0: local); tensor mesh */
+    double *iinl;                 /* its work space (12 N): per carrier the driving field along
+                                     the motion, the relaxed field, the local weight, |J|, the
+                                     direction of motion (3)  - see ii_relax */
     int    caxis;                 /* the c-axis of hexagonal materials (mobility
                                      anisotropy): 0 x, 1 y (default: the wafer
                                      normal of a vertical device), 2 z, -1 off */
@@ -1263,6 +1271,7 @@ static void free_dev(Dev *d){
     free(d->xs); free(d->ys); free(d->zs); free(d->Lx); free(d->Ly); free(d->Lz);
     free(d->mat_idx); free(d->kind); free(d->con_mask); free(d->gate_mask);
     free(d->rob_k); free(d->rob_A); free(d->rob_c);
+    free(d->iinl); d->iinl=NULL;
     tun_free(d);
     te_free(d);
     traps_free(d,1);
@@ -3091,6 +3100,51 @@ static void terminal_flux_g(Dev *d, double *I, double *S);
 static void upd_J_g(Dev *d);
 static void region_shift_g(Dev *d, const double *dV);
 static void ii_update(Dev *d);
+static int ii_nl_on(const Dev *d);
+static inline double ii_feff(const Dev *d, size_t k, int c, double Fs_now, double *w);
+
+/* 0.3.3: the charge (C/m^2) on a face (Robin) gate per area of the surface,
+   q = C_ox (V_G' - psi) for a metal gate, and dq/dV with V = V_G' - psi.  A
+   poly-Si gate (npoly > 0) adds its own band bending psi_p in series with the
+   oxide (poly depletion): V = q / C_ox + psi_p, from the poly's 1-D Poisson
+   equation with its majority carriers (Boltzmann; no inversion of the poly):
+       q = s Q0 g(u),  psi_p = s u VT,  g(u) = sign(u) sqrt(e^-u + u - 1),
+       Q0 = sqrt(2 q eps_Si N VT),  s = +1 n+ poly, -1 p+ poly,
+   u > 0 depletes the poly (an n+ gate above its channel in inversion).  The
+   capacitance dq/dV = 1 / (1/C_ox + VT / (Q0 g'(u))) is the oxide's in series
+   with the poly's depletion layer.  psip: psi_p (V), may be NULL. */
+static double polyg(double u, double *dg){
+    if(fabs(u)<1e-5){
+        const double S=1.-u/3.+u*u/12., r=sqrt(S);
+        *dg=(r+u*(-1./3.+u/6.)/(2.*r))/1.4142135623730951;
+        return u*r/1.4142135623730951;
+    }
+    const double w=expm1(-u)+u, g = (u>0. ? 1. : -1.)*sqrt(w>0.?w:0.);
+    *dg = g!=0. ? -expm1(-u)/(2.*g) : 1./1.4142135623730951;
+    return g;
+}
+static double rob_q(const Con *cn, double Cox, double V, double VT, double *dq, double *psip){
+    if(!(cn->npoly>0.)){ *dq=Cox; if(psip) *psip=0.; return Cox*V; }
+    const double s = cn->ptype<0 ? -1. : 1., x=s*V;
+    const double Q0=sqrt(2.*Q*11.7*EPS0*cn->npoly*VT), a=Q0/Cox;
+    double lo, hi, u;
+    if(x>=0.){ lo=0.; hi=x/VT+1.; const double t=(-a+sqrt(a*a+4.*VT*x))/(2.*VT); u=t*t; }
+    else { const double b=1.+fabs(x)/a; hi=0.; lo=-2.*log(1.4142135623730951*b)-2.; u=-2.*log(b>1.?b:1.); }
+    if(!(u>lo && u<hi)) u=0.5*(lo+hi);
+    double g=0., dg=1./1.4142135623730951;
+    for(int it=0;it<100;it++){
+        g=polyg(u,&dg);
+        const double h=a*g+u*VT-x, dh=a*dg+VT;
+        if(h>0.) hi=u; else lo=u;
+        double un=u-h/dh;
+        if(!(un>lo && un<hi)) un=0.5*(lo+hi);
+        const double du=un-u; u=un;
+        if(fabs(du)<=1e-13*(1.+fabs(u)) || hi-lo<1e-14*(1.+fabs(u))){ g=polyg(u,&dg); break; }
+    }
+    *dq=1./(1./Cox+VT/(Q0*(dg>1e-300?dg:1e-300)));
+    if(psip) *psip=s*u*VT;
+    return s*Q0*g;
+}
 
 static double poisson_eval(Dev *d, const double *phi, const double *Vapp,
                            int build, double *F){
@@ -3143,9 +3197,11 @@ static double poisson_eval(Dev *d, const double *phi, const double *Vapp,
         size_t k=d->rob_k[r]; int c=d->rob_c[r]; const Con *cn=&d->cons[c];
         double Cox=EPS_OX/(cn->tox>0.?cn->tox:10e-9);
         double pm = cn->phi_m>0. ? cn->phi_m : d->Cref;
-        double VG = Vapp[c]+d->Cref-pm;
-        F[k]+=d->rob_A[r]*(Cox*(VG-phi[k])+cn->qox);
-        if(build){ A->c[k]+=Cox*d->rob_A[r]; d->sc[k]=A->c[k]; }
+        double VG = Vapp[c]+d->Cref-pm, dq;
+        double qg = cn->npoly>0. ? rob_q(cn,Cox,VG-phi[k],MK(d,k)->VT,&dq,NULL) : Cox*(VG-phi[k]);
+        if(!(cn->npoly>0.)) dq=Cox;
+        F[k]+=d->rob_A[r]*(qg+cn->qox);
+        if(build){ A->c[k]+=dq*d->rob_A[r]; d->sc[k]=A->c[k]; }
     }
     double ss=0.;
     #pragma omp parallel for reduction(+:ss) schedule(static) if(N>PAR_MIN)
@@ -3805,11 +3861,11 @@ static double tun_int(const TPath *P, double E0, double EF, double kT, int hole)
 /* potentials along a stack (semiconductor half cell first, if any) between a
    node at psik and a metal at voltage Vg with work function pm */
 static void tun_stack(const Dev *d, TPath *P, int nl, const int *mi, const double *t,
-                      double psik, double Vg, double pm){
+                      double psik, double Vg, double pm, double dpsim){
     P->nl=nl; double R=0.;
     for(int i=0;i<nl;i++){ P->m[i]=&d->mats[mi[i]]; P->t[i]=t[i]; R+=t[i]/(P->m[i]->eps_r*EPS0); }
     if(!(pm>0.)) pm=d->Cref;
-    double psim=Vg+d->Cref-pm, ps=psik;
+    double psim=Vg+d->Cref-pm-dpsim, ps=psik;          /* (dpsim: a poly gate's own band bending) */
     P->D = R>0. ? (psim-psik)/R : 0.;
     P->psis=psik;
     for(int i=0;i<nl;i++){
@@ -3831,7 +3887,12 @@ static void tun_flux(const Mat *ms, const TPath *P, double Ecp, double Evp, doub
 static void tun_path(Dev *d, int p, const double *Va){
     size_t k=d->tp_k[p]; int c=d->tp_c[p];
     const Mat *ms=MK(d,k); double VT=ms->VT, A=d->tp_A[p];
-    TPath P; tun_stack(d,&P,d->tp_nl[p],d->tp_m+p*TUN_MAXL,d->tp_t+p*TUN_MAXL,d->phi[k],Va[c],d->cons[c].phi_m);
+    double dps=0.; const Con *cg=&d->cons[c];
+    if(cg->npoly>0. && cg->bc==2 && cg->face<6 && d->kind[k]==K_SEMI){
+        double pm=cg->phi_m>0.?cg->phi_m:d->Cref, dq;
+        (void)rob_q(cg,EPS_OX/(cg->tox>0.?cg->tox:10e-9),(Va[c]+d->Cref-pm)-d->phi[k],VT,&dq,&dps);
+    }
+    TPath P; tun_stack(d,&P,d->tp_nl[p],d->tp_m+p*TUN_MAXL,d->tp_t+p*TUN_MAXL,d->phi[k],Va[c],d->cons[c].phi_m,dps);
     int q0=d->tp_c0[p], nq=d->tp_cn[p];
     double Fs=P.D/(ms->eps_r*EPS0);                  /* surface field, + = pushes electrons to the wall */
     double neff[2], wsum[2];
@@ -4319,7 +4380,7 @@ static int gummel(Dev *d, const double *Va, int maxit, double gtol, int last, in
        series are below tol_ii * Gs.  The continuity solves run tighter. */
     const int iion=(d->models&(256|1024|8192))!=0;       /* (band-to-band tunnelling is lagged the same way) */
     const double tol_ii=fmax(itol,1e-4);
-    double Gs_old=-1., dG_old=0., ii_rel=1., ii_best=1e300, Erem=0.;
+    double Gs_old=-1., dG_old=0., ii_rel=1., ii_best=1e300, Erem=0., Iabs_ii=0.;
     double brtol0=d->bicg_rtol;
     if(iion && d->bicg_rtol>1e-8) d->bicg_rtol=1e-8;
     d->ii_err=0.;
@@ -4361,6 +4422,10 @@ static int gummel(Dev *d, const double *Va, int maxit, double gtol, int last, in
                     if(rho>0.99) rho=0.99;
                     Erem = dG + dG*rho/(1.-rho);
                     iiok = dG<=tol_ii*Gs && Erem<=tol_ii*Gs;
+                    /* (non-local: a generation far below the terminal currents - a short channel
+                       below its ionisation onset - only has to settle against those currents; its
+                       relaxed fields keep a relative noise of ~1e-6 that a relative test chases) */
+                    if(!iiok && ii_nl_on(d) && Iabs_ii>0. && Q*fmax(dG,Erem)<=1e-2*tol_ii*Iabs_ii) iiok=1;
                     dG_old=dG;
                 }
                 ii_rel=Erem/Gs; Gs_old=Gs;
@@ -4373,6 +4438,7 @@ static int gummel(Dev *d, const double *Va, int maxit, double gtol, int last, in
         double t2=wtime(); d->t_cont+=t2-t1;
         dq=fmax(dn,dp);
         terminal_currents(d,I,S);
+        Iabs_ii=0.; for(int c=0;c<d->n_cons;c++) if(fabs(I[c])>Iabs_ii) Iabs_ii=fabs(I[c]);
         d->t_cur+=wtime()-t2;
         int icv=haveI, icl=haveI;               /* icl: stable to 1e-4 (metal-contact noise floor) */
         dIS=haveI ? 0. : 1.;
@@ -5386,8 +5452,11 @@ static double ii_node_d(const Dev *d, int i, int j, int l, double *dG){
         const double *Jc=J[c];
         const double jj=sqrt(Jc[0]*Jc[0]+Jc[1]*Jc[1]+Jc[2]*Jc[2]);
         if(!(jj>0.)) continue;
-        const double EJ=E[0]*Jc[0]+E[1]*Jc[1]+E[2]*Jc[2], F=fabs(EJ)/jj, sg = EJ>=0. ? 1. : -1.;
+        const double EJ=E[0]*Jc[0]+E[1]*Jc[1]+E[2]*Jc[2];
+        double F=fabs(EJ)/jj, sg = EJ>=0. ? 1. : -1., wnl=1.;
+        if(d->iinl && ii_nl_on(d) && d->ii_lam[c]>0.){ F=ii_feff(d,k,c,EJ/jj,&wnl); sg=1.; }   /* non-local */
         double dal, al=ii_alpha_d(m,F,c,&dal);
+        dal*=wnl;
         if(al==0.) continue;
         G+=al*jj;
         for(int q=0;q<21;q++){
@@ -5524,9 +5593,104 @@ static int btnl_paths(const Dev *d, const Mat *m, size_t k, const double X[3], c
     *G=Gs/M; *lo=dlo; *hi=dhi; *s1o=S1/nf; *s2o=S2/nf;
     return 1;
 }
+/* 0.3.3: non-local impact ionisation (tensor mesh).  Drift-diffusion knows
+   the field, not the carriers' energy: a carrier entering a high field needs
+   a distance to heat up, and keeps its energy for a while after leaving it.
+   The energy balance along the carrier's path, dw/ds = q F_s - (w - w0)/lam
+   (lam = v_sat tau_w, the energy-relaxation length), in terms of the field a
+   uniform field would need for the same energy, F_eff = (w - w0)/(q lam):
+       lam (u . grad) F_eff + F_eff = F_s,
+   with u the direction of the carrier's motion (electrons against J_n, holes
+   along J_p) and F_s = E . J / |J| the field along it (signed: a carrier
+   climbing a barrier cools).  alpha is then taken at F_eff.  In a uniform
+   field F_eff = F (long devices and the measured coefficients unchanged); a
+   field peak shorter than lam is felt only in part (lam F_eff <= the potential
+   drop).  Upwind differences along each axis, solved by Gauss-Seidel sweeps in
+   the eight index orders until the relaxed field settles.  The work space
+   d->iinl (12 N) holds per carrier c: F_s [c N], F_eff [(2+c) N], the weight
+   of the node's own F_s, W = 1 / (1 + lam sum |u_a| / h_a) [(4+c) N], |J|
+   [(6+c) N] and u [(8+3c) N...]. */
+static int ii_nl_on(const Dev *d){
+    return (d->models&256) && !d->unstr && (d->ii_lam[0]>0. || d->ii_lam[1]>0.);
+}
+static void ii_relax(Dev *d, int c){
+    const size_t N=NN(d); const int Nx=d->Nx, Ny=d->Ny, Nz=d->Nz;
+    double *Fs=d->iinl+(size_t)c*N, *Fe=d->iinl+(size_t)(2+c)*N, *W=d->iinl+(size_t)(4+c)*N;
+    const double *U=d->iinl+(size_t)(8+3*c)*N, lam=d->ii_lam[c];
+    if(!(lam>0.)){                                   /* local: |E . J| / |J| as before */
+        for(size_t k=0;k<N;k++){ Fe[k]=fabs(Fs[k]); W[k]=1.; }
+        return;
+    }
+    /* currents below 1e-12 of the largest are round-off: no direction, no history */
+    double *JJ=d->iinl+(size_t)(6+c)*N, jmax=0.;
+    for(size_t k=0;k<N;k++) if(d->kind[k]==K_SEMI && JJ[k]>jmax) jmax=JJ[k];
+    double fmax=0.;
+    #pragma omp parallel for reduction(max:fmax) schedule(static) if(N>PAR_MIN)
+    for(size_t k=0;k<N;k++){
+        if(d->kind[k]!=K_SEMI){ Fe[k]=0.; W[k]=1.; continue; }
+        if(!(JJ[k]>1e-12*jmax)){ Fe[k]=0.; W[k]=1.; continue; }
+        int i,j,l; unidx(d,k,&i,&j,&l);
+        double sw=0.;
+        for(int ax=0;ax<3;ax++){
+            const double ua=U[3*k+ax]; if(ua==0.) continue;
+            size_t kb; double h,ar;
+            if(nbr(d,i,j,l, ua>0. ? 2*ax : 2*ax+1,&kb,&h,&ar) && d->kind[kb]==K_SEMI) sw+=lam*fabs(ua)/h;
+            /* no semiconductor upstream (a surface, an insulator, the domain's edge): the
+               carriers enter cold - F_eff = 0 one spacing back (else a node at the oxide
+               would take the full vertical field of an inversion layer as its own) */
+            else if(nbr(d,i,j,l, ua>0. ? 2*ax+1 : 2*ax,&kb,&h,&ar)) sw+=lam*fabs(ua)/h;
+        }
+        W[k]=1./(1.+sw); Fe[k]= Fs[k]>0. ? Fs[k] : 0.;
+        if(Fe[k]>fmax) fmax=Fe[k];
+    }
+    if(!(fmax>0.)) return;
+    for(int sweep=0;sweep<96;sweep++){
+        const int si=sweep&1, sj=(sweep>>1)&1, sl=(sweep>>2)&1;
+        double dmax=0.;
+        for(int l0=0;l0<Nz;l0++){ const int l= sl ? Nz-1-l0 : l0;
+        for(int j0=0;j0<Ny;j0++){ const int j= sj ? Ny-1-j0 : j0;
+        for(int i0=0;i0<Nx;i0++){ const int i= si ? Nx-1-i0 : i0;
+            const size_t k=IDX(i,j,l,Nx,Ny);
+            if(d->kind[k]!=K_SEMI || W[k]>=1.) continue;
+            double acc=Fs[k];
+            for(int ax=0;ax<3;ax++){
+                const double ua=U[3*k+ax]; if(ua==0.) continue;
+                size_t kb; double h,ar;
+                if(nbr(d,i,j,l, ua>0. ? 2*ax : 2*ax+1,&kb,&h,&ar) && d->kind[kb]==K_SEMI) acc+=lam*fabs(ua)/h*Fe[kb];
+            }
+            double v=W[k]*acc; if(v<0.) v=0.;
+            const double dv=fabs(v-Fe[k]); if(dv>dmax) dmax=dv;
+            Fe[k]=v;
+        }}}
+        if(sweep>=7 && dmax<=1e-7*fmax) break;          /* (a loop in the flow settles geometrically) */
+    }
+}
+/* the relaxed field of node k for carrier c at a driving field Fs_now (linear
+   in the node's own F_s, the neighbours held), and dF_eff / dF_s */
+static inline double ii_feff(const Dev *d, size_t k, int c, double Fs_now, double *w){
+    const size_t N=NN(d);
+    const double Fs0=d->iinl[(size_t)c*N+k], Fe0=d->iinl[(size_t)(2+c)*N+k], W=d->iinl[(size_t)(4+c)*N+k];
+    const double v=Fe0+W*(Fs_now-Fs0);
+    *w = v>0. ? W : 0.;
+    return v>0. ? v : 0.;
+}
+void api3_set_ii_nonlocal(double lam_n, double lam_p){
+    gdev.ii_lam[0] = lam_n>0. ? lam_n : 0.; gdev.ii_lam[1] = lam_p>0. ? lam_p : 0.;
+    gdev.have_solution=0;
+}
+/* the relaxed field (V/m) of carrier c at each node after the last update (0: local model or none) */
+int api3_get_ii_feff(int c, double *out){
+    const Dev *d=&gdev; const size_t N=NN(d);
+    if(!d->iinl || c<0 || c>1 || !ii_nl_on(d)) return 0;
+    memcpy(out,d->iinl+(size_t)(2+c)*N,N*sizeof(double));
+    return 1;
+}
+
 static void ii_update(Dev *d){
     size_t N=NN(d);
     const int btnl=(d->models&8192)!=0, av=(d->models&256)!=0, bt=(d->models&1024)!=0 && !btnl;
+    int nl=ii_nl_on(d);
+    if(nl && !d->iinl){ d->iinl=calloc((size_t)14*N,sizeof(double)); if(!d->iinl) nl=0; }
     const double gs = d->gopt_on ? d->gopt_s : 0.;
     if(gs!=0.){                                        /* light: a fixed source, not lagged */
         double S=0.;
@@ -5574,7 +5738,17 @@ static void ii_update(Dev *d){
             vol=volume(d,i,j,l);
         }
         double G=0.;
-        if(av && m->ii_on) for(int c=0;c<2;c++){
+        if(nl){                                        /* non-local: the fields first, alpha after the relaxation */
+            for(int c=0;c<2;c++){
+                const double *J = c? Jp : Jn;
+                double jj=sqrt(J[0]*J[0]+J[1]*J[1]+J[2]*J[2]), *U=d->iinl+(size_t)(8+3*c)*N+3*k;
+                d->iinl[(size_t)(6+c)*N+k]=jj;
+                if(!(jj>0.)){ d->iinl[(size_t)c*N+k]=0.; U[0]=U[1]=U[2]=0.; continue; }
+                const double sg = c ? 1./jj : -1./jj;              /* electrons move against J_n */
+                d->iinl[(size_t)c*N+k]=(E[0]*J[0]+E[1]*J[1]+E[2]*J[2])/jj;
+                U[0]=sg*J[0]; U[1]=sg*J[1]; U[2]=sg*J[2];
+            }
+        } else if(av && m->ii_on) for(int c=0;c<2;c++){
             const double *J = c? Jp : Jn;
             double jj=sqrt(J[0]*J[0]+J[1]*J[1]+J[2]*J[2]);
             if(!(jj>0.)) continue;
@@ -5636,6 +5810,20 @@ static void ii_update(Dev *d){
                     Sbt+=fabs(R)*vol;
                 }
             }
+        }
+    }
+    if(nl){                                            /* relax, then alpha at the relaxed fields */
+        ii_relax(d,0); ii_relax(d,1);
+        #pragma omp parallel for schedule(static) if(N>PAR_MIN)
+        for(size_t k=0;k<N;k++){
+            if(d->kind[k]!=K_SEMI || car_fix(d,k)) continue;
+            const Mat *m=MK(d,k); if(!m->ii_on) continue;
+            double G=0.;
+            for(int c=0;c<2;c++){
+                const double jj=d->iinl[(size_t)(6+c)*N+k]; if(!(jj>0.)) continue;
+                G+=ii_alpha(m,d->iinl[(size_t)(2+c)*N+k],c)*jj;
+            }
+            if(G>0.){ int i,j,l; unidx(d,k,&i,&j,&l); d->gii[k]+=G/Q*volume(d,i,j,l); }
         }
     }
     d->btnl_sum=Sbt;
@@ -5957,6 +6145,13 @@ void api3_add_contact(int face,int i0,int i1,int j0,int j1,int bc,double V,doubl
     (void)api3_add_contact_ex(face,i0,i1,j0,j1,0,0,bc,V,pm,10e-9,0.);
 }
 void api3_clear_contacts(void){ gdev.n_cons=0; mark_changed(&gdev); }
+/* 0.3.3: a face gate of doped poly-Si - N (m^-3, 0 = a metal gate) of type +1 (n+) or -1 (p+):
+   poly depletion in series with the oxide (rob_q) */
+void api3_set_gate_poly(int cid,double N,int type){
+    if(cid<0 || cid>=gdev.n_cons) return;
+    gdev.cons[cid].npoly = N>0. ? N : 0.; gdev.cons[cid].ptype = type<0 ? -1 : 1;
+    mark_changed(&gdev);
+}
 /* contacts wired together outside the cell (0.3.2): cid belongs to the net whose first contact is net */
 void api3_set_contact_net(int cid,int net){
     if(cid>=0 && cid<gdev.n_cons) gdev.cons[cid].net = (net>=0 && net<gdev.n_cons) ? net : cid;
@@ -6047,7 +6242,7 @@ double api3_tun_eval(int smat,int nl,const int *mat,const double *t,double psi,
     for(int i=0;i<nl;i++) if(mat[i]<0||mat[i]>=d->n_mats) return 0.;
     mat_prepare(d);
     const Mat *ms=&d->mats[smat]; TPath P;
-    tun_stack(d,&P,nl,mat,t,psi,Vg,pm);
+    tun_stack(d,&P,nl,mat,t,psi,Vg,pm,0.);
     double Ec=-P.psis-ms->chi, Ev=Ec-ms->Eg;
     tun_flux(ms,&P,Ec,Ev,-phin-d->Cref,-phip-d->Cref,-Vg-d->Cref,F);
     if(out) for(int i=0;i<4;i++) out[i]=F[i];
@@ -6479,6 +6674,7 @@ int api3_terminal_charges(int nt, double *Qt){
         double Cox=EPS_OX/(cn->tox>0.?cn->tox:10e-9);
         double pm = cn->phi_m>0. ? cn->phi_m : d->Cref;
         double f=d->rob_A[r]*Cox*(d->phi[k]-(cn->V+d->Cref-pm));   /* out of the semiconductor */
+        if(cn->npoly>0.){ double dq; f=-d->rob_A[r]*rob_q(cn,Cox,(cn->V+d->Cref-pm)-d->phi[k],MK(d,k)->VT,&dq,NULL); }
         int t=g_qown[k], tg=(c>=0 && c<NC_MAX)? g_qct[c] : -1;
         if(t>=0 && t<nt) Qt[t]+=f;
         if(tg>=0 && tg<nt) Qt[tg]-=f;
@@ -6536,7 +6732,10 @@ static void contact_charges(Dev *d, double *Qc, double *Cab){
         const Con *cn=&d->cons[c];
         double Cox=EPS_OX/(cn->tox>0.?cn->tox:10e-9);
         double pm = cn->phi_m>0. ? cn->phi_m : d->Cref;
-        Qc[c]-=d->rob_A[r]*Cox*(d->phi[k]-(cn->V+d->Cref-pm)); Cab[c]+=d->rob_A[r]*Cox;
+        if(cn->npoly>0.){
+            double dq, qg=rob_q(cn,Cox,(cn->V+d->Cref-pm)-d->phi[k],MK(d,k)->VT,&dq,NULL);
+            Qc[c]+=d->rob_A[r]*qg; Cab[c]+=d->rob_A[r]*dq;
+        } else { Qc[c]-=d->rob_A[r]*Cox*(d->phi[k]-(cn->V+d->Cref-pm)); Cab[c]+=d->rob_A[r]*Cox; }
     }
     free(nb); free(cf); free(hh);
 }
@@ -7544,11 +7743,13 @@ static void nw_assemble_p(Dev *d, const double *Va, int np, const unsigned *pm, 
         size_t k=d->rob_k[r]; int c=d->rob_c[r]; const Con *cn=&d->cons[c];
         double Cox=EPS_OX/(cn->tox>0.?cn->tox:10e-9), A=d->rob_A[r];
         double pm = cn->phi_m>0. ? cn->phi_m : d->Cref, VG=Va[c]+d->Cref-pm;
-        F[3*k]-=A*(Cox*(VG-d->phi[k])+cn->qox); JB(k,0,0,0)+=A*Cox;
+        double Ce=Cox, qg;
+        if(cn->npoly>0.) qg=rob_q(cn,Cox,VG-d->phi[k],MK(d,k)->VT,&Ce,NULL); else qg=Cox*(VG-d->phi[k]);
+        F[3*k]-=A*(qg+cn->qox); JB(k,0,0,0)+=A*Ce;
         int pj=pc[c+1];
         if(drv && pj>=0){
-            nw_bvp(pj)[3*k]-=A*Cox;                          /* the gate's own voltage */
-            nw_cvp(pj)[3*k]-=A*Cox*a0*idt; G[pj*np+pj]+=A*Cox*a0*idt;   /* its charge -A C_ox (psi - V_G') */
+            nw_bvp(pj)[3*k]-=A*Ce;                           /* the gate's own voltage */
+            nw_cvp(pj)[3*k]-=A*Ce*a0*idt; G[pj*np+pj]+=A*Ce*a0*idt;   /* its charge -A C_ox (psi - V_G') */
         }
     }
     if(!drv) return;
@@ -8804,6 +9005,8 @@ int api3_ac(int np, const int *pmask, int nf, const double *f, double *Y, double
             for(int r=0;r<d->n_rob;r++){                  /* face gates: Q -= A C_ox (psi_k - V_G') */
                 size_t k=d->rob_k[r]; int c=d->rob_c[r], jk=pc[c+1]; if(jk<0) continue;
                 const Con *cn=&d->cons[c]; double Cox=EPS_OX/(cn->tox>0.?cn->tox:10e-9), A=d->rob_A[r];
+                if(cn->npoly>0.){ double pm=cn->phi_m>0.?cn->phi_m:d->Cref;
+                    (void)rob_q(cn,Cox,(cn->V+d->Cref-pm)-d->phi[k],MK(d,k)->VT,&Cox,NULL); }
                 g_ac.qv[(size_t)jk*nu+3*k]-=A*Cox; g_ac.Gq[jk*np+jk]+=A*Cox;
             }
         }
@@ -9335,6 +9538,8 @@ double api3_ins_field_max(double *pos){
         double tox = cn->tox>0. ? cn->tox : 10e-9;
         double pm = cn->phi_m>0. ? cn->phi_m : d->Cref;
         double F=fabs(d->phi[k]-(cn->V+d->Cref-pm))/tox;
+        if(cn->npoly>0.){ double dq, Cox=EPS_OX/tox;
+            F=fabs(rob_q(cn,Cox,(cn->V+d->Cref-pm)-d->phi[k],MK(d,k)->VT,&dq,NULL))/EPS_OX; }
         if(F>best){ best=F; kbest=k; }
     }
     if(pos && kbest!=(size_t)-1){
