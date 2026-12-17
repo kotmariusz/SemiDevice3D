@@ -5,9 +5,12 @@
 Modern CMOS is shaped as much by the process as by the layout: implanted
 and annealed doping profiles, mechanical stress built in on purpose, and
 the damage that hot carriers do over years of use. This chapter covers the
-three models added in 0.3.1. They feed the core through quantities the
-earlier chapters already have: the doping $`N_D`$, $`N_A`$ of every node,
-the mobility and band edges, and interface traps.
+three models added in 0.3.1 and what 0.3.3 added to them: skewed implant
+profiles, boron that crosses the gate oxide, relaxed SiGe, stress at the
+device's real width and an ageing law fitted to measurements. They feed the
+core through quantities the earlier chapters already have: the doping
+$`N_D`$, $`N_A`$ of every node, the mobility and band edges, and interface
+traps.
 
 ## 9.1 Ion implantation
 
@@ -75,6 +78,94 @@ furnace anneal more than quadruples it. Transient enhanced diffusion
 magnitude for the first seconds; that is what the enhancement factor is
 for.
 
+**Skewed profiles: Pearson IV** (0.3.3). A real range distribution is not
+symmetric. Light ions such as boron, which the heavier silicon atoms
+scatter back, trail towards the surface and peak deeper than $`R_p`$
+(negative skewness); heavy ones such as arsenic trail into the depth
+(positive). Two more moments describe it, the
+skewness $`\gamma`$ and the kurtosis $`\beta`$ (the Gaussian has 0 and 3).
+The Pearson family is the set of densities whose logarithmic derivative is
+a ratio of a line to a quadratic; with $`u = x - R_p`$,
+
+```math
+\frac{d\ln f}{du} = \frac{u - a}{b_0 + a\,u + b_2u^2},
+\qquad
+A = 10\beta - 12\gamma^2 - 18,
+```
+
+```math
+a = -\frac{\gamma\,\Delta R_p(\beta + 3)}{A},\qquad
+b_0 = -\frac{\Delta R_p^2(4\beta - 3\gamma^2)}{A},\qquad
+b_2 = -\frac{2\beta - 3\gamma^2 - 6}{A}
+```
+
+(Hobler, Langer and Selberherr 1987). Written as
+$`(b_0 + au + b_2u^2)f' = (u - a)f`$, multiplied by $`u^k`$ ($`k`$ = 0 to
+3) and integrated by parts, the equation ties the first four moments to
+$`a, b_0, b_2`$; the three formulas are that system solved.
+Type IV is the branch where $`b_0 + au + b_2u^2`$ has no real root, so
+$`\ln f`$ integrates to a logarithm plus an arctangent and the density has
+one peak and two tails; the code raises $`\beta`$ just inside that branch
+where it is asked for less (Elderton and Johnson 1969). The profile is
+normalised over $`x \ge 0`$, so the whole dose stays in the silicon, and
+an anneal convolves it with a Gaussian of variance $`2Dt`$ mirrored at the
+surface, as above. A recipe implant of kind *pearson* takes $`\gamma`$ and
+$`\beta`$ from a shape table per ion and energy; where the table has none,
+they are 0 and 3 and the profile is the Gaussian.
+`tools/range_table.py` computes all four moments of an ion in amorphous
+silicon by a binary-collision Monte Carlo (the method of TRIM: screened
+nuclear collisions, Lindhard-Scharff electronic stopping), or reads SRIM's
+range tables. Section 48 builds a profile with $`R_p`$ 600 nm,
+$`\Delta R_p`$ 60 nm, $`\gamma = -0.6`$, $`\beta = 4`$ and measures its
+moments back: the mean and straggle within 2e-5, $`\gamma = -0.600`$,
+$`\beta = 3.995`$; after $`Dt = 900`$ nm² its variance has grown by
+exactly $`2Dt`$.
+
+**Boron through the gate oxide** (0.3.3). A p⁺ poly gate is doped with
+boron, and a hot anneal drives some of it through a thin gate oxide into
+the channel below: the n-type body is compensated and $`|V_{th}|`$ falls.
+The oxide is a slab of thickness $`l`$. On its top side the boron sits at
+$`C_0 = N_B/m`$, the poly's doping over the segregation coefficient
+($`m = C_\text{Si}/C_{\text{SiO}_2} = 0.3`$, Grove, Leistiko and Sah 1964);
+the silicon below takes up whatever arrives (a sink, $`C = 0`$). That is
+the time-lag problem of diffusion through a membrane (Crank 1975), whose
+dose through after a time $`t`$ has two exact series, one for short times
+(images of the source) and one for long times (Fourier modes):
+
+```math
+Q = 4C_0\sqrt{Dt}\sum_{k\ge0}\operatorname{ierfc}\frac{(2k+1)\,l}{2\sqrt{Dt}}\quad (\tau < \tfrac12),
+\qquad
+Q = C_0\,l\left[\tau - \frac16 - \frac{2}{\pi^2}\sum_{n\ge1}\frac{(-1)^n}{n^2}e^{-n^2\pi^2\tau}\right]\quad(\tau \ge \tfrac12),
+```
+
+with $`\tau = Dt/l^2`$ and $`\operatorname{ierfc}z = e^{-z^2}/\sqrt\pi - z\operatorname{erfc}z`$.
+At long times the flux is steady, $`DC_0/l`$, and the dose is that flux
+times $`t`$ less the time lag $`l^2/6D`$ it took to fill the slab. Boron's
+diffusivity in dry SiO₂ is
+$`D = 1.83\times10^{-2}\,\text{cm}^2/\text{min}\cdot e^{-3.82\,\text{eV}/kT}`$
+(Aoyama et al. 1993), times a factor for the fluorine of a BF₂-implanted
+gate (10 assumed; fluorine speeds it up) and one for the nitrogen of an
+oxynitride (below 1; nitrogen blocks it). The dose enters the channel as
+an erfc of the anneal's diffusion length in silicon.
+
+**Worked example: the 65 nm PMOS's oxide.** 1.9 nm of SiO₂ under a BF₂
+gate of 10²⁰ cm⁻³, 30 minutes at 1000 °C ($`kT`$ = 0.1097 eV):
+- $`D = 3.05\times10^{-4}\,e^{-3.82/0.1097} = 2.3\times10^{-19}`$ cm²/s, ×10
+  for the fluorine: $`2.3\times10^{-18}`$ cm²/s.
+- $`\sqrt{Dt}`$ = 0.644 nm, $`\tau`$ = 0.115: the short-time series, and its
+  first term is enough (the next one is at three times the argument).
+- $`z = l/2\sqrt{Dt}`$ = 1.475, $`\operatorname{ierfc}z = 0.00952`$;
+  $`C_0 = 10^{20}/0.3 = 3.3\times10^{20}`$ cm⁻³.
+- $`Q = 4 \times 3.3\times10^{20} \times 6.44\times10^{-8} \times 0.00952 = 8.2\times10^{11}`$ cm⁻².
+
+That is what the program gives (section 48: 8.18·10¹¹). If all of it sat
+at the surface it would move the threshold by $`qQ/C_\text{ox}`$ = 72 mV;
+spread over the anneal's erfc (74 nm in silicon), it lowers $`|V_{th}|`$ of
+the 65 nm PMOS by 34 mV (0.260 to 0.225 V) and lets 2.9 times the
+off-current through. The
+dependence is steep: through an oxynitride whose nitrogen slows boron
+tenfold, the same anneal lets 1.2·10² cm⁻² through, nothing at all.
+
 **On the mesh.** The profile is evaluated at the node positions (exact,
 2e-16 against the formula, section 23), and the graded mesh puts lines at
 the implant junctions (chapter 5).
@@ -103,11 +194,25 @@ $`C_{11}, C_{12}, C_{44}`$ = 165.7, 63.9, 79.6 GPa, germanium's 128.5, 48.3,
 the device axes ($`x = [110]`$ the channel, $`y = [001]`$ the depth,
 $`z = [1\bar10]`$), isotropic films. The loads are eigenstrains
 $`\boldsymbol\varepsilon_0`$: a SiGe region's lattice mismatch and each
-film's intrinsic stress $`\sigma_0`$
-($`\varepsilon_0 = -\sigma_0(1-2\nu)/E`$). Symmetry planes at the $`x`$ and
-$`z`$ faces (the device repeats mirrored), the bottom held, plane strain
-for a device uniform along $`z`$. Matrix-free conjugate gradients with a
-Jacobi preconditioner.
+film's intrinsic stress $`\sigma_0`$, as the isotropic eigenstrain
+
+```math
+\varepsilon_0 = -\frac{\sigma_0\,(1-\nu)}{E}.
+```
+
+That is the eigenstrain that leaves the film at $`\sigma_0`$ when it is
+held flat on a rigid substrate, the way a film's intrinsic stress is
+measured (by the wafer's bow): held in its plane
+($`\varepsilon_{xx} = \varepsilon_{zz} = 0`$) and free across it
+($`\sigma_{yy} = 0`$), Hooke's law gives
+$`0 = \varepsilon_0 + \sigma(1-\nu)/E`$ in each in-plane direction, so
+$`\sigma = -E\varepsilon_0/(1-\nu)`$. For the +1.5 GPa nitride liner
+($`E`$ = 220 GPa, $`\nu`$ = 0.27) $`\varepsilon_0 = -0.50`$ %. (Before
+0.3.3 this guide wrote $`(1-2\nu)`$, the factor of a film clamped in all
+three directions; the code has always used $`(1-\nu)`$.) Symmetry planes at
+the $`x`$ and $`z`$ faces (the device repeats mirrored), the bottom held,
+plane strain for a device uniform along $`z`$. Matrix-free conjugate
+gradients with a Jacobi preconditioner.
 
 **Worked example: a SiGe film** (section 43). A pseudomorphic
 Si₀.₇₅Ge₀.₂₅ film on (001) silicon takes silicon's in-plane lattice
@@ -126,6 +231,45 @@ $`C_{11} = 156.4`$ and $`C_{12} = 60.0`$ GPa, $`M = 170.4`$ GPa and
 $`\sigma_\parallel = -1.621`$ GPa. The finite-element solution gives
 exactly this. Biaxial stress on (001) is the same in every in-plane
 direction, so the rotation to $`[110]`$ does not change it.
+
+**Relaxed SiGe** (0.3.3). A SiGe layer grown thick enough lets misfit
+dislocations form at its bottom interface, and they take a share $`R`$ of
+the misfit $`f`$ in the plane of the interface. The eigenstrain becomes
+$`\operatorname{diag}(f(1-R),\,f,\,f(1-R))`$ (nothing changes across the
+interface), and the film above keeps the stress $`-Mf(1-R)`$: the 25 %
+film relaxed by 40 % holds −1.621 × 0.6 = −0.973 GPa, which section 49
+finds exactly. $`R`$ is typed, or taken from Matthews and Blakeslee's
+balance (1974): a dislocation forms when the strain energy it releases
+exceeds its own line energy, and the strain a layer $`h`$ thick keeps in
+equilibrium is
+
+```math
+\varepsilon_\text{MB}(h) = \frac{b\,(1-\nu/4)\,\left(\ln(h/b) + 1\right)}{4\pi\,(1+\nu)\,h},
+\qquad b = \frac{a}{\sqrt2} = 0.384\ \text{nm},\ \nu = 0.28
+```
+
+(60° dislocations on {111}). Below the critical thickness $`h_c`$, where
+$`\varepsilon_\text{MB}(h_c) = f`$, the layer keeps all its misfit; above,
+$`R = 1 - \varepsilon_\text{MB}(h)/f`$.
+
+**Worked example.** Si₀.₈Ge₀.₂: $`f = (0.04 + 0.00108)/5.431 = 0.756`$ %.
+Solving $`h = A(\ln(h/b) + 1)`$ with
+$`A = b(1-\nu/4)/(4\pi(1+\nu)f) = 2.94`$ nm by fixed-point iteration
+gives $`h_c`$ = 13.4 nm. A 35 nm Si₀.₇₅Ge₀.₂₅ source/drain
+($`f`$ = 0.952 %) would keep $`\varepsilon_\text{MB}(35\ \text{nm})`$ =
+0.350 % and so relax by 63 %. Layers grown cold stay metastable far past
+$`h_c`$ (People and Bean 1985), so this $`R`$ is an upper bound.
+
+**Stress at the device's width** (0.3.3). A device uniform along $`z`$ is
+solved in plane strain: infinitely wide. A real transistor is a strip of
+width $`W`$ between trench isolation, whose oxide has its own intrinsic
+stress, and the liners run on over it. With *3-D* on, the mechanical mesh
+runs from the middle of the width (a mirror plane) to its edge and across
+half the trench, graded towards the edge, and the electrical nodes take
+the stress averaged over the width. Section 49 checks both limits: at
+1 µm the middle has the plane-strain stress (σ_xx −0.4743 GPa in both,
+and σ_xx and σ_zz within 0.07 % of it); at 100 nm a −0.4 GPa trench squeezes the width
+direction, σ_zz −0.182 against −0.059 GPa in plane strain.
 
 **Mobility by piezoresistance** (Smith 1954). The low-field mobility along
 each axis changes as
@@ -239,6 +383,27 @@ extrapolation) and of $`g_{m,\max}`$ is reported against stress time. The
 lifetime is the time at which $`|\Delta V_{th}|`$ reaches a criterion (50 mV by
 default) on the fitted power law.
 
+**Fitting $`K`$ and $`n`$ to measurements** (0.3.3). For a given $`n`$ the
+damage keeps its shape along the channel, $`R(x)^n`$ with
+$`R = (I_D/W)\,e^{-\Phi_\text{it}/w(x)}`$, and only its amount
+$`A = Kt^n`$ grows. So the simulated shift is one function of one number,
+$`|\Delta V_{th}| = g_n(A)`$, mapped by solving the device at a few amounts
+that span the measured shifts. On a log-log plot the measurements have a
+slope $`m`$, and by the chain rule
+
+```math
+m = \frac{d\ln|\Delta V_{th}|}{d\ln t} = \frac{d\ln g_n}{d\ln A}\cdot n
+\quad\Rightarrow\quad n = \frac{m}{d\ln g_n/d\ln A},
+```
+
+which is repeated until $`n`$ settles (the map depends on $`n`$ through the
+shape). Where the shift is linear in the trap density, $`d\ln g/d\ln A = 1`$
+and $`n`$ is the measured slope itself. Then $`\ln K`$ is the least-squares
+fit of $`\ln|\Delta V_{th}| = \ln g_n(Kt^n)`$ over the points. Section 49
+ages the 65 nm NMOS with $`K = 4\cdot10^{11}`$, $`n = 0.5`$ and fits the
+result back: $`K = 3.91\cdot10^{11}`$ (−2.2 %), $`n = 0.497`$, 0.013 decades
+rms.
+
 **Limits.** The lucky-electron model is a heuristic. It has no energy
 distribution of its own and no electron-electron scattering beyond the
 0.1 eV tail, so it says more about trends (field, length, bias) than
@@ -252,11 +417,17 @@ lifetime.
 | | |
 |---|---|
 | range table, diffusivities, implant profiles | `RANGE_SI`, `DIFF_SI`, `implant_range`, `implant_Dt`, `Implant` (`main.py`) |
+| Pearson IV, range moments | `pearson4`, `pearson_profile`, `RANGE_SHAPE_SI` (`main.py`); `tools/range_table.py` |
+| boron through the gate oxide | `boron_penetration`, `boron_pen_implant` (`main.py`) |
 | elasticity, piezoresistance, deformation potentials | `semistrain.py` |
-| lucky-electron gate current, substrate current, ageing | `semihot.py`; agent command `hot` |
+| SiGe relaxation, Matthews-Blakeslee, 3-D stress | `sige_relaxed`, `mb_strain`, `mb_critical`, `device_stress` (`semistrain.py`) |
+| lucky-electron gate current, substrate current, ageing, the fit | `semihot.py` (`calibrate`); agent command `hot` (`--fit`) |
 
 ## Checked by
 
 Sections 23 (doping profiles), 42 (implant dose, tilt, shadow, active
-limit, mask edge) and 43 (SiGe stress, piezoresistance, the damage law and
-the 65 nm numbers: halo +0.32 V on $`V_{th}`$, liner +4.7 %, eSiGe +18 %).
+limit, mask edge), 43 (SiGe stress, piezoresistance, the damage law and
+the 65 nm numbers: halo +0.32 V on $`V_{th}`$, liner +4.7 %, eSiGe +18 %),
+48 (the Pearson IV moments, the boron series and the 65 nm PMOS's boron
+shift) and 49 (relaxed SiGe, Matthews-Blakeslee, the 3-D stress, the
+ageing fit).

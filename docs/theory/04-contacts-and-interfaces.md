@@ -169,6 +169,90 @@ the MOS capacitor's flat band (to 0.06 mV) and the surface potential
 $`\psi_s(V_T) = 2\phi_F`$. Section 19 checks the whole low-frequency C-V
 curve against the exact Poisson-Boltzmann result, within 0.03 %.
 
+**Polysilicon gates: poly depletion (0.3.3).** A doped polysilicon gate is
+a semiconductor too. The gate's charge $`Q_g`$ (per area) sits in the poly
+at the oxide; for an n⁺ gate over a channel in inversion it is positive,
+so the poly's electrons are pushed back and a thin depletion layer forms
+in the gate, in series with the oxide. In the poly, with only its majority
+carriers (Boltzmann), let $`u`$ be the band bending from the gate's bulk to
+the oxide in units of $`V_T`$ ($`u > 0`$ depletes an n⁺ gate), so
+$`n = Ne^{-u}`$ and Poisson's equation in one dimension is
+
+```math
+V_T\frac{d^2u}{dx^2} = \frac{qN}{\varepsilon_\text{Si}}\left(1 - e^{-u}\right).
+```
+
+Multiplied by $`du/dx`$ and integrated from the gate's bulk ($`u = 0`$, no
+field) to the oxide, it gives the field at the oxide, and Gauss's law the
+charge:
+
+```math
+Q_g = sQ_0\,g(u),\qquad g(u) = \operatorname{sign}(u)\sqrt{e^{-u} + u - 1},\qquad
+Q_0 = \sqrt{2q\varepsilon_\text{Si}NV_T},\qquad \psi_p = s\,u\,V_T,
+```
+
+with $`s`$ = +1 for an n⁺ gate and −1 for a p⁺ gate. The voltage between the
+gate and the surface now splits in two:
+
+```math
+V_G' - \psi_s = \frac{Q_g}{C_\text{ox}} + \psi_p(Q_g).
+```
+
+The face gate's Robin condition solves this at each surface node (a
+bracketed 1-D Newton iteration in $`u`$), and its derivative, which the
+coupled Newton method needs, is the oxide's capacitance in series with the
+poly's depletion layer:
+
+```math
+\frac{dQ_g}{dV} = \left(\frac{1}{C_\text{ox}} + \frac{V_T}{Q_0\,g'(u)}\right)^{-1}.
+```
+
+For $`u \gg 1`$, $`g \approx \sqrt{u - 1}`$ and
+$`\psi_p \approx Q_g^2/(2q\varepsilon_\text{Si}N) + V_T`$: the depletion
+approximation. Holes in an n⁺ gate (the poly's own inversion) are left out;
+they would need about 1.1 V of band bending, far more than a gate doped
+1e20 reaches. Grains are left out too: the poly is a uniform semiconductor.
+
+*Worked example.* An n⁺ gate at 1e20 on 1.9 nm of oxide (the 65 nm
+process): $`C_\text{ox}`$ = 1.817e-6 F/cm², $`Q_0`$ = 0.926 µC/cm². At
+$`Q_g`$ = 2 µC/cm² (1.25e13 charges per cm², a strong inversion layer):
+- $`g`$ = 2.16, so $`u`$ = 5.66 and $`\psi_p`$ = 146 mV (the depletion approximation, 120 + 26 mV, gives the same).
+- The oxide takes $`Q_g/C_\text{ox}`$ = 1.10 V; the poly's depletion layer is $`Q_g/qN`$ = 1.25 nm deep.
+- The poly's 146 mV is what 0.25 nm more oxide would take at that charge. In small signal its depletion layer, 1.25 nm of silicon or 0.42 nm of oxide, lowers the gate capacitance to 0.82 $`C_\text{ox}`$.
+
+At 1 µC/cm² the poly takes 53 mV. Section 48 builds a 1-D MOS capacitor
+(2 nm oxide, 1e17 substrate) twice, with a metal gate and with a poly gate
+of the same work function: at the same charge in the silicon the gate
+voltages differ by $`\psi_p(Q_g)`$ within 1.3e-4 V, for n⁺ and p⁺ gates (at
+2.5 V the poly takes 393 mV). In the 65 nm templates the poly costs the
+PMOS 8.2 % of its on-current (327 against 356 µA/µm with a metal gate of
+the same work function) and raises $`|V_{th}|`$ from 0.239 to 0.260 V; the
+NMOS loses 11 %. Boron that leaves a p⁺ gate through a thin oxide is in
+[9.1](09-process-strain-hot-carriers.md#91-ion-implantation).
+
+**High-k dielectrics and metal gates (0.3.3).** A face gate takes a stack of
+layers in series, so its capacitance is that of an equivalent SiO₂
+thickness
+
+```math
+C_\text{ox} = \frac{\varepsilon_{\text{SiO}_2}}{\text{EOT}},\qquad
+\text{EOT} = \sum_i t_i\,\frac{\varepsilon_{\text{SiO}_2}}{\varepsilon_i}.
+```
+
+The 45 nm templates have 0.7 nm of SiO₂ under 2.0 nm of HfO₂
+($`\varepsilon_r`$ = 22): EOT = 0.7 + 2.0 × 3.9/22 = 1.055 nm in a stack
+2.7 nm thick, $`C_\text{ox}`$ = 3.27e-6 F/cm². The gate is a metal (TiN,
+whose effective work function capping layers move to 4.15 eV for the NMOS
+and 4.95 eV for the PMOS, near the band edges), so nothing depletes. The
+physical thickness is what tunnelling sees
+([4.6](#46-tunnelling-through-gate-stacks)): the 45 nm NMOS (L = 35 nm,
+1.0 V) gives 821 µA/µm, $`V_{th}`$ 0.30 V, 6.7 nA/µm off and 0.8 nA/µm of
+gate current; its twin before high-k, 1.2 nm of SiON under an n⁺ poly gate,
+719 µA/µm and 12.8 nA/µm of gate current, 16 times more. The PMOS gives
+572 µA/µm at $`|V_{th}|`$ 0.33 V. The mobility stays that of silicon under
+SiO₂ (no remote-phonon scattering from the high-k); section 48 holds
+these numbers.
+
 ## 4.5 Charge at interfaces
 
 - **Fixed oxide charge** $`Q_f`$ (per cm²). A face gate carries its own
@@ -249,6 +333,8 @@ and AlGaN/GaN junctions exactly.
 | contact setup | `prepare`, `apply_bc`, `neutral_psi` |
 | thermionic emission, image force, barrier tunnelling | `te_one`, `te_img`, `te_apply_img`, `te_update` |
 | face gates (Robin), gate stacks | `rob_*` entries; `tun_stack` |
+| poly gates (0.3.3) | `rob_q`, `polyg`, `api3_set_gate_poly`; the Contacts page's *Poly gate (cm⁻³)* |
+| 45 nm high-k stack | `N45`, `N45_SION` (`main.py`) |
 | gate tunnelling | `tun_T`, `tun_int`, `wkb_seg`, `tun_update` |
 | switches | `M_TE`, `M_SBT`, `M_TUN` (`main.py`) |
 | metals and barriers | `METALS` in `main.py` (Contacts page) |
@@ -257,5 +343,6 @@ and AlGaN/GaN junctions exactly.
 
 Sections 5 (heterojunctions), 6 (MOS capacitor), 11 (gate tunnelling),
 14 (Schottky diodes, contact resistivity, Al ohmic on n⁺ and rectifying on
-n⁻), 15 (oxide charge, D_it), 19 (MOS C-V, oxide field) and 46 (the
-tunnelling integral against Fowler-Nordheim).
+n⁻), 15 (oxide charge, D_it), 19 (MOS C-V, oxide field), 46 (the
+tunnelling integral against Fowler-Nordheim) and 48 (the poly gate's drop,
+the 45 nm high-k transistors and their SiON/poly twin).

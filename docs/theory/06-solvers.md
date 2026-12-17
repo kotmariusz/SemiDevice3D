@@ -276,6 +276,19 @@ gives 84 of 84 points and 51.84 V. Section 41 runs the
 1N4148 sweep and section 17 compares breakdown voltages with the
 ionisation integral (within 0.2 %).
 
+**A budget for the knee (0.3.3).** Every failed solve costs the solver its
+whole search of shorter steps, 10 to 60 s on a 2-D device, and a knee that
+will not converge by voltage can eat many of them. Since 0.3.3 the retries
+of steps 1 and 2 share a budget: twelve failed solves above 3 V
+(`KNEE_FAILS`). Past it there are no more retries, and the sweep ends at
+its usual limit of failed points as an untraced sweep would. And once two
+of the shorter steps have failed before any knee is traced, the sweep
+climbs the knee by a current drive from the last good point at once
+(where that point's current is 30 floors above round-off, so a current
+source can move it) instead of halving the step further. The NPN's
+avalanche $`BV_\text{CES}`$ sweep, which climbs into snapback, went from 690
+to 261 s with the same BV.
+
 ## 6.6 Other ways to drive a terminal
 
 **Floating terminals.** A terminal with no source (an inverter output, an
@@ -307,6 +320,23 @@ sweep jumps across that fold. Section 37 checks a current source and a load
 line against a voltage-driven point (1e-8 V) and the trigger against the
 voltage sweep's breakdown (within 1 %).
 
+**A thyristor's gate (0.3.3).** A fold can be in the control terminal's own
+voltage. In a thyristor held in forward blocking (anode at 2 V), raising
+the gate voltage makes the cathode junction inject, and the anode current
+rises exponentially with $`V_G`$ until the gains of the npn and pnp halves
+add up to one: the trigger. Past it the pair holds itself on, and the
+gate voltage that goes with the rising anode current *falls*: the curve
+turns back in $`V_G`$. A voltage sweep of the gate has no solution near
+the top of that fold and jumps to the latched branch, with failed points
+on the way (the BT151 template lost 2-3 points there and took 10 to 20
+minutes). The arc-length drive follows the fold: the template `RW: Si
+thyristor 800V (BT151)` (Drive = arc length) goes up to $`V_{GT}`$ = 0.62 V at 3 µA per cell
+and back to $`V_G = 0`$ latched, about 1700 A/cm² at the gate voltage that
+blocked 3e-11 A/cm² at the start: 74 points, all converged, in about 40 s.
+Section 49 runs it from the template's blocking state: $`V_{GT}`$ 0.623 V,
+69 points, every one converged, and an anode current 5.6e10 times its
+blocking value at the end ($`V_G`$ = −0.06 V).
+
 ## 6.7 What "converged" means
 
 | quantity | default | meaning |
@@ -331,7 +361,7 @@ than plotting a half-converged one.
 | Gummel loop, Anderson | `gummel`, `aa_step`, `poisson_newton`, `solve_cont`, `bicgstab`, `pcg` |
 | multigrid | `mg_setup`, `vcycle`, `gmg_setup`, `gvcycle` |
 | continuation | `cont_path`, `dc_step`, `region_shift` |
-| sweeps, knee, drives | `run_sweep`, `run_sweep_circuit`, `solve_floating` (`main.py`) |
+| sweeps, knee, drives | `run_sweep`, `run_sweep_circuit`, `run_sweep_arclength`, `solve_floating`, `KNEE_FAILS` (`main.py`) |
 | method switch | `api3_set_method` (0 auto, 1 Newton, 2 Gummel); GUI Solver page |
 
 ## Checked by
@@ -339,5 +369,5 @@ than plotting a half-converged one.
 Sections 16 (sweep predictor), 17 and 41 (breakdown and the knee), 27
 (the Newton paths against each other and against the Gummel loop, the
 Jacobian against finite differences), 37 (current drive, load line,
-snapback, arc length) and 44 (Fermi-Dirac on the Gummel loop, contacts that
-share a net).
+snapback, arc length), 44 (Fermi-Dirac on the Gummel loop, contacts that
+share a net) and 49 (the thyristor's gate sweep by arc length).

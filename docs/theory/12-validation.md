@@ -3,7 +3,7 @@
 [Theory guide](README.md) · previous: [11. Extracting numbers](11-extracting-numbers.md)
 
 A simulator is only as good as the evidence that it solves the equations
-it claims to solve. SemiSim's evidence is `validate.py`: 497 checks in 46
+it claims to solve. SemiSim's evidence is `validate.py`: 522 checks in 48
 sections that build a device on the core, solve it and compare the result
 with a closed-form solution of the same physics. This chapter explains
 the method, derives the main closed forms, and lists every section with
@@ -42,11 +42,11 @@ The tolerance is set by the reference, not by the solver:
 
 | command | what | time (2-4 cores) |
 |---|---|---|
-| `python3 validate.py` | sections 1-8 and 10-47 | about 50 min |
+| `python3 validate.py` | sections 1-8 and 10-49 | about 60 min |
 | `python3 validate.py --quick` | the first two checks of every section (what GitHub's CI runs on every push) | a few min |
 | `python3 validate.py --only 3,33` | chosen sections | |
-| `python3 validate.py --templates` | + section 9: every template solves at its default bias (607 checks) | about 55 min |
-| `python3 tests/check_release.py` | the release checks: sections 27, 40-47, the quick battery, agent and GUI tests, every template in one session | 50-60 min |
+| `python3 validate.py --templates` | + section 9: every template solves at its default bias (638 checks, 116 templates) | about 65 min |
+| `python3 tests/check_release.py` | the release checks: sections 27, 40-49, the quick battery, agent and GUI tests, every template in one session | 60-70 min |
 
 **What it does not do.** The checks compare the program with theory, not
 with measurements of real devices. A few checks touch measured values
@@ -127,8 +127,10 @@ accuracy of the fit.
 The others are derived where their physics is: Kingston (7.3), the long
 diode's admittance (7.6), Beer-Lambert collection (8.1), the heat
 equation's parabola and Kirchhoff transform (8.2), the SiGe film's
-stress (9.2), Fowler-Nordheim and the floating gate's coupling (10.1,
-10.2).
+stress and the Matthews-Blakeslee thickness (9.2), the Pearson IV
+moments and boron's time-lag series (9.1), the poly gate's depletion
+charge (4.4), the relaxed ionisation integral (3.5), Fowler-Nordheim and
+the floating gate's coupling (10.1, 10.2).
 
 ## 12.3 Every section
 
@@ -181,6 +183,8 @@ stress (9.2), Fowler-Nordheim and the floating gate's coupling (10.1,
 | 45 | non-local BTBT: Esaki diode, local against non-local, tunnel FET, GAA stacks | band overlap; reference numbers | 160 A/cm², PVCR 8600; 37.5 mV/dec | 3, 10 |
 | 46 | memory: Tsu-Esaki against Fowler-Nordheim, coupling relation, window, ISPP, retention, TANOS, SRAM | closed forms; reference numbers | 2.6-4.2 %; 12 mV; slope 1.03 | 10 |
 | 47 | halo grid, rectangular against triangular mesh, Light view, photodiode pulse (no failed Newton solves), false-level guard | each other; Beer-Lambert | 6 mV; 1e-3 | 5, 7, 8, 11 |
+| 48 | CMOS accuracy: the poly gate's drop (n⁺ and p⁺ gates), Pearson IV moments and an anneal's added variance, boron penetration through the gate oxide, non-local impact ionisation (wide p⁺n junction, 100 nm PIN), 45 nm high-k/metal-gate NMOS and PMOS, the SiON/poly twin's gate current, the 65 nm poly gate's on-current loss and boron's $`V_{th}`$ shift | $`\psi_\text{poly}(Q)`$; the four moments, $`+2Dt`$; Crank's series; the local model; reference numbers | 1.3e-4 V; 2e-5, $`\beta`$ 3.995; 51.38 against 51.83 V, 7.32 against 6.79 V; 821 and 572 µA/µm; gate ×16; −8.2 %; 34 mV | 3, 4, 9, 11 |
+| 49 | SiGe relaxation (a 40 %-relaxed film, Matthews-Blakeslee), 3-D stress of a finite-width device against plane strain, the ageing fit's round trip, the thyristor's arc-length gate sweep | $`M\varepsilon_0`$; $`\varepsilon_\text{MB}(h_c) = f`$; plane strain; the $`K`$ and $`n`$ the data were made with; every point converged | exact; 13.4 nm; 0.07 %; $`K`$ −2.2 %, $`n`$ 0.497; $`V_{GT}`$ 0.62 V, 69 points | 6, 9 |
 
 ## 12.4 Reading a failure
 
@@ -202,7 +206,7 @@ kinds of failure have happened:
 
 ## Where it is
 
-`validate.py` (one function per section, `s1_...` to `s47_...`, the
+`validate.py` (one function per section, `s1_...` to `s49_...`, the
 helper `check`), `tests/check_release.py`, `tests/template_cycle.py`, and
 the CI workflow `.github/workflows/ci.yml` (the quick battery on every
 push, on Ubuntu and Windows).

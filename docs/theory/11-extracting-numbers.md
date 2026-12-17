@@ -132,6 +132,54 @@ reaches one. Section 42: 19.7 V from a single solution of a junction
 whose swept breakdown is 20.8 V. It is an estimate for exploring designs,
 not a replacement for the sweep.
 
+**Edge terminations: field plates and RESURF (0.3.3).** A real junction
+ends somewhere, and its end usually breaks first. A planar junction
+diffused through an oxide window curves at its edge, with a radius about
+its depth, and the field there is higher than in the plane part at the
+same voltage. A **field plate**, a metal on the anode's net run out over
+the field oxide, pulls the depletion layer out sideways under it: the
+voltage between the plate and the silicon below is shared by the oxide
+and the depleted silicon, so the surface potential falls in two steps,
+one at the junction's edge and one under the plate's end, and the peak
+field splits between them. The oxide under the plate's end must be thick
+enough that the field there stays below the oxide's strength and the
+silicon's critical field. *Field plate: planar p+n junction edge*: on
+1e16 the parallel-plane junction breaks at about 52 V (51.8 V in section
+48), the edge without a plate at 39.9 V (77 %), and with a 3 µm plate
+over 400 nm of oxide at 44.8 V (86 %).
+
+In a lateral device the drift region lies on a junction with the
+substrate. If its dose $`Q = N_D t`$ is small, the substrate junction
+depletes the whole drift from below before the lateral field reaches the
+critical field, and the voltage then spreads along the drift: the
+**reduced surface field**, RESURF (Appels and Vaes 1979). Depleting the
+drift from one side takes a field $`qQ/\varepsilon_\text{Si}`$ at the
+junction below it, and that field adds to the lateral one:
+
+```math
+\frac{qQ}{\varepsilon_\text{Si}} = 1.5\times10^5\ \text{V/cm at}\ Q = 10^{12}\ \text{cm}^{-2},
+```
+
+about half the critical field of lightly doped silicon (3e5 V/cm), which
+leaves the other half to the lateral field. That is the RESURF dose,
+about 1e12 cm⁻² (Ludikhuize 2000). At twice the dose the vertical field
+alone reaches the critical field: the drift no longer depletes, and the
+field piles up at the field oxide's edge where the gate ends. A gate run
+on over the oxide as a field plate depletes the drift from above as
+well. *Field plate: LDMOS drain extension (off-state)*: at twice the
+RESURF dose (2.1e12 cm⁻², a drift of 1.4e16 by 1.5 µm), 56.4 V without the
+plate, breaking at the oxide's source-side edge, and 130.8 V with the gate
+run on 3 µm over the oxide. At the RESURF dose (7e15, about 1.05e12 cm⁻²),
+153 V without the plate and 136 V with it: there the drift depletes on
+its own, and the plate only adds a field peak at its own end. A plate pays
+where the drift's dose is above RESURF; at or below it, it costs voltage.
+
+These BVs come from the templates' traced sweeps (15-30 min for the
+LDMOS), not from `validate.py`: a plate's effect shows only near
+breakdown, and only a full traced sweep reaches it (section 9 solves the
+templates at their default bias). Plates on GaN HEMTs are not supported
+yet: the off-state does not converge above about 20 V.
+
 **Critical field of each node.** A semiconductor node's critical field is
 the peak field of a one-sided abrupt junction on its doping at breakdown
 (where the ionisation integral reaches one); an insulator's is its
@@ -229,6 +277,7 @@ coupling ratio, the ISPP slope, retention and the SRAM margins in
 | threshold, swing | `threshold_voltage`, `subthreshold_swing`, `vth_constant_current` (`main.py`) |
 | sweep numbers | `cmp_metrics` |
 | breakdown | `avalanche_bv`; the field-line estimate in the Results tab |
+| field plates | `con_box(..., net=...)` (a metal on a contact's net), the templates `_fp_diode`, `_fp_ldmos` |
 | capacitances | `cap_matrix`, `cap_matrix_ac` |
 | transients: recovery, energy, rectification, light pulse | `tr_metrics`, `tr_rectifier`, `tr_light_pulse` |
 | bipolar grid, solar cell | `bjt_metrics`, `solar_metrics` |

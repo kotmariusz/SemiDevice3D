@@ -211,6 +211,78 @@ Near it, the sweeps put its exact derivatives into the Newton Jacobian and
 trace the knee with a current drive
 ([chapter 6](06-solvers.md#65-sweeps-and-the-avalanche-knee)).
 
+**Non-local impact ionisation (0.3.3).** The coefficients above were
+measured in fields that stay uniform over many ionisation lengths, where
+a carrier's energy follows the field. Drift-diffusion knows the field,
+not the energy. A carrier entering a high field needs a distance to heat
+up and keeps its energy for a while after it leaves, so in a
+multiplication region thinner than about 100 nm the local model ionises
+too early and breaks down too low (the "dead space", Okuto and Crowell
+1972; Hayat et al. 1992). The energy balance along the carrier's path $`s`$
+is
+
+```math
+\frac{dw}{ds} = qF_s - \frac{w - w_0}{\lambda},\qquad \lambda = v_\text{sat}\,\tau_w,
+```
+
+with $`F_s = \mathbf E\cdot\mathbf J/\lvert\mathbf J\rvert`$ the field along
+the motion (signed: a carrier climbing a barrier cools) and $`\tau_w`$ the
+energy-relaxation time. Written with the field that would give the same
+energy in a uniform field, $`F_\text{eff} = (w - w_0)/(q\lambda)`$, it is
+
+```math
+\lambda\,(\hat{\mathbf u}\cdot\nabla)F_\text{eff} + F_\text{eff} = F_s ,
+```
+
+$`\hat{\mathbf u}`$ the direction of motion (electrons against
+$`\mathbf J_n`$, holes along $`\mathbf J_p`$), and $`\alpha`$ is taken at
+$`F_\text{eff}`$ instead of $`F`$. In a uniform field $`F_\text{eff} = F`$,
+so long devices and the measured coefficients are unchanged. From a place
+where the carriers enter cold, a step to a field $`F_0`$ gives
+
+```math
+F_\text{eff}(x) = F_0\left(1 - e^{-x/\lambda}\right):
+```
+
+a carrier needs about $`2\lambda`$ to reach 86 % of the field. The program
+takes $`\lambda`$ = 1.07e7 cm/s × 0.3 ps = 32 nm for electrons and 8.37e6
+cm/s × 0.25 ps = 21 nm for holes (Canali's saturated velocities, typical
+energy-relaxation times; the lengths are this program's choice of the
+scale, not a fit). The equation is solved on the mesh with upwind
+differences along each axis, by Gauss-Seidel sweeps in the eight index
+orders, after each update of the generation; carriers that enter the
+semiconductor from a surface, an insulator or the domain's edge start
+cold. It runs on rectangular meshes only (a triangular mesh keeps the
+local model).
+
+*Worked example: a 100 nm PIN.* Take a uniform field $`F_0 = V/W`$ over
+$`W`$ = 100 nm, electrons entering cold at the p⁺ side and holes at the n⁺
+side, and find where the ionisation integral, written for those
+directions, reaches one:
+
+```math
+\int_0^W \alpha_p\,\exp\!\left[\int_x^W(\alpha_n - \alpha_p)\,dx'\right]dx = 1.
+```
+
+With $`\alpha`$ at $`F_0`$ it gives 7.52 V; with $`\alpha_n`$ at
+$`F_0(1 - e^{-x/\lambda_n})`$ and $`\alpha_p`$ at
+$`F_0(1 - e^{-(W-x)/\lambda_p})`$, 8.60 V: 14 % higher. The simulator
+(section 48) gives 6.79 V local and 7.32 V non-local, 8 % higher. Its
+field reaches a few nm into the p⁺ and n⁺ layers, which makes the
+multiplying region a little longer than 100 nm (hence the lower local
+value) and lets the electrons enter the i-layer warm: the relaxed field
+the program prints rises from 0.11 $`F_0`$ at the p⁺ edge to 0.81 $`F_0`$ at
+50 nm, as $`1 - 0.89\,e^{-x/\lambda_n}`$ says. On a wide p⁺n junction (1e16,
+$`W`$ about 2.6 µm, far longer than $`\lambda`$) the two models agree within
+1 %: 51.38 V non-local against 51.83 V local.
+
+Near the knee the program holds the neighbours' share of
+$`F_\text{eff}`$ from the last update and puts only the node's own
+dependence into the Jacobian. On a thin layer that is not enough for the
+current drive to trace the knee, and the BV comes from the runaway of the
+voltage sweep instead (11.4, rule 3): the 100 nm PIN's multiplication is
+35 at 7.0 V and 168 at 7.25 V.
+
 ## 3.6 Band-to-band tunnelling, local model
 
 In a field of about 1 MV/cm the bands tilt so steeply that an electron can
@@ -326,6 +398,7 @@ the 60 mV/dec that a thermionic MOSFET cannot beat at 300 K.
 | SRH, Auger, radiative | `recomb`, `tauf` |
 | deep levels | `traps_build`, `trap_eval`, `trap_dyn`, `trap_f_new`, `trap_coef` |
 | impact ionisation | `ii_alpha`, `ii_alpha_d`, `ii_update` |
+| non-local impact ionisation (0.3.3) | `ii_relax`, `ii_feff`, `api3_set_ii_nonlocal`; `II_LAM`, `ii_nonlocal` (`main.py`, the Solver page) |
 | local tunnelling | `btbt_F`, `btbt_D` (in the generation update with `ii_update`) |
 | non-local tunnelling | `btnl_paths`, `btnl_rec`, `btnl_avg` |
 | parameters | `mat_init` |
@@ -334,5 +407,6 @@ the 60 mV/dec that a thermionic MOSFET cannot beat at 300 K.
 
 Sections 3 (Shockley diode), 15 (defects: compensation, trap-limited
 lifetime, D_it swing), 17 and 25 (avalanche breakdown), 33 (local
-tunnelling), 36 (trap dynamics), 41 and 44 (the knee in sweeps) and 45
-(non-local tunnelling).
+tunnelling), 36 (trap dynamics), 41 and 44 (the knee in sweeps), 45
+(non-local tunnelling) and 48 (non-local impact ionisation on a wide
+junction and a 100 nm PIN).

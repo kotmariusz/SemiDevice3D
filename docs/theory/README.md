@@ -24,11 +24,11 @@ the models.
    drift-diffusion equations, low-field mobility, velocity saturation,
    surface mobility, the 4H-SiC channel, anisotropy
 3. [Generation and recombination](03-generation-and-recombination.md):
-   SRH, Auger, radiative, deep levels, impact ionisation, band-to-band
-   tunnelling (local and along paths)
+   SRH, Auger, radiative, deep levels, impact ionisation (local and
+   non-local), band-to-band tunnelling (local and along paths)
 4. [Contacts, gates and interfaces](04-contacts-and-interfaces.md): ohmic
-   and Schottky contacts, thermionic emission, MOS gates, interface charge,
-   gate tunnelling, heterojunctions
+   and Schottky contacts, thermionic emission, MOS gates (poly depletion,
+   high-k stacks), interface charge, gate tunnelling, heterojunctions
 
 **The numerics**
 
@@ -36,8 +36,8 @@ the models.
    Scharfetter-Gummel flux derived, boundary conditions, terminal currents
    and their resolution, how fine a mesh must be
 6. [Solvers](06-solvers.md): Newton's method and the direct solver, the
-   Gummel map with Anderson acceleration, continuation, the avalanche knee,
-   current and arc-length drives
+   Gummel map with Anderson acceleration, continuation, the avalanche knee
+   and its budget, current and arc-length drives
 7. [Time, circuits and AC](07-time-circuits-ac.md): BDF time stepping and
    error control, netlists and the Lauritzen-Ma diode, stabilized cycles,
    small-signal AC
@@ -47,8 +47,9 @@ the models.
 8. [Light and heat](08-light-and-heat.md): optical generation, solar
    cells and photodiodes, self-heating
 9. [Process, strain and hot carriers](09-process-strain-hot-carriers.md):
-   ion implantation and annealing, mechanical stress, the lucky-electron
-   model and ageing
+   ion implantation (Pearson IV profiles) and annealing, boron through
+   the gate oxide, mechanical stress (relaxed SiGe, 3-D), the
+   lucky-electron model, ageing and its fit to measurements
 10. [Memory and tunnel devices](10-memory-and-tunnel-devices.md):
     floating-gate and charge-trap flash, the 6T SRAM, the Esaki diode, the
     tunnel FET, GAA stacks
@@ -56,9 +57,10 @@ the models.
 **Using the results**
 
 11. [Extracting numbers](11-extracting-numbers.md): threshold, swing,
-    DIBL, ideality, breakdown, capacitances, $`f_T`$, reverse recovery
+    DIBL, ideality, breakdown and edge terminations, capacitances,
+    $`f_T`$, reverse recovery
 12. [How it is checked](12-validation.md): the method, the main closed
-    forms, and all 46 sections of `validate.py` mapped to the chapters
+    forms, and all 48 sections of `validate.py` mapped to the chapters
 
 ## How to read it
 

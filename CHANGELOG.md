@@ -98,6 +98,13 @@
   guide, the sources (Huang & Arora, Aoyama, Mistry, Robertson, Okuto-Crowell,
   Hayat, Matthews-Blakeslee, People-Bean, Hobler, Baliga, Ludikhuize, Keller);
   the physics overview's film eigenstrain is -σ0(1 - ν)/E (biaxial).
+- Theory guide (`docs/theory/`): 0.3.3's models derived with worked
+  examples - non-local impact ionisation (chapter 3), poly depletion and
+  high-k stacks (4), the knee budget and the thyristor's gate by arc length
+  (6), Pearson IV profiles, boron through the gate oxide, relaxed SiGe, the
+  3-D stress and the ageing fit (9), field plates and RESURF (11); chapter 12
+  maps sections 48 and 49. Chapter 9's film eigenstrain corrected to
+  -σ0(1 - ν)/E, as the code has always had it.
 
 ### Fixes since 0.3.2 (already on GitHub's main)
 
