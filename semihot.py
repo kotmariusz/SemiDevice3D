@@ -1,4 +1,4 @@
-"""SemiSim 3D 0.3.1 - hot carriers in a MOSFET: gate current and ageing.
+"""SemiSim 3D 0.3.3 - hot carriers in a MOSFET: gate current and ageing.
 
 Drift-diffusion gives the field, not the carriers' energy; the lucky-electron
 model turns the lateral field along the channel into the share of carriers
@@ -35,6 +35,9 @@ the monitor transfer curve is solved again and V_th (maximum-g_m linear
 extrapolation) and g_m,max compared with the fresh device; the lifetime is
 the stress time where |dV_th| reaches the criterion (50 mV by default) on
 the fitted power law.
+
+0.3.3: calibrate() fits K and n to a measured dV_th(t) of the same stress
+and monitor (the traps' shape set by n, their amount by K t^n).
 """
 import math
 import copy
@@ -264,14 +267,9 @@ def fit_life(ts, vals, crit):
     return float(10 ** ((math.log10(crit) - b) / a))
 
 
-def ageing(t, solver, models, T, graded, gate, drain, stress, monitor, times, K=K_IT, n=N_IT, crit=0.05,
-           crit_gm=0.1, reverse=False, job=None, log=None, on_step=None):
-    """Hot-carrier ageing of a planar MOSFET.  gate, drain: contact or net
-    names; stress = (V_G, V_D) of the stress; monitor = (V_D, V_G0, V_G1, N)
-    the transfer curve read after each stress time (s, ascending); reverse:
-    read it with source and drain swapped (the damage at the stressed drain
-    then sits at the monitor's source, where it moves V_th).  Returns
-    dict(fresh, rows [dict(t, dVth, dgm, Nit_max)], lucky, lifetime ...)."""
+def _ageing_parts(t, solver, models, T, graded, gate, drain, stress, monitor, reverse=False, job=None, log=None):
+    """The stress solve (lucky()), the fresh monitor curve and a function that
+    solves the monitor curve again with a dN_it profile under the gate."""
     import main as M
     log = log or (lambda *a: None)
     t = copy.deepcopy(t)
@@ -314,6 +312,23 @@ def ageing(t, solver, models, T, graded, gate, drain, stress, monitor, times, K=
     r["stress_ok"] = bool(ok)
     log(lucky_text(r))
     fresh = monitor_curve(t, "fresh")
+    def damaged(dN, tag):
+        tt = copy.deepcopy(t)
+        tt["defects"] = list(tt.get("defects") or []) + dit_defects(r, dN, t["Lz"])
+        return monitor_curve(tt, tag)
+    return r, fresh, damaged, pmos
+
+
+def ageing(t, solver, models, T, graded, gate, drain, stress, monitor, times, K=K_IT, n=N_IT, crit=0.05,
+           crit_gm=0.1, reverse=False, job=None, log=None, on_step=None):
+    """Hot-carrier ageing of a planar MOSFET.  gate, drain: contact or net
+    names; stress = (V_G, V_D) of the stress; monitor = (V_D, V_G0, V_G1, N)
+    the transfer curve read after each stress time (s, ascending); reverse:
+    read it with source and drain swapped (the damage at the stressed drain
+    then sits at the monitor's source, where it moves V_th).  Returns
+    dict(fresh, rows [dict(t, dVth, dgm, Nit_max)], lucky, lifetime ...)."""
+    r, fresh, damaged, pmos = _ageing_parts(t, solver, models, T, graded, gate, drain, stress, monitor,
+                                            reverse, job, log)
     if on_step: on_step(0, fresh)
     rows = []
     W_cm = t["Lz"] * 1e-7
@@ -321,9 +336,7 @@ def ageing(t, solver, models, T, graded, gate, drain, stress, monitor, times, K=
         if job is not None and getattr(job, "stop", False):
             break
         dN = dnit_profile(r, ts, K, n, W_cm)
-        tt = copy.deepcopy(t)
-        tt["defects"] = list(tt.get("defects") or []) + dit_defects(r, dN, t["Lz"])
-        m = monitor_curve(tt, f"after {ts:g} s")
+        m = damaged(dN, f"after {ts:g} s")
         row = dict(t=float(ts), Nit_max=float(np.max(dN)), dVth=m["Vth"] - fresh["Vth"],
                    dgm=(m["gm"] - fresh["gm"]) / fresh["gm"] if fresh["gm"] else float("nan"), curve=m, dN=dN)
         rows.append(row)
@@ -333,6 +346,132 @@ def ageing(t, solver, models, T, graded, gate, drain, stress, monitor, times, K=
     return dict(fresh=fresh, rows=rows, lucky=r, lifetime=life, lifetime_gm=life_gm, crit=crit, crit_gm=crit_gm,
                 K=K, n=n, stress=tuple(stress), reverse=bool(reverse),
                 monitor=tuple(monitor), pmos=pmos)
+
+
+def read_measured(src):
+    """Measured degradation: [(t_s, dVth_V)] from 't:dV, t:dV, ...' (V) or a
+    CSV / text file of two columns (stress time s, dV_th V; '#' comments, a
+    header line, ',' ';' or blanks between)."""
+    import os, re
+    txt = str(src)
+    if os.path.isfile(txt):
+        rows = []; ct, cv = 0, 1
+        for line in open(txt, encoding="utf-8"):
+            line = line.split("#")[0].strip()
+            if not line:
+                continue
+            f = [x for x in re.split(r"[,;\s]+", line) if x]
+            try:
+                rows.append((float(f[ct]), float(f[cv])))
+            except (ValueError, IndexError):
+                low = [x.lower() for x in f]              # a header: find the dV_th column (an ageing CSV too)
+                hit = [k for k, x in enumerate(low) if "dvth" in x or "dv_th" in x]
+                if hit and not rows:
+                    cv = hit[0]; ct = next((k for k, x in enumerate(low) if x in ("t", "t_s", "time", "time_s")), 0)
+    else:
+        rows = []
+        for pair in re.split(r"[,;\s]+", txt.strip()):
+            if not pair:
+                continue
+            a, _, b = pair.partition(":")
+            try:
+                rows.append((float(a), float(b)))
+            except ValueError:
+                raise ValueError(f"measured points: 't:dVth' pairs (s:V), e.g. '100:0.004, 1000:0.011' - not '{pair}'")
+    rows = sorted((t_, v) for t_, v in rows if t_ > 0 and v == v and abs(v) > 0)
+    if len(rows) < 2:
+        raise ValueError("measured points: two (stress time, dV_th) pairs at least, with dV_th not 0")
+    return rows
+
+
+def calibrate(t, solver, models, T, graded, gate, drain, stress, monitor, meas, n0=None, reverse=False,
+              job=None, log=None, iters=4, ngrid=5):
+    """0.3.3: fit Hu's K and n to measured dV_th(t) of the same stress and
+    monitor.  For an exponent n the traps' shape along the channel is fixed
+    (R(x)^n) and only their amount A = K t^n grows; the simulated |dV_th| is
+    a smooth rising function g_n(A), mapped on `ngrid` amounts (monitor
+    curves) across the measured range.  The measured points' power-law slope
+    m gives n = m / (d ln g / d ln A) (repeated until n settles), then K is the
+    least-squares fit of ln|dV_th| = ln g_n(K t^n).  Returns dict(K, n, rows
+    [dict(t, meas, fit)], rms (decades), slope m, grid, fresh, lucky ...)."""
+    log = log or (lambda *a: None)
+    meas = sorted((float(a), abs(float(b))) for a, b in meas)
+    tm = np.array([a for a, _ in meas]); vm = np.array([b for _, b in meas])
+    m, _ = np.polyfit(np.log(tm), np.log(vm), 1)
+    r, fresh, damaged, pmos = _ageing_parts(t, solver, models, T, graded, gate, drain, stress, monitor,
+                                            reverse, job, log)
+    W_cm = t["Lz"] * 1e-7
+    n = float(n0) if n0 else float(min(max(m, 0.05), 1.5))
+    hist = []
+    def g_of(A, n_):
+        dN = dnit_profile(r, 1., A, n_, W_cm)               # A R(x)^n
+        c = damaged(dN, f"n = {n_:.3f}, K t^n = {A:.3g}")
+        return abs(c["Vth"] - fresh["Vth"]), c
+    for it in range(iters):
+        if job is not None and getattr(job, "stop", False):
+            break
+        # one amount first, then a grid around the measured range (g is close to linear in A)
+        A1 = K_IT * float(np.exp(np.mean(np.log(tm)))) ** n
+        g1, _ = g_of(A1, n)
+        if not g1 > 0:
+            raise ValueError("the interface traps do not move V_th at this stress / monitor (try the reverse monitor)")
+        lo, hi = A1 * vm.min() / g1 / 2., A1 * vm.max() / g1 * 2.
+        As = np.geomspace(lo, hi, ngrid)
+        gs = np.array([g_of(A, n)[0] for A in As])
+        ok = gs > 0
+        la, lg = np.log(As[ok]), np.log(gs[ok])
+        p = float(np.polyfit(la, lg, 1)[0])                 # the local exponent of g (about 1)
+        n_new = float(min(max(m / p, 0.02), 2.))
+        hist.append(dict(n=n, p=p, n_new=n_new, A=As.tolist(), g=gs.tolist()))
+        log(f"fit {it + 1}: d ln dV_th / d ln A = {p:.3f}, measured slope {m:.3f} -> n = {n_new:.4f}")
+        done = abs(n_new - n) < 2e-3 if n0 is None else True
+        if n0 is None:
+            n = n_new
+        if done:
+            break
+    G = hist[-1]; la = np.log(G["A"]); lg = np.log(np.maximum(G["g"], 1e-30))
+    if n0 is None and abs(G["n"] - n) > 1e-9:                  # the last grid was made at the previous n
+        n = G["n"]
+    # invert ln g = f(ln A) (linear extrapolation past the grid) and fit ln K
+    o = np.argsort(lg); lgs, las = lg[o], la[o]
+    def inv(v):
+        x = math.log(v)
+        if x <= lgs[0]: return las[0] + (x - lgs[0]) * (las[1] - las[0]) / (lgs[1] - lgs[0])
+        if x >= lgs[-1]: return las[-1] + (x - lgs[-1]) * (las[-1] - las[-2]) / (lgs[-1] - lgs[-2])
+        return float(np.interp(x, lgs, las))
+    def fwd(lA):
+        if lA <= las[0]: return lgs[0] + (lA - las[0]) * (lgs[1] - lgs[0]) / (las[1] - las[0])
+        if lA >= las[-1]: return lgs[-1] + (lA - las[-1]) * (lgs[-1] - lgs[-2]) / (las[-1] - las[-2])
+        return float(np.interp(lA, las, lgs))
+    lK = float(np.mean([inv(v) - n * math.log(t_) for t_, v in zip(tm, vm)]))
+    for _ in range(20):                                       # Gauss-Newton on ln|dV| (g is near linear: 1-2 steps)
+        res = np.array([fwd(lK + n * math.log(t_)) - math.log(v) for t_, v in zip(tm, vm)])
+        h = 1e-4
+        J = np.array([(fwd(lK + h + n * math.log(t_)) - fwd(lK - h + n * math.log(t_))) / (2 * h) for t_ in tm])
+        step = -float(J @ res) / float(J @ J)
+        lK += step
+        if abs(step) < 1e-9:
+            break
+    K = float(math.exp(lK))
+    fit = [float(math.exp(fwd(lK + n * math.log(t_)))) for t_ in tm]
+    rms = float(np.sqrt(np.mean((np.log10(fit) - np.log10(vm)) ** 2)))
+    return dict(K=K, n=n, slope=float(m), rows=[dict(t=float(a), meas=float(b), fit=f) for a, b, f in zip(tm, vm, fit)],
+                rms=rms, grid=hist, fresh=fresh, lucky=r, stress=tuple(stress), monitor=tuple(monitor),
+                reverse=bool(reverse), pmos=pmos, fixed_n=bool(n0))
+
+
+def calibrate_text(C):
+    t = [f"Hu's ageing law fitted to {len(C['rows'])} measured points (stress V_G = {C['stress'][0]:g} V, "
+         f"V_D = {C['stress'][1]:g} V; monitor V_D = {C['monitor'][0]:g} V"
+         + (", source and drain swapped" if C.get("reverse") else "") + ")",
+         f"  K = {C['K']:.4g} cm^-2 (C/cm)^-n,  n = {C['n']:.4f}" + (" (given)" if C.get("fixed_n") else "")
+         + f"   (measured log-log slope {C['slope']:.3f})",
+         f"  rms misfit {C['rms']:.3f} decades of |dV_th|", "",
+         f"{'stress time (s)':>16} {'measured (mV)':>14} {'fitted (mV)':>12}"]
+    for q in C["rows"]:
+        t.append(f"{q['t']:16.4g} {1e3 * q['meas']:14.3f} {1e3 * q['fit']:12.3f}")
+    t += ["", "Use them as the Damage K and n of 'Run ageing' (or agent hot --K --n) for other biases."]
+    return "\n".join(t)
 
 
 def ageing_text(A):

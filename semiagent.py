@@ -1454,6 +1454,37 @@ def check_device(spec):
                  "which moves V_th and the field at the corners" if ins else "; the junctions and interfaces along them "
                  "are that rough") + ". The triangular mesh follows the outlines.",
               "Device page → Mesh: triangular prisms.")
+    # ---- 0.3.3: poly gates, the stress options, non-local ionisation ---------------
+    for c in cons:
+        if getattr(c, "poly", 0.) and not (c.bc == 2 and c.face <= 5):
+            R.add("warn", "contacts.poly", f"'{c.label}' has a poly doping but is not a gate on a face (an oxide "
+                  "gate, Robin): the poly depletion applies only there and is ignored here.")
+        elif getattr(c, "poly", 0.):
+            R.add("info", "contacts.poly", f"'{c.label}': {c.poly_type()}+ poly gate, {c.poly:.3g} cm^-3 - its depletion "
+                  "adds to the oxide in inversion (a few tenths of a nm at 1e20).")
+    st = t.get("strain") or {}
+    if st.get("full3d") or st.get("relax"):
+        import semistrain as ST
+        lay = ST.layers_from(t.get("layers"))
+        xs, ys, zs = (np.asarray(a, float) * 1e-9 for a in S.lines)
+        zuni = ST.mech_grid(t, xs, ys, zs, lay)[3]
+        if st.get("full3d") and not zuni:
+            R.add("info", "strain.full3d", "strain.full3d is for a device uniform along z (a planar section): this "
+                  "one is not, and its stress is solved in 3-D on its own z lines as before (mirror faces).")
+        elif st.get("full3d"):
+            R.add("info", "strain.full3d", f"Stress in 3-D at the width Lz = {t['Lz']:g} nm between trench isolation "
+                  f"({st.get('sti_w', 200.):g} nm wide, {st.get('sti_d', 300.):g} nm deep, "
+                  f"{st.get('sti_stress', 0.):g} GPa): the silicon gets the width-averaged stress; ~10-100 s for the solve.")
+        sg = [r for r in regs if getattr(r, "xge", 0.) > 0.]
+        if st.get("relax") and not sg:
+            R.add("info", "strain.relax", "strain.relax is set but no region holds Ge (xge): nothing relaxes.")
+        elif st.get("relax"):
+            rr = [(r.label, ST.sige_relaxed(r.xge, min(r.y1, t["Ly"]) - max(r.y0, 0.), st["relax"])) for r in sg]
+            R.add("info", "strain.relax", "SiGe relaxed: " + ", ".join(f"'{a}' {b:.2f}" for a, b in rr)
+                  + (" (Matthews-Blakeslee equilibrium for each one's thickness: an upper bound for a layer grown "
+                     "cold, which stays metastable)" if st["relax"] == "mb" else "") + ".")
+    if M.ii_nonlocal(t)["on"] and not (models & M.M_II):
+        R.add("info", "solver.ii_nonlocal", "Non-local impact ionisation is on but impact ionisation is off: no effect.")
     nmat = len(set(r.mat for r in regs) | {m for c in cons if c.stack for m, _ in c.stack})
     if nmat > M.MAX_MATERIALS:
         R.add("error", "struct.materials", f"{nmat} materials: the core holds at most {M.MAX_MATERIALS}.")
@@ -2406,7 +2437,34 @@ def bias_summary(t, s, A, ok, its, dt, vapp, flt, Vx, nwits=0):
     return dict(converged=bool(ok), gummel_iterations=int(its), newton_iterations=int(nwits), seconds=dt,
                 terminals=rows, Emax_MVcm=Em,
                 Emax_at_nm=Ep, Eins_MVcm=(Eins / 1e8 if Eins == Eins else None), Eins_at_nm=Epos,
-                Gii_max_log10=gm, nodes=int(s.get("nodes", 0)))
+                Gii_max_log10=gm, nodes=int(s.get("nodes", 0)),
+                **({"stress": _stress_record(s["strain"])} if s.get("strain") else {}))
+
+
+def _stress_record(si):
+    """The stress solve's details (0.3.3: plane strain or 3-D at the width, SiGe relaxation), JSON-ready."""
+    out = {}
+    for k, v in si.items():
+        if isinstance(v, (bool, int, float, str)) or v is None:
+            out[k] = v
+        elif isinstance(v, (list, tuple)):
+            out[k] = [list(x) if isinstance(x, tuple) else x for x in v]
+    return out
+
+
+def _stress_text(st):
+    if st.get("kind") == "typed":
+        return f"  stress: typed {st.get('typed')} GPa in every silicon node"
+    if st.get("kind") != "computed":
+        return f"  stress: {st.get('kind', '?')}"
+    t = (f"  stress: computed, {'3-D at the width ' + format(st.get('width', 0), 'g') + ' nm between trench isolation' if st.get('full3d') else ('plane strain' if st.get('plane_strain') else '3-D')}"
+         f" ({st.get('iterations')} CG iterations)")
+    if st.get("full3d"):
+        t += (f"; channel surface σxx, σyy, σzz (GPa) middle {st['centre']}, edge {st['edge']}, "
+              f"width average {st['average']}")
+    if st.get("sige_relaxed"):
+        t += "; SiGe relaxed " + ", ".join(f"{a} {b:.2f}" for a, b in st["sige_relaxed"])
+    return t
 
 
 def _its_text(bp):
@@ -2882,6 +2940,8 @@ def run_text(P):
                        f"I = {r['I_A']:+.4e} A{j}{fl}")
         out.append(f"  peak field {bp['Emax_MVcm']:.3g} MV/cm at {[round(v, 1) for v in bp['Emax_at_nm']]} nm"
                    + (f"; oxide {bp['Eins_MVcm']:.3g} MV/cm" if bp.get("Eins_MVcm") else ""))
+        if bp.get("stress"):
+            out.append(_stress_text(bp["stress"]))
         sh = bp.get("self_heating")
         if sh and sh.get("Tmax") is None:
             out.append(f"  self-heating: no heat map ({sh.get('why') or 'no solution'})")
@@ -3576,7 +3636,7 @@ def assess(spec):
 #  DERIVE: a device from a template or a file with a few edits
 # ══════════════════════════════════════════════════════════════════════
 _LISTS = ("regs", "cons", "sheets", "implants", "defects")
-_DICTS = ("sweep", "solver", "mesh", "power", "meta", "transient")
+_DICTS = ("sweep", "solver", "mesh", "power", "meta", "transient", "strain")
 _TOP = ("Lx", "Ly", "Lz", "Nx", "Ny", "Nz", "name", "desc", "graded", "dense_x", "dense_y", "dense_z", "run")
 
 
@@ -3676,7 +3736,9 @@ def _set_section(d, assignment):
     v = _parse_value(val)
     if sec == "transient" and not d.get("transient"):
         d["transient"] = M.tr_settings(None)
-    s = d.setdefault(sec, {})
+    if not isinstance(d.get(sec), dict):
+        d[sec] = {}
+    s = d[sec]
     keys = field.split(".")
     for k in keys[:-1]:
         if not isinstance(s.get(k), dict):
@@ -5614,13 +5676,15 @@ def memory_device(spec, what=None, program=None, erase=None, ispp=None, bake=Non
 
 
 def hot_device(spec, gate=None, drain=None, bias=None, age=None, monitor=None, K=None, n=None, reverse=True,
-               out=None, threads=None, log=None):
+               out=None, threads=None, log=None, fit=None):
     """0.3.1: hot carriers of a planar MOSFET (semihot): the lucky-electron
     gate current and substrate-current estimate at the device's bias (or
     --bias), and with age='t1,t2,...' (s) hot-carrier ageing at that bias as
     the stress: interface traps at the drain end, the monitor transfer curve
     (monitor 'V_D,V_G0,V_G1,N') solved again after each time, dV_th, dg_m
-    and the lifetime.  out: a CSV of the degradation (with age)."""
+    and the lifetime.  out: a CSV of the degradation (with age).
+    0.3.3: fit = measured dV_th(t) of that stress and monitor ('t:dV, ...'
+    in s:V, or a CSV file): K and n of Hu's law fitted to it (n given: only K)."""
     import semihot as HC
     log = log or (lambda *a: None)
     d, src = load_device(spec)
@@ -5654,6 +5718,19 @@ def hot_device(spec, gate=None, drain=None, bias=None, age=None, monitor=None, K
     VG = float(np.mean([cons[c].V for c in gi])); VD = float(np.mean([cons[c].V for c in di]))
     L3 = (t["Lx"], t["Ly"], t["Lz"])
     res = dict(device=d.get("name"), source=src, gate=gate, drain=drain, VG=VG, VD=VD)
+    if fit:
+        try:
+            meas = HC.read_measured(fit)
+        except (ValueError, OSError) as e:
+            raise AgentError(f"--fit: {e}")
+        mon = _monitor(monitor, VG, VD)
+        C = HC.calibrate(t, solver, models, T, graded, gate, drain, (VG, VD), mon, meas,
+                         n0=None if n is None else float(n), reverse=reverse, log=lambda m: log(m.splitlines()[0]))
+        res.update(fit=dict(K=C["K"], n=C["n"], slope=C["slope"], rms_decades=C["rms"], fixed_n=C["fixed_n"],
+                            rows=[dict(t_s=q["t"], measured_V=q["meas"], fitted_V=q["fit"]) for q in C["rows"]]),
+                   monitor=list(mon), reverse=bool(reverse), Vth0_V=C["fresh"]["Vth"],
+                   converged=bool(C["lucky"].get("stress_ok", True)), text=HC.calibrate_text(C))
+        return res
     if not age:
         log(f"solving the bias point of {d.get('name') or 'device'} ...")
         M.api_unstop()
@@ -5669,14 +5746,7 @@ def hot_device(spec, gate=None, drain=None, bias=None, age=None, monitor=None, K
     times = sorted(float(x) for x in re.split(r"[,;\s]+", str(age).strip()) if x)
     if not times or times[0] <= 0:
         raise AgentError("--age: stress times in seconds, e.g. 100,1000,1e4")
-    if monitor:
-        mv = [float(x) for x in re.split(r"[,;\s]+", monitor.strip()) if x]
-        if len(mv) != 4:
-            raise AgentError("--monitor: V_D,V_G0,V_G1,N, e.g. 0.05,0,1.2,13")
-        mon = (mv[0], mv[1], mv[2], int(mv[3]))
-    else:
-        sg = -1. if VD < 0 else 1.
-        mon = (0.05 * sg, 0., sg * max(abs(VG), 1.), 13)
+    mon = _monitor(monitor, VG, VD)
     A = HC.ageing(t, solver, models, T, graded, gate, drain, (VG, VD), mon, times,
                   K=HC.K_IT if K is None else float(K), n=HC.N_IT if n is None else float(n), reverse=reverse,
                   log=lambda m: log(m.splitlines()[0]))
@@ -5695,6 +5765,17 @@ def hot_device(spec, gate=None, drain=None, bias=None, age=None, monitor=None, K
                lifetime_gm_s=None if A["lifetime_gm"] != A["lifetime_gm"] else A["lifetime_gm"],
                csv=os.path.abspath(out) if out else None, text=HC.ageing_text(A) + "\n\n" + HC.lucky_text(r, t["Lz"]))
     return res
+
+
+def _monitor(monitor, VG, VD):
+    """The monitor transfer curve (V_D, V_G0, V_G1, N) of --monitor, or the default for this stress."""
+    if monitor:
+        mv = [float(x) for x in re.split(r"[,;\s]+", monitor.strip()) if x]
+        if len(mv) != 4:
+            raise AgentError("--monitor: V_D,V_G0,V_G1,N, e.g. 0.05,0,1.2,13")
+        return (mv[0], mv[1], mv[2], int(mv[3]))
+    sg = -1. if VD < 0 else 1.
+    return (0.05 * sg, 0., sg * max(abs(VG), 1.), 13)
 
 
 def light_device(spec, out=None, log=None):
@@ -5920,7 +6001,10 @@ def main(argv=None):
     s.add_argument("--age", metavar="T1,T2,...", help="stress times in s: run the ageing")
     s.add_argument("--monitor", metavar="VD,VG0,VG1,N", help="the monitor transfer curve (default 0.05,0,V_G,13)")
     s.add_argument("--forward", action="store_true", help="forward monitor (default: source and drain swapped)")
-    s.add_argument("--K", type=float, help="damage prefactor (default 4e11)"); s.add_argument("--n", type=float)
+    s.add_argument("--K", type=float, help="damage prefactor (default 4e11)")
+    s.add_argument("--n", type=float, help="time exponent (default 0.5; with --fit: fixed, only K fitted)")
+    s.add_argument("--fit", metavar="T:DV,...|FILE", help="measured dV_th (V) after stress times (s) at this stress "
+                   "and monitor, or a CSV of them: fit K and n of the ageing law")
     s.add_argument("--out", metavar="FILE.csv"); s.add_argument("--threads", type=int); s.add_argument("--json", action="store_true")
     s = sub.add_parser("memory", help="a memory cell: program/erase window, ISPP, retention (floating gate, "
                                       "charge trap); butterfly, noise margins, write margin (6T SRAM)")
@@ -6096,7 +6180,7 @@ def main(argv=None):
             _emit(R, args.json, R["text"])
         elif args.cmd == "hot":
             R = hot_device(args.device, args.gate, args.drain, args.bias, args.age, args.monitor, args.K, args.n,
-                           not args.forward, args.out, args.threads, log=say)
+                           not args.forward, args.out, args.threads, log=say, fit=args.fit)
             _emit(R, args.json, R["text"])
             return 0 if R["converged"] else 1
         elif args.cmd == "memory":

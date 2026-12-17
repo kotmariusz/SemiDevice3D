@@ -700,6 +700,8 @@ def check_device_json(d):
         num(c.get("face"),f"{w} face",0,len(Con.FNAME)-1,integer=True)
         num(c.get("bc"),f"{w} type (bc)",0,len(Con.BCNAME)-1,integer=True)
         num(c.get("V",0.),f"{w} voltage",-1e5,1e5)
+        num(c.get("poly",0.),f"{w} poly-gate doping",0.,1e22)
+        if c.get("ptype","") not in ("","n","p"): raise ValueError(f"{w}: poly type must be n or p")
     if len(d["cons"])>32: raise ValueError(f"{len(d['cons'])} contacts: the solver holds at most 32")
     if "desc" in d and not isinstance(d["desc"],str): raise ValueError("'desc' (the device's description) must be text")
     ims=d.get("implants") or []
@@ -709,7 +711,7 @@ def check_device_json(d):
         w=f"doping profile {i+1} ({im.get('label','')})"
         if im.get("dtype") not in ("n","p"): raise ValueError(f"{w}: type must be n or p")
         if im.get("face") not in Implant.FACES: raise ValueError(f"{w}: face must be one of {', '.join(Implant.FACES)}")
-        if im.get("kind","gauss") not in Implant.KINDS: raise ValueError(f"{w}: kind must be gauss or erfc")
+        if im.get("kind","gauss") not in Implant.KINDS: raise ValueError(f"{w}: kind must be gauss, erfc or pearson")
         num(im.get("peak"),f"{w} peak",0.,1e22)
         num(im.get("Lv"),f"{w} Lv",0.,1e7,strict_lo=True)
         num(im.get("Rp",0.),f"{w} Rp",0.,1e7); num(im.get("lat",0.),f"{w} lateral ratio",0.,10.)
@@ -749,6 +751,10 @@ def check_device_json(d):
     if "T" in so: num(so["T"],"temperature (solver T)",20.,2000.)
     if "caxis" in so and str(so["caxis"]).lower() not in CAXIS_ID:
         raise ValueError(f"solver caxis = {so['caxis']!r}: expected one of x, y, z, off")
+    if so.get("ii_nonlocal") is not None:              # 0.3.3: non-local impact ionisation
+        nl=so["ii_nonlocal"]
+        if not isinstance(nl,dict): raise ValueError("solver ii_nonlocal must be an object {on, lam_n, lam_p}")
+        num(nl.get("lam_n",II_LAM["n"]),"ii_nonlocal lam_n (nm)",0.,1e4); num(nl.get("lam_p",II_LAM["p"]),"ii_nonlocal lam_p (nm)",0.,1e4)
     pw=d.get("power")
     if pw is not None:                       # power-device settings (v0.2.2)
         if not isinstance(pw,dict): raise ValueError("'power' must be an object")
@@ -803,7 +809,7 @@ class Con:
     # Axis labels: for each face, what do i% and j% correspond to? (Box: i→X j→Y k→Z)
     FAXES={0:("Y","Z"),1:("Y","Z"),2:("X","Z"),3:("X","Z"),4:("X","Y"),5:("X","Y"),6:("X","Y")}
     def __init__(self,face,i0p,i1p,j0p,j1p,bc,V=0.,pm=4.05,label="",
-                 tox=10.,nox=0.,k0p=0.,k1p=1.,net="",stack=None,shape=None,metal=""):
+                 tox=10.,nox=0.,k0p=0.,k1p=1.,net="",stack=None,shape=None,metal="",poly=0.,ptype=""):
         self.face=face; self.i0p=i0p;self.i1p=i1p;self.j0p=j0p;self.j1p=j1p
         # contact metal (METALS key; "" = ideal ohmic / Schottky with phi_m = pm)
         self.metal=metal if metal in METALS else ""
@@ -823,6 +829,13 @@ class Con:
         # together outside the simulated cell) - they always carry the same
         # voltage, are swept together and their currents add up
         self.net=net or ""
+        # 0.3.3: a face gate of doped poly-Si (cm^-3; 0 = a metal, or a poly gate taken as
+        # degenerate): its own depletion layer adds to the oxide in inversion (poly depletion);
+        # ptype 'n' / 'p' ('' = from the work function: below 4.61 eV n+, else p+)
+        self.poly=max(0.,float(poly or 0.)); self.ptype=ptype if ptype in ("n","p") else ""
+    def poly_type(self):
+        """'n' or 'p': the poly gate's doping type."""
+        return self.ptype or ("n" if float(self.pm)<4.61 else "p")
     def to_idx(self,Nx,Ny,Nz,xs=None,ys=None,zs=None):
         """Fraction coords (0..1) -> inclusive node ranges (i0,i1,j0,j1).
         Pass the actual node coordinates (xs,ys,zs) whenever a grid exists:
@@ -882,8 +895,8 @@ class Con:
 
 def con_full(face,bc,V,lbl="",pm=4.05,tox=10.,nox=0.,net="",stack=None,metal=""):
     return Con(face,0.,1.,0.,1.,bc,V,pm,lbl,tox,nox,net=net,stack=stack,metal=metal)
-def con_part(face,i0p,i1p,j0p,j1p,bc,V,lbl="",pm=4.05,tox=10.,nox=0.,net="",stack=None,metal=""):
-    return Con(face,i0p,i1p,j0p,j1p,bc,V,pm,lbl,tox,nox,net=net,stack=stack,metal=metal)
+def con_part(face,i0p,i1p,j0p,j1p,bc,V,lbl="",pm=4.05,tox=10.,nox=0.,net="",stack=None,metal="",poly=0.):
+    return Con(face,i0p,i1p,j0p,j1p,bc,V,pm,lbl,tox,nox,net=net,stack=stack,metal=metal,poly=poly)
 def con_box(x0,y0,z0,x1,y1,z1,L,bc,V,lbl="",pm=4.05,net="",shape=None,metal=""):
     """Buried electrode occupying the box (nm) in a domain of size L=(Lx,Ly,Lz).
     A Gate box is a metal/poly electrode (e.g. inside an oxide-lined trench);
@@ -900,19 +913,44 @@ def layers_load(lst):
     if not lst: return []
     import semistrain as ST
     return ST.layers_from(lst)
+STRAIN_3D=dict(sti_w=200.,sti_d=300.,sti_stress=0.)     # 0.3.3: the trench isolation of a finite-width solve
 def strain_settings(st):
-    """The 'strain' setting of a device: {'on': bool, 'typed': None | [sxx, syy, szz] GPa}."""
+    """The 'strain' setting of a device: {'on': bool, 'typed': None | [sxx, syy, szz] GPa}
+    and (0.3.3, kept only when set) 'relax': the relaxed fraction of the SiGe
+    regions (0..1 or 'mb' - Matthews-Blakeslee equilibrium for each one's
+    thickness); 'full3d': a z-uniform device solved at its finite width
+    between trench isolation ('sti_w', 'sti_d' nm, 'sti_stress' GPa)."""
     st=dict(st or {})
     ty=st.get("typed")
     if ty is not None:
         ty=[float(v) for v in list(ty)[:3]]
         if len(ty)!=3: raise ValueError("strain 'typed' needs three stresses [sxx, syy, szz] (GPa)")
-    return dict(on=bool(st.get("on",True)),typed=ty)
+    out=dict(on=bool(st.get("on",True)),typed=ty)
+    rx=st.get("relax",0.)
+    if isinstance(rx,str) and rx.strip():
+        if rx.strip().lower()!="mb":
+            try: rx=float(rx)
+            except ValueError: raise ValueError("strain 'relax': a fraction 0..1 or 'mb' (Matthews-Blakeslee)")
+        else: rx="mb"
+    if not isinstance(rx,str):
+        rx=float(rx or 0.)
+        if not 0.<=rx<=1.: raise ValueError("strain 'relax': the relaxed fraction must be 0..1")
+    if rx: out["relax"]=rx
+    if st.get("full3d"):
+        out["full3d"]=True
+        for k,(lo,hi) in (("sti_w",(10.,1e5)),("sti_d",(10.,1e5)),("sti_stress",(-5.,5.))):
+            v=float(st.get(k,STRAIN_3D[k]))
+            if not lo<=v<=hi: raise ValueError(f"strain '{k}' must be {lo:g}..{hi:g}")
+            if v!=STRAIN_3D[k]: out[k]=v
+    return out
 def obj_dict(o):
     """vars() of a Reg/Con/Sheet, JSON-ready (shapes as dicts)."""
     d=dict(vars(o))
     if d.get("shape") is not None: d["shape"]=d["shape"].to_dict()
     if "xge" in d and not d["xge"]: del d["xge"]          # (a plain region's file stays as before)
+    if isinstance(o,Con):                                  # 0.3.3 poly gate only when used
+        if not d.get("poly"): d.pop("poly",None)
+        if not d.get("ptype"): d.pop("ptype",None)
     if isinstance(o,Implant):                              # 0.3.1 process fields only when used
         dflt=dict(species="",energy=0.,dose=0.,tilt=0.,rot=0.,nrot=1,masks=(),sig_l=0.,ann_T=0.,ann_t=0.,ann_f=1.)
         for k,v in dflt.items():
@@ -978,6 +1016,95 @@ def implant_range(species,E):
                               else (le-np.log(Es[-1]))*(np.log(y[-1])-np.log(y[-2]))/(np.log(Es[-1])-np.log(Es[-2])))))
     return f(Rp),f(dR),f(dL)
 
+# ── 0.3.3: skewed implant profiles (Pearson IV) ──────────────────────
+# The third and fourth moments of the range distribution (skewness gamma, kurtosis beta) per ion and
+# energy, interpolated like RANGE_SI; a recipe implant of kind 'pearson' uses them with the table's Rp
+# and straggle.  (gamma 0, beta 3: the Gaussian.)
+RANGE_SHAPE_SI={}
+def implant_shape(species,E):
+    """(gamma, beta) of an ion of energy E (keV) in silicon (BF2 = boron at 11/49 of the energy);
+    (0, 3) where the table has no data."""
+    sp=str(species); E=float(E)
+    if sp=="BF2": sp,E="B",E*11./49.
+    if sp not in RANGE_SHAPE_SI or not (E>0.): return 0.,3.
+    Es,ga,be=(np.asarray(v,float) for v in RANGE_SHAPE_SI[sp])
+    le=np.log(np.clip(E,Es[0],Es[-1]))
+    return float(np.interp(le,np.log(Es),ga)),float(np.interp(le,np.log(Es),be))
+def pearson_beta_min(g):
+    """The smallest kurtosis of a Pearson IV distribution of skewness g (Elderton and Johnson 1969)."""
+    g2=g*g
+    return (39.*g2+48.+6.*(g2+4.)**1.5)/(32.-g2)
+def pearson4(u,s,g,b):
+    """The Pearson IV density (not normalised) at u = x - mean, standard deviation s, skewness g,
+    kurtosis b (raised to just inside the type IV region where it is below it):
+    d ln f / du = (u - a) / (b0 + a u + b2 u^2), A = 10 b - 12 g^2 - 18, a = -g s (b + 3) / A,
+    b0 = -s^2 (4 b - 3 g^2) / A, b2 = -(2 b - 3 g^2 - 6) / A (Hobler, Langer and Selberherr 1987)."""
+    g=max(-1.95,min(1.95,float(g))); b=max(float(b),pearson_beta_min(g)+0.05)
+    A=10.*b-12.*g*g-18.
+    a=-g*s*(b+3.)/A; b0=-s*s*(4.*b-3.*g*g)/A; b2=-(2.*b-3.*g*g-6.)/A
+    q=math.sqrt(max(4.*b0*b2-a*a,1e-300))
+    u=np.asarray(u,float)
+    lnf=(0.5/b2)*np.log(np.abs(b0+a*u+b2*u*u))-(a/b2+2.*a)/q*np.arctan((2.*b2*u+a)/q)
+    return np.exp(lnf-np.max(lnf))
+_PEARSON_CACHE={}
+_trapz=getattr(np,"trapezoid",None) or np.trapz        # (numpy 2 renamed it)
+def pearson_profile(Rp,s,g,b,Dt=0.,n=4001):
+    """The vertical profile (x nm, f per nm) of unit dose: Pearson IV of mean Rp and sigma s, scaled so
+    that the whole dose stays in the silicon (x >= 0); after an anneal (Dt nm^2)
+    spread by a Gaussian of variance 2 Dt with a reflecting surface."""
+    key=(round(Rp,6),round(s,6),round(g,4),round(b,4),round(Dt,6),n)
+    if key in _PEARSON_CACHE: return _PEARSON_CACHE[key]
+    s=max(float(s),1e-3); sa=math.sqrt(s*s+2.*max(Dt,0.))
+    xmax=max(Rp+14.*s+8.*sa,10.*s)
+    x=np.linspace(0.,xmax,n); dx=x[1]-x[0]
+    f=pearson4(x-Rp,s,g,b)
+    tot=_trapz(f,x); f=f/tot if tot>0 else f              # (the whole dose in x >= 0)
+    if Dt>0.:                                              # the anneal: a Gaussian, the surface reflecting
+        w=math.sqrt(2.*Dt); m=int(min(np.ceil(6.*w/dx),2*n))
+        kx=np.arange(-m,m+1)*dx; ker=np.exp(-kx*kx/(2.*w*w)); ker/=ker.sum()
+        fe=np.concatenate([np.zeros(m),f[::-1],f[1:],np.zeros(m)])     # mirror image above the surface
+        c=np.convolve(fe,ker,mode="same")[m+n-1:m+2*n-1]
+        f=c; tot=_trapz(f,x); f=f/tot if tot>0 else f
+    out=(x,f); _PEARSON_CACHE[key]=out
+    if len(_PEARSON_CACHE)>256: _PEARSON_CACHE.pop(next(iter(_PEARSON_CACHE)))
+    return out
+
+# ── 0.3.3: boron penetration from a p+ poly gate through the gate oxide ──
+# Boron in SiO2: D = 1.83e-2 cm^2/min exp(-3.82 eV/kT) (Aoyama, Suzuki and Tashiro, J. Electrochem.
+# Soc. 140, 3624 (1993): dry oxide); fluorine from a BF2-implanted gate raises it (Aoyama, Suzuki and
+# Tashiro, J. Appl. Phys. 77, 417 (1995): D grows with the fluorine in the oxide), nitrogen in an
+# oxynitride lowers it (the 1993 paper) - both as factors on D.  At the poly/oxide interface boron
+# segregates into the oxide: m = C_Si / C_SiO2 = 0.3 (Grove, Leistiko and Sah 1964).
+BPEN_D0=1.83e-2/60.; BPEN_EA=3.82; BPEN_SEG=0.3
+def _ierfc(z):
+    return math.exp(-z*z)/math.sqrt(math.pi)-z*math.erfc(z)
+def boron_penetration(tox_nm,NB,T_C,t_s,f_F=1.,f_N=1.):
+    """Boron that crosses a gate oxide tox_nm thick from a p+ poly gate (boron NB cm^-3) during an
+    anneal (T_C deg C, t_s s): the oxide a slab with the gate's boron at its top (NB / m) and the
+    silicon below a sink - the time-lag problem (Crank 1975, 4.3): the dose through
+    Q = 4 C0 sqrt(D t) sum_k ierfc((2k+1) tox / (2 sqrt(D t))) (images; D t < tox^2 / 2) or
+    C0 tox [tau - 1/6 - (2/pi^2) sum_n (-1)^n/n^2 exp(-n^2 pi^2 tau)] (tau = D t / tox^2).
+    f_F, f_N multiply D (fluorine > 1, nitrogen < 1).  Returns dict(Q cm^-2, D cm^2/s, tau, L nm: the
+    erfc length of its spread in the silicon, 2 sqrt(D_Si t / 2) - most of it arrives late)."""
+    if not (tox_nm>0. and NB>0. and T_C>0. and t_s>0.): return dict(Q=0.,D=0.,tau=0.,L=0.)
+    kT=8.617333e-5*(T_C+273.15)
+    D=BPEN_D0*math.exp(-BPEN_EA/kT)*max(float(f_F),0.)*max(float(f_N),0.)
+    l=tox_nm*1e-7; C0=NB/BPEN_SEG; tau=D*t_s/(l*l)
+    if tau<=0.: Q=0.
+    elif tau<0.5:
+        s=math.sqrt(tau); Q=4.*C0*l*s*sum(_ierfc((2*k+1)/(2.*s)) for k in range(12))
+    else:
+        Q=C0*l*(tau-1./6.-2./math.pi**2*sum((-1)**n/n**2*math.exp(-n*n*math.pi**2*tau) for n in range(1,60)))
+    L=2.*math.sqrt(max(implant_Dt("B",T_C,t_s),0.)/2.)
+    return dict(Q=max(Q,0.),D=D,tau=tau,L=L)
+def boron_pen_implant(tox_nm,NB,T_C,t_s,x0,x1,f_F=1.,f_N=1.,label="boron through the gate oxide"):
+    """The penetrated boron as a doping profile under the gate x0..x1 (face y0): an erfc of the
+    dose boron_penetration gives (None if under 1e8 cm^-2)."""
+    b=boron_penetration(tox_nm,NB,T_C,t_s,f_F,f_N)
+    if not b["Q"]>1e8: return None
+    L=max(b["L"],0.5)
+    return Implant("p",b["Q"]*math.sqrt(math.pi)/(L*1e-7),"y0",x0,x1,kind="erfc",Lv=L,lat=0.,label=label)
+
 def implant_Dt(species,T_C,t_s,factor=1.):
     """D t (nm^2) of an anneal at T_C (deg C) for t_s seconds; factor: an
     enhancement (transient-enhanced diffusion, 1 = none)."""
@@ -1028,7 +1155,7 @@ class Implant:
       ann_T, ann_t, ann_f   an anneal (deg C, s, diffusion enhancement): every
               variance grows by 2 D t, the dose kept (a reflecting surface)"""
     FACES=("y0","y1","x0","x1","z0","z1")
-    KINDS=("gauss","erfc")
+    KINDS=("gauss","erfc","pearson")
     def __init__(self,dtype="p",peak=1e17,face="y0",a0=0.,a1=1e9,b0=0.,b1=1e9,kind="gauss",
                  Lv=100.,Rp=0.,lat=0.8,label="",species="",energy=0.,dose=0.,tilt=0.,rot=0.,nrot=1,
                  masks=(),sig_l=0.,ann_T=0.,ann_t=0.,ann_f=1.):
@@ -1045,8 +1172,9 @@ class Implant:
         self.sig_l=max(0.,float(sig_l or 0.))
         self.ann_T=float(ann_T or 0.); self.ann_t=float(ann_t or 0.); self.ann_f=float(ann_f if ann_f is not None else 1.)
         if self.recipe():
-            self.dtype=SPECIES[self.species]; self.kind="gauss"
+            self.dtype=SPECIES[self.species]; self.kind="pearson" if self.kind=="pearson" else "gauss"
             g=self.geom(); self.peak=g["peak"]; self.Rp=g["Rv"]; self.Lv=math.sqrt(2.)*g["sv"]
+        if self.kind=="pearson" and not self.recipe(): self.kind="gauss"   # (Pearson IV: from the table's moments only)
         self.label=label or (f"{self.species} {self.energy:g} keV {self.dose:.0e}" if self.recipe() else
                              f"{self.dtype} {self.kind} {self.peak:.0e} @{self.face}")
     def recipe(self):
@@ -1073,6 +1201,13 @@ class Implant:
             # the whole dose stays in the silicon: as implanted, the Gaussian's part above the surface
             # is folded back in by the normalisation; after an anneal the reflecting image term does it
             if not Dt>0.: peak/=max(1.-0.5*math.erfc(Rv/(math.sqrt(2.)*sv)),1e-3)
+            if self.kind=="pearson":                       # 0.3.3: the skewed profile of the table's moments
+                ga,be=implant_shape(self.species,self.energy)
+                x,f=pearson_profile(Rv,sv0,ga,be,Dt)
+                peak=self.dose*1e7*float(np.max(f))
+                return dict(Rv=Rv,sv=sv,st=math.sqrt(st0**2+2.*Dt),sp=math.sqrt(sp0**2+2.*Dt),peak=peak,
+                            Lerfc=math.sqrt(max(self.Lv,1e-6)**2+4.*Dt),Dt=Dt,img=Dt>0.,gamma=ga,beta=be,
+                            xmax=float(x[np.argmax(f)]),vx=x,vf=f)
         else:
             Rv=self.Rp; sv0=max(self.Lv,1e-6)/math.sqrt(2.)
             sl=self.sig_l if self.sig_l>0. else max(self.lat*self.Lv,1e-6)/math.sqrt(2.)
@@ -1103,6 +1238,7 @@ class Implant:
             return v
         g=self.geom(); dd=np.maximum(d,0.)
         if self.kind=="erfc": v=self.peak*_ufunc(math.erfc,dd/g["Lerfc"])
+        elif "vf" in g: v=self.dose*1e7*np.interp(dd,g["vx"],g["vf"],right=0.)    # Pearson IV (per nm -> cm^-3)
         else:
             v=np.exp(-(dd-g["Rv"])**2/(2.*g["sv"]**2))
             if g["img"]: v=v+np.exp(-(dd+g["Rv"])**2/(2.*g["sv"]**2))      # the surface reflects
@@ -1111,7 +1247,7 @@ class Implant:
         inf=float("inf")
         W=(self.a0 if self.a0>0. else -inf,self.a1 if self.a1<L3[ia] else inf,
            self.b0 if self.b0>0. else -inf,self.b1 if self.b1<L3[ib] else inf)
-        th=math.radians(self.tilt) if self.kind=="gauss" else 0.; tt=math.tan(th)
+        th=math.radians(self.tilt) if self.kind!="erfc" else 0.; tt=math.tan(th)
         tot=np.zeros(len(P))
         for k in range(self.nrot):
             ph=math.radians(self.rot+360.*k/self.nrot); ca,cb=math.cos(ph),math.sin(ph)
@@ -1147,7 +1283,8 @@ class Implant:
         try: g=self.geom()
         except Exception as e: return str(e)
         t=(f"{self.species} {self.energy:g} keV {self.dose:.2g} cm⁻²: " if self.recipe() else "")
-        t+=f"peak {g['peak']:.2e} cm⁻³ at {g['Rv']:.1f} nm, σ {g['sv']:.1f} nm"
+        t+=f"peak {g['peak']:.2e} cm⁻³ at {g.get('xmax',g['Rv']):.1f} nm, σ {g['sv']:.1f} nm"
+        if "gamma" in g: t+=f", γ {g['gamma']:+.2f}, β {g['beta']:.2f}"
         if self.tilt>0.: t+=f", tilt {self.tilt:g}°×{self.nrot}"
         if g["Dt"]>0.: t+=f", anneal √(2Dt) {math.sqrt(2*g['Dt']):.1f} nm"
         return t
@@ -1234,7 +1371,7 @@ def implant_lines(t):
         q,ia,ib=im.axes(); (a0,a1),(b0,b1)=im.window(L3)
         c=[0.,0.,0.]; c[ia]=0.5*(a0+a1); c[ib]=0.5*(b0+b1)
         out[q].extend(roots(q,c))
-        for depth in {0.5,im.Rp} if im.kind=="gauss" and im.Rp>1. else {0.5}:
+        for depth in {0.5,im.Rp} if im.kind!="erfc" and im.Rp>1. else {0.5}:
             dpos=depth if im.face[1]=="0" else L3[q]-depth
             for ax,(lo,hi) in ((ia,(im.a0,im.a1)),(ib,(im.b0,im.b1))):
                 if lo<=0. and hi>=L3[ax]: continue
@@ -3142,6 +3279,115 @@ def T_fx_avalanche_diode():
     # behind these numbers.
     return _aval_diode(True)
 
+def _fp_diode(plate=True, Lfp=3000., tfp=400.):
+    """A planar p+/n (1e16) junction's edge, 2-D section (0.3.3): the p+ is implanted
+    through a window in a 600 nm field oxide (junction ~1 um deep, rounded under the mask edge);
+    with plate=True a metal field plate on the anode net runs Lfp past the window edge over
+    tfp nm of oxide."""
+    Lx,Ly,Lz=16000.,7600.,200.; Tox=600.; Xw=4000.; Nd=1e16; Wnp=500.
+    regs=[Reg("Si",0,0,0,Lx,Ly,Lz,"n",Nd,"n drift (1e16)"),
+          Reg("SiO2",Xw,0,0,Lx,Tox,Lz,"i",0.,"field oxide"),
+          Reg("Si",0,Ly-Wnp,0,Lx,Ly,Lz,"n",1e19,"n+ substrate")]
+    imps=[Implant("p",1e19,"y0",0.,Xw,kind="gauss",Lv=400.,Rp=Tox,lat=0.8,label="p+ anode (through the window)")]
+    cons=[con_part(2,0.,(Xw-200.)/Lx,0.,1.,0,0.,"Anode"),con_full(3,0,0.,"Cathode")]
+    dx=[Xw]
+    if plate:
+        x0,x1=Xw+200.,Xw+Lfp
+        cons.append(con_box(x0,0.,0.,x1,Tox-tfp,Lz,(Lx,Ly,Lz),2,0.,"Field plate",pm=4.1,net="Anode"))
+        dx+= [x1]
+    return dict(Lx=Lx,Ly=Ly,Lz=Lz,Nx=80,Ny=76,Nz=2,regs=regs,cons=cons,implants=imps,tau0=1e-8,
+                ivc=0,ivS=0.,ivE=-60.,ivN=61,bv_thr=0.,ivnet="Anode",
+                dense_x=dx,dense_y=[Tox,Tox+1050.,Ly-Wnp],dense_z=[],models=M_DEFAULT|M_II,
+                desc="Field plate: planar p+/n (1e16) junction edge"+
+                     (f", metal plate {Lfp/1000:g} um over {tfp:g} nm oxide" if plate else ", no field plate")+
+                     " - reverse sweep to -60 V")
+
+def _fp_ldmos(plate=True, Nd=1.4e16, Lfp=3000., Vd=160., Nsub=1.5e15, Ly=16000., Ny=80):
+    """An n-channel LDMOS's drain extension in the off-state, 2-D section (0.3.3): p- substrate
+    Nsub, a p-body implant, n+ source and p+ tap, gate on 25 nm oxide over the channel and the drift's
+    end in the active window, a 400 nm field oxide (x 3 ... 12 um) over the n drift (Nd, 1.5 um
+    under the oxide: 1.4e16 -> 2.1e12 cm^-2, twice the RESURF dose; 7e15 -> ~1e12, RESURF), n+ drain
+    diffused from its own window under the oxide's end.  plate=True: the gate runs on over the field
+    oxide as a field plate to Lfp past the oxide's edge (350 nm of oxide under it)."""
+    Lx,Lz=14000.,200.; Tfo=400.; xs0,xs1=600.,1600.; xb=2200.; xd0=2000.; xo0,xo1=3000.,12000.; xdr=12500.
+    regs=[Reg("Si",0,0,0,Lx,Ly,Lz,"p",Nsub,f"p- substrate ({Nsub:.2g})"),
+          Reg("Si",xd0,0,0,Lx,Tfo+1500.,Lz,"n",Nd,f"n drift ({Nd:.2g})"),
+          Reg("SiO2",xo0,0,0,xo1,Tfo,Lz,"i",0.,"field oxide (400 nm)"),
+          Reg("Si",xs0,0,0,xs1,200.,Lz,"n",5e19,"n+ source"),
+          Reg("Si",0,0,0,xs0,200.,Lz,"p",1e19,"p+ body tap")]
+    imps=[Implant("p",1e17,"y0",0.,xb,kind="gauss",Lv=500.,Rp=0.,lat=0.8,label="p-body"),
+          # the drain diffused under the oxide's end: its corner (the drain window's edge) inside the n+
+          Implant("n",5e19,"y0",xo1-500.,Lx,kind="gauss",Lv=500.,Rp=0.,lat=0.8,label="n+ drain")]
+    L3=(Lx,Ly,Lz)
+    cons=[con_part(2,0.,xs1/Lx,0.,1.,0,0.,"Source"),
+          con_part(2,(xs1-100.)/Lx,xo0/Lx,0.,1.,2,0.,"Gate",4.1,tox=25.),
+          con_part(2,(xdr+200.)/Lx,1.,0.,1.,0,0.,"Drain"),
+          con_full(3,0,0.,"Substrate")]
+    dx=[xs0,xs1-100.,xs1,xd0,xb,xo0,xo1,xdr]
+    if plate:
+        cons.append(con_box(xo0+100.,0.,0.,xo0+Lfp,50.,Lz,L3,2,0.,"Gate field plate",pm=4.1,net="Gate"))
+        dx+=[xo0+100.,xo0+Lfp]
+    return dict(Lx=Lx,Ly=Ly,Lz=Lz,Nx=92,Ny=Ny,Nz=2,regs=regs,cons=cons,implants=imps,tau0=1e-8,
+                ivc=2,ivS=0.,ivE=Vd,ivN=int(Vd/2)+1,bv_thr=0.,ivnet="Drain",ivout="Drain",
+                dense_x=dx,dense_y=[200.,Tfo,1200.,Tfo+1500.],dense_z=[],models=M_DEFAULT|M_II,
+                desc=f"Field plate: LDMOS drain extension, off-state, drift {Nd:.2g}"+
+                     (f", gate field plate {Lfp/1000:g} um over the field oxide" if plate else ", no field plate")+
+                     f" - drain swept to {Vd:g} V")
+
+def T_fp_ldmos():
+    """Field plate: LDMOS drain extension (off-state) - a gate field plate lets the drift carry twice the RESURF dose.
+
+    Device: 2-D section of a lateral n-channel DMOS: p- substrate 1.5e15 (16 um deep), p-body (1e17)
+    under the n+ source and p+ tap, the gate on 25 nm oxide over the channel; a 400 nm field oxide
+    from x = 3 to 12 um over an n drift of 1.4e16, 1.5 um deep under it (2.1e12 cm-2: twice the
+    RESURF dose, for half the drift resistance); the n+ drain diffused under the oxide's end. The
+    gate metal runs on over the field oxide to x = 6 um as a field plate (350 nm of oxide under it).
+    Source, gate and substrate at 0 V; impact ionisation on.
+    Run: Run solves 0 V; Sweep is the drain from 0 to 160 V (2 V steps), the knee traced by current.
+    Look at: Field & Mobility (|E| at the oxide's edge, x = 3 um, and at the plate's end, x = 6 um),
+    3D Slicer log10 G avalanche (where it breaks down), I-V (BV in the parameter list).
+    Expect: BV 130.8 V with the plate (the knee traced by current; past it the run goes on along
+    the avalanche branch), 15-30 minutes; without the plate (B) the drift's charge piles the field up
+    at the oxide's source-side edge, under the gate's step: BV 56.4 V. At the RESURF dose (7e15,
+    variants C and D) the drift depletes evenly from the substrate by itself: 153.1 V without a plate
+    (where the solver stops converging),
+    and the plate costs voltage (136 V, not traced: the solver stops there) - it adds a peak at its
+    end and puts more of the voltage on the drain side, which then breaks down under the n+ drain.
+    Theory: the RESURF condition, a drift dose of ~1e12 cm-2 (Appels and Vaes 1979; Ludikhuize
+    2000); a drift above it needs field plates (or a top layer) to hold the voltage; the 1-D
+    junction of the n+ drain on the 1.5e15 substrate breaks down at 213 V (the ionisation integral,
+    `semiagent.py check`; Baliga's closed form ~220 V): the plate's 131 V is set at the surface.
+    Variants: B no plate; C the RESURF drift (7e15) without a plate; D the RESURF drift with the plate.
+    Try: the plate's length (Contacts page: the Gate field plate box), the drift doping (Regions page).
+    Limits: isothermal; local ionisation model; no oxide charge; the drift's resistance (the on-state)
+    is not swept here - its sheet resistance halves with the doubled dose.
+    Sources: Ludikhuize 2000 (RESURF review); Baliga 2019 (ch. 3, field plates)."""
+    return _fp_ldmos(True)
+
+def T_fp_diode():
+    """Field plate: the edge of a planar p+/n junction, with and without a metal field plate.
+
+    Device: 2-D section of a planar silicon diode: n drift 1e16, 7 um to the n+ substrate; the p+
+    anode (1e19) is implanted through a window in a 600 nm field oxide, which makes a junction ~1 um
+    deep that curves up to the surface under the mask edge (x = 4 um). The anode metal runs on as a
+    field plate, 3 um past the window over 400 nm of oxide; impact ionisation on.
+    Run: Run solves 0 V; Sweep is the anode from 0 to -60 V (1 V steps), the knee traced by current.
+    Look at: Field & Mobility (|E| at the junction corner and at the plate's end), 3D Slicer
+    log10 G avalanche (where breakdown starts), I-V (BV in the parameter list).
+    Expect: the plate holds the leakage flat to ~44 V and breaks down at BV = 44.8 V (the knee near
+    44.9 V traced by current, 73 points, 4-8 minutes); without it (variant B) the corner breaks
+    down at 39.9 V (83 points, ~4 minutes) - the plate wins 12 %, 84 % of the parallel-plane
+    junction instead of 75 %. Past the knee both run on along the drift's series resistance.
+    Theory: the parallel-plane junction breaks down at ~52 V (the 1-D avalanche template); a
+    cylindrical junction of radius r_j = 1 um at 0.55 of that, ~29 V (Baliga's closed form) - the
+    implanted corner here is rounder and shallower-graded than an abrupt cylinder.
+    Variants: B has no field plate: the corner field is not spread out and breaks down first.
+    Try: the plate's length (Contacts page: the Field plate box) or the oxide under it; a 1e15 drift.
+    Limits: local ionisation model (the non-local one, Solver page, gives a few % less in the
+    junction's decaying field); no oxide charge; isothermal.
+    Sources: Baliga 2019 (ch. 3, edge terminations); Sze and Ng 2007 (ch. 2)."""
+    return _fp_diode(True)
+
 def _tr_pin(tau=1e-6):
     """Si PiN power rectifier, ~600 V class, quasi-1-D (vertical along y): p+
     anode 5 um (1e19), n- drift 60 um (1e14), n+ cathode 5 um (1e19); the cell
@@ -4174,15 +4420,19 @@ def T_rw_thyristor_800v():
     voltage and the n- base floats.
     Look at: I-V (Anode current against the gate voltage, log scale), 3D Slicer log10(n) and log10(p)
     before and after latching.
-    Expect: Sweep raises the gate from 0 to 1 V: the cathode junction injects, the npn and pnp gains
-    add up and the thyristor latches near V_G = 0.65 V; the anode current jumps by ~3 decades.
-    Try: Anode = 400 V at gate 0 (the blocking state; slower: the floating n- base needs its own
-    balance step).
-    Limits: the gate is voltage-forced, so after latching it sinks current; 2-3 gate points right at the
-    latching jump (0.62-0.75 V) do not converge (the regenerative switch-on has no gradual path at a fixed
-    gate voltage), the points after it do; the sweep takes 10-20 minutes. No avalanche, no turn-off
+    Expect: Sweep (Drive = arc length, 0.3.3) follows the gate characteristic itself: the cathode
+    junction injects, the anode current rises exponentially with V_G until the npn and pnp gains add
+    up to one - the trigger, V_GT = 0.62 V at I_A = 3 uA per cell (the I-V tab reports it as V_t1) -
+    and there the curve turns back: the pair now holds itself on, and the trace returns to V_G = 0
+    latched, ~1700 A/cm2 (8e-5 A per cell) at the gate voltage that blocked 3e-11 A/cm2 at the
+    start; the gate sinks ~30 uA. 74 points, about 40 s.
+    Try: Drive = voltage (the 0.3.2 sweep: it jumps at V_GT, 2-3 points there fail, 10-20 minutes);
+    Start -5 V: the latched branch carries on to negative gate voltage (the anode-to-gate path) - this
+    gate cannot turn the device off; Anode = 400 V at gate 0 (the blocking state; slower: the
+    floating n- base needs its own balance step).
+    Limits: the gate is voltage-forced, so after latching it sinks current. No avalanche, no turn-off
     transient, no self-heating.
-    Sources: Baliga 2019; Sze and Ng 2007; data sheets."""
+    Sources: Baliga 2019; Sze and Ng 2007; Keller 1977 (arc length); data sheets (BT151: V_GT 0.6 V)."""
     # Design notes (the description before 0.3.0):
     # Si thyristor / SCR, 800 V class (BT151-like).
     # Four-layer p+ n- p n+ structure: two of the three junctions block in
@@ -4209,9 +4459,10 @@ def T_rw_thyristor_800v():
         con_full(3, 0, 2., "Anode"),
     ]
     return dict(Lx=Lx,Ly=Ly,Lz=Lz,Nx=Nx,Ny=Ny,Nz=Nz,regs=regs,cons=cons,
-                ivc=1,ivS=0.,ivE=1.0,ivN=21,ivout="Anode",
+                ivc=1,ivS=0.,ivE=1.0,ivN=21,ivout="Anode",ivdrive="arc length",ivI0=1e-12,ivI1=1e-3,
                 dense_x=[],dense_y=[],dense_z=[],
-                desc="Si thyristor/SCR 800V (BT151-like) - 4-layer pnpn; gate sweep shows latching")
+                desc="Si thyristor/SCR 800V (BT151-like) - 4-layer pnpn; the gate sweep (arc length) traces the "
+                     "trigger at V_GT ~0.62 V and comes back latched")
 
 # ══════════════════════════════════════════════════════════════
 #  CMOS LOGIC
@@ -5806,6 +6057,24 @@ IMP65 = {"n": [("B", 7., 4e13, 30., 4, "off", "halo B 7 keV 4e13 30° ×4"),
                ("BF2", 2., 1e15, 0., 1, "off", "extension BF2 2 keV 1e15"),
                ("B", 2., 3e15, 0., 1, "sp", "deep S/D B 2 keV 3e15")]}
 
+# 0.3.3: a 45 nm high-k/metal-gate process: 0.7 nm SiO2 interlayer under 2.0 nm HfO2 (EOT 1.05 nm),
+# TiN-based metal gates with near-band-edge effective work functions set by capping layers (La: 4.15 eV
+# for the NMOS, Al: 4.95 eV for the PMOS), L = 35 nm, 1.0 V; halo, extensions, spacers, one spike anneal
+N45 = dict(N65, L=35., sd=60., h=80., tox=1.0545, stack=[("SiO2", 0.7), ("HfO2", 2.0)], Ly=120., well=2e17,
+           VDD=1.0, off_n=4., sp_n=25., off_p=8., sp_p=30., pm_n=4.15, pm_p=4.95, gate_mat="TiN",
+           gname_n="(TiN, 4.15 eV)", gname_p="(TiN, 4.95 eV)", name="45 nm",
+           diel="HfO2 2.0 nm on SiO2 0.7 nm (EOT 1.05 nm), TiN gate", sti=60., sti_d=120., Ly_inv=300., well_d=220.)
+IMP45 = {"n": [("B", 5., 3e13, 30., 4, "off", "halo B 5 keV 3e13 30° ×4"),
+               ("As", 1., 1e15, 0., 1, "off", "extension As 1 keV 1e15"),
+               ("As", 15., 3e15, 0., 1, "sp", "deep S/D As 15 keV 3e15")],
+         "p": [("P", 7., 8e13, 30., 4, "off", "halo P 7 keV 8e13 30° ×4"),
+               ("BF2", 1.5, 1e15, 0., 1, "off", "extension BF2 1.5 keV 1e15"),
+               ("B", 1.5, 3e15, 0., 1, "sp", "deep S/D B 1.5 keV 3e15")]}
+N45["tab"] = IMP45
+# its twin before high-k: 1.2 nm SiON and doped poly gates (the same implants), for the A/B compare
+N45_SION = dict(N45, tox=1.2, stack=None, pm_n=4.05, pm_p=5.17, gate_mat="poly-Si", gname_n="(n+ poly)",
+                gname_p="(p+ poly)", diel="SiON 1.2 nm, poly gate")
+
 # 0.3.2: the 0.25 um generation's process for the old NMOS/PMOS/CMOS templates' variants built
 # from implants (7 nm gate oxide, 200 nm poly, 15 nm offset and 70 nm spacers; one RTA)
 N025 = dict(L=320., sd=130., h=200., tox=7., Ly=400., well=3e17, VDD=1.5, T_ann=1000., t_ann=10.,
@@ -5818,6 +6087,10 @@ IMP025 = {"n": [("B", 25., 1.5e13, 30., 4, "off", "halo B 25 keV 1.5e13 30° ×4
           "p": [("As", 80., 1.5e13, 30., 4, "off", "halo As 80 keV 1.5e13 30° ×4"),
                 ("BF2", 15., 4e14, 0., 1, "off", "LDD BF2 15 keV 4e14"),
                 ("BF2", 30., 3e15, 0., 1, "sp", "deep S/D BF2 30 keV 3e15")]}
+
+def _gname(pol, p):
+    """The gate's name in a planar CMOS builder: '(n+ poly)' / '(p+ poly)' or the process's metal."""
+    return p.get("gname_" + pol) or ("(n+ poly)" if pol == "n" else "(p+ poly)")
 
 def _imp65(pol, x0g, x1g, win=(0., 1e9), halo=True, p=N65, tag="", tab=None):
     """The implant sequence of a 65 nm transistor whose gate runs x0g..x1g
@@ -5839,7 +6112,8 @@ def _lay65(pol, x0g, x1g, liner=0., p=N65, x_lo=0., x_hi=1e9, tag=""):
     liner 60 nm thick (stress in GPa, + tensile) over the source/drain and the gate."""
     import semistrain as ST
     sp, h = p["sp_" + pol], p["h"]
-    L = [ST.Layer("poly-Si", x0g, x1g, 0., 1e9, 0., h, 0., "poly gate" + tag),
+    gm = p.get("gate_mat", "poly-Si")
+    L = [ST.Layer(gm, x0g, x1g, 0., 1e9, 0., h, 0., ("poly" if gm == "poly-Si" else gm) + " gate" + tag),
          ST.Layer("Si3N4", x0g - sp, x0g, 0., 1e9, 0., h, 0., "spacer" + tag),
          ST.Layer("Si3N4", x1g, x1g + sp, 0., 1e9, 0., h, 0., "spacer" + tag)]
     if liner:
@@ -5855,9 +6129,12 @@ def _sige65(x_s1, x_d0, x_d1, Lz, xge=0.25, x_s0=0., tag=""):
     return [Reg("Si", x_s0, 0, 0, x_s1 - 5., 35., Lz, "p", 2e20, f"SiGe {xge * 100:g}% source" + tag, xge=xge),
             Reg("Si", x_d0 + 5., 0, 0, x_d1, 35., Lz, "p", 2e20, f"SiGe {xge * 100:g}% drain" + tag, xge=xge)]
 
-def _mos65(pol="n", halo=True, sige=0., liner=0., L=None, p=N65, well=None, vd=None):
+def _mos65(pol="n", halo=True, sige=0., liner=0., L=None, p=N65, well=None, vd=None, poly=0., bpen=None):
     """A 65 nm planar MOSFET in one 2-D section (100 nm deep along z):
-    source/drain 80 nm, spacers, the gate; the bulk contact at the bottom."""
+    source/drain 80 nm, spacers, the gate; the bulk contact at the bottom.
+    poly: the gate's poly doping (cm^-3; 0: a metal at the band edge, no
+    depletion - 0.3.3); bpen: boron penetration from a p+ poly gate during an
+    anneal, dict(T, t, NB, f_F, f_N) (boron_penetration)."""
     L = p["L"] if L is None else float(L)
     sd, sp = p["sd"], p["sp_" + pol]
     x0g = sd + sp; x1g = x0g + L; Lx = x1g + sp + sd
@@ -5870,16 +6147,22 @@ def _mos65(pol="n", halo=True, sige=0., liner=0., L=None, p=N65, well=None, vd=N
     V = sg * p["VDD"]
     cons = [con_part(2, 0., (sd - 10.) / Lx, 0., 1., 0, 0., "Source"),
             con_part(2, (Lx - sd + 10.) / Lx, 1., 0., 1., 0, V if vd is None else sg * vd, "Drain"),
-            con_part(2, x0g / Lx, x1g / Lx, 0., 1., 2, V, "Gate " + ("(n+ poly)" if pol == "n" else "(p+ poly)"),
-                     4.05 if pol == "n" else 5.17, tox=p["tox"]),
+            con_part(2, x0g / Lx, x1g / Lx, 0., 1., 2, V, "Gate " + _gname(pol, p),
+                     p.get("pm_" + pol, 4.05 if pol == "n" else 5.17), tox=p["tox"], poly=poly, stack=p.get("stack")),
             con_full(3, 0, 0., "Bulk")]
+    ims = _imp65(pol, x0g, x1g, halo=halo, p=p, tab=p.get("tab"))
+    if bpen:
+        b = boron_pen_implant(p["tox"], bpen.get("NB", 1e20), bpen["T"], bpen["t"], x0g, x1g,
+                              bpen.get("f_F", 1.), bpen.get("f_N", 1.))
+        if b is not None: ims = ims + [b]
     t = dict(Lx=Lx, Ly=Ly, Lz=Lz, Nx=56, Ny=36, Nz=3, regs=regs, cons=cons,
-             implants=_imp65(pol, x0g, x1g, halo=halo, p=p), layers=_lay65(pol, x0g, x1g, liner, p),
+             implants=ims, layers=_lay65(pol, x0g, x1g, liner, p),
              ivc=2, ivS=0., ivE=V, ivN=25, wl=Lz / L, models=255,
              dense_x=[x0g - sp, x0g, x1g, x1g + sp], dense_y=[0., 20., 60.], dense_z=[],
-             desc=f"65 nm planar {'N' if pol == 'n' else 'P'}MOSFET, L = {L:g} nm, SiON 1.9 nm"
+             desc=f"{p.get('name', '65 nm')} planar {'N' if pol == 'n' else 'P'}MOSFET, L = {L:g} nm, {p.get('diel', 'SiON 1.9 nm')}"
                   + (", halo" if halo else ", no halo") + (f", SiGe {sige * 100:g}%" if sige else "")
-                  + (f", liner {liner:+g} GPa" if liner else ""))
+                  + (f", liner {liner:+g} GPa" if liner else "")
+                  + (f", poly gate {poly:.0e}" if poly else "") + (", boron penetration" if bpen else ""))
     if sige or liner:
         t["strain"] = dict(on=True, typed=None)
     return t
@@ -5923,12 +6206,15 @@ def _inv65(strain=False, p=N65, tab=None):
     fx = lambda a, b: (a / Lx, b / Lx)
     VDD = p["VDD"]
     cons = [con_part(2, *fx(0., sd - 10.), 0., 1., 0, 0., "GND", net="GND"),
-            con_part(2, *fx(n0g, n1g), 0., 1., 2, 0., "Gate N (n+ poly)", 4.05, tox=p["tox"], net="Vin"),
+            con_part(2, *fx(n0g, n1g), 0., 1., 2, 0., "Gate N " + _gname("n", p), p.get("pm_n", 4.05), tox=p["tox"], net="Vin",
+                     stack=p.get("stack")),
             con_part(2, *fx(nE - sd + 10., nE), 0., 1., 0, VDD, "Out N", net="Out"),
             con_part(2, *fx(pD0, pD0 + sd - 10.), 0., 1., 0, VDD, "Out P", net="Out"),
-            con_part(2, *fx(p0g, p1g), 0., 1., 2, 0., "Gate P (p+ poly)", 5.17, tox=p["tox"], net="Vin"),
+            con_part(2, *fx(p0g, p1g), 0., 1., 2, 0., "Gate P " + _gname("p", p), p.get("pm_p", 5.17), tox=p["tox"], net="Vin",
+                     stack=p.get("stack")),
             con_part(2, *fx(pS1 - sd + 10., tap[1]), 0., 1., 0, VDD, "VDD"),
             con_full(3, 0, 0., "Substrate", net="GND")]
+    tab = tab or p.get("tab")
     ims = (_imp65("n", n0g, n1g, win=(0., xm), p=p, tag=" (NMOS)", tab=tab) +
            _imp65("p", p0g, p1g, win=(xm, tap[0]), p=p, tag=" (PMOS)", tab=tab))
     lay = (_lay65("n", n0g, n1g, 1.5 if strain else 0., p, 0., sti[0], " (NMOS)") +
@@ -5980,6 +6266,81 @@ def T_pmos65():
     Limits: drift-diffusion; approximate range table; no poly depletion or boron penetration.
     Sources: ITRS 2005; Taur and Ning 2009; Plummer, Deal and Griffin 2000."""
     return _mos65("p")
+
+def T_nmos45_hkmg():
+    """45nm NMOS, high-k/metal gate - the 45 nm node's planar n-MOSFET with HfO2 and a TiN gate.
+
+    Device: L = 35 nm; gate stack 0.7 nm SiO2 interlayer under 2.0 nm HfO2 (EOT 1.05 nm, 2.7 nm
+    thick), TiN gate with an effective work function of 4.15 eV (a La capping layer moves it
+    towards the conduction band); 2e17 p-well; halo B 5 keV 3e13 tilted 30° x4, extension As 1 keV
+    1e15, deep S/D As 15 keV 3e15 behind 25 nm spacers, spike anneal 1050 °C 1 s. 1.0 V.
+    Run: V_G = V_D = 1.0 V; Sweep is the transfer curve at V_D = 1.0 V.
+    Look at: Contacts page (the gate stack), I-V (the gate current: Drain and Gate on a log scale).
+    Expect: 821 uA/um on and 6.7 nA/um off at 1.0 V; V_th 0.30 V (V_D = 50 mV, max g_m); gate
+    leakage 0.8 nA/um at V_G = 1 V.
+    Variants: B the same transistor before high-k: 1.2 nm SiON under an n+ poly gate (1e20) - the
+    poly depletes and the thinner oxide leaks: 719 uA/um, V_th 0.25 V, gate 12.8 nA/um (16 x).
+    Try: the HfO2 3 nm thick (Contacts page, Gate stack); Solver page: gate tunnelling off.
+    Limits: no strain (the 45 nm node's eSiGe and stress liners: see the 65 nm templates); no
+    remote-phonon or Coulomb scattering from the high-k (mobility as on SiO2); drift-diffusion.
+    Sources: Mistry et al., IEDM 2007 (Intel 45 nm HKMG); Robertson 2006 (band offsets); ITRS 2007."""
+    return _mos65("n", p=N45)
+
+def T_pmos45_hkmg():
+    """45nm PMOS, high-k/metal gate - the 45 nm node's planar p-MOSFET with HfO2 and a TiN gate.
+
+    Device: L = 35 nm; 0.7 nm SiO2 + 2.0 nm HfO2 (EOT 1.05 nm), TiN gate of effective work function
+    4.95 eV (Al capping); 2e17 n-well; halo P 7 keV 8e13 tilted 30° x4, extension BF2 1.5 keV 1e15,
+    deep S/D B 1.5 keV 3e15 behind 30 nm spacers, spike anneal. -1.0 V.
+    Run: V_G = V_D = -1.0 V; Sweep is the transfer curve at V_D = -1.0 V.
+    Look at: I-V (Drain and Gate currents on a log scale), Bands through the gate stack.
+    Expect: 572 uA/um on and 13 nA/um off; |V_th| 0.33 V; gate leakage 0.3 pA/um (holes see the
+    HfO2's large valence-band offset).
+    Variants: B 1.2 nm SiON under a p+ poly gate (1e20): 635 uA/um, |V_th| 0.14 V (the poly's band
+    edge), off 2.1 uA/um, gate 2.4 nA/um.
+    Try: the PMOS work function 5.05 eV (Contacts page): |V_th| falls to 0.17 V.
+    Limits: no eSiGe, no strain; mobility as on SiO2; drift-diffusion.
+    Sources: Mistry et al., IEDM 2007; Robertson 2006; ITRS 2007."""
+    return _mos65("p", p=N45)
+
+def T_inv45_hkmg():
+    """45nm CMOS inverter, high-k/metal gate - the 45 nm NMOS and PMOS in one section.
+
+    Device: the 45 nm high-k/metal-gate NMOS | shallow trench | PMOS with its n-well tap; gates on
+    one input net, drains on the output, 1.0 V supply.
+    Run: V_in = 0; Sweep is the voltage transfer curve, V_in 0 to 1.0 V, the output floating.
+    Look at: I-V (the transfer curve and the supply current through the switching point).
+    Expect: a full-swing transfer curve, 38 of 38 points in ~70 s.
+    Try: VDD 0.8 V (Contacts page: VDD and the sweep end).
+    Limits: as the NMOS and PMOS templates; no strain.
+    Sources: Mistry et al., IEDM 2007."""
+    return _inv65(p=N45)
+
+BPEN65 = dict(T=1000., t=1800., NB=1e20, f_F=10., f_N=1.)   # (0.3.3: a BF2 poly pre-doping anneal on plain oxide)
+def T_pmos65_poly():
+    """65nm PMOS, p+ poly gate - the 65 nm PMOS with a real poly-silicon gate: depletion and boron.
+
+    Device: the 65 nm PMOS (L = 45 nm, 1.9 nm SiON, 3e17 n-well, halo, extensions, spike anneal)
+    with its gate a p+ poly-silicon electrode doped 1e20 cm-3 instead of a metal at the valence-band
+    edge: under inversion the poly's own surface depletes (Solver: the gate condition
+    V_G' - psi_s = Q/C_ox + psi_poly(Q), a 1-D Poisson solution in the poly).
+    Run: V_G = V_D = -1.2 V; Sweep is the transfer curve at V_D = -1.2 V.
+    Look at: I-V against the variants (A/B compare); Contacts page: the gate's poly doping.
+    Expect: |V_th| 0.26 V (max-g_m, V_D = -0.05 V), I_on 327 uA/um at -1.2 V, I_off 18 nA/um; the
+    metal twin (B): 0.24 V and 356 uA/um - the depleted poly adds ~0.3 nm to the oxide, -8 % of
+    the on-current (the n+ poly NMOS loses 11 %: 461 against 517 uA/um). C: 8e11 boron per cm2
+    through the oxide (spread over ~75 nm) - |V_th| 0.225 V, I_on 388 uA/um, I_off 51 nA/um (x2.9).
+    Variants: B the metal gate at the same work function (no depletion, the plain 65 nm PMOS);
+    C boron penetration: BF2-doped poly on plain SiO2 (no nitrogen) with a 1000 °C, 30 min
+    pre-doping anneal - boron crosses the oxide (D_ox = 1.83e-2 cm2/min exp(-3.82 eV/kT), x10 for
+    the fluorine) and counter-dopes the channel.
+    Try: the poly doping 3e19 (more depletion); in C, a nitrided oxide (f_N 0.1): no boron gets
+    through.
+    Limits: no poly inversion, no grain boundaries; the penetrated boron's spread in the silicon is
+    an erfc of the anneal's intrinsic diffusion length; the fluorine factor is an assumption.
+    Sources: Aoyama, Suzuki and Tashiro 1993 and 1995; Grove, Leistiko and Sah 1964; Taur and Ning
+    2009 (poly depletion)."""
+    return _mos65("p", poly=1e20)
 
 def T_nmos65_cesl():
     """65nm NMOS, tensile liner - the 65 nm NMOS under a tensile nitride contact-etch-stop liner.
@@ -6160,6 +6521,11 @@ TEMPLATES = {
     "65nm CMOS inverter":              T_inv65,
     "65nm NMOS, tensile nitride liner": T_nmos65_cesl,
     "65nm PMOS, embedded SiGe source/drain": T_pmos65_esige,
+    "65nm PMOS, p+ poly gate (depletion, boron penetration)": T_pmos65_poly,
+    # ── 45 nm high-k / metal gate (0.3.3) ────────────────────────
+    "45nm NMOS, high-k/metal gate":    T_nmos45_hkmg,
+    "45nm PMOS, high-k/metal gate":    T_pmos45_hkmg,
+    "45nm CMOS inverter, high-k/metal gate": T_inv45_hkmg,
     "65nm CMOS inverter, dual stress liners + eSiGe": T_inv65_strained,
     "FinFET (bulk tri-gate)":          T_finfet,
     "FinFET (tapered, rounded fin)":   T_finfet_rounded,
@@ -6185,6 +6551,9 @@ TEMPLATES = {
     "Avalanche: Si p+n diode breakdown":           T_fx_avalanche_diode,
     "Avalanche: NPN BV_CBO, BV_CES, BV_CEO":       T_fx_bv_bjt,
     "Snapback: NPN, base shorted to emitter (current drive)": T_fx_snap_bjt,
+    # ── field plates (0.3.3) ─────────────────────────────────────
+    "Field plate: planar p+n junction edge":       T_fp_diode,
+    "Field plate: LDMOS drain extension (off-state)": T_fp_ldmos,
     # ── time domain (Sweep page: Transient) ──────────────────────
     "Transient: Si PiN rectifier vs frequency":    T_tr_pin_rectifier,
     "Transient: Si PiN reverse recovery (t_rr)":   T_tr_pin_switching,
@@ -6252,6 +6621,16 @@ TEMPLATE_VARIANTS = {
         ("tensile liner +1.5 GPa",lambda:_mos65("n",liner=1.5)),("no liner",lambda:_mos65("n"))],
     "65nm PMOS, embedded SiGe source/drain": [
         ("SiGe 25 % source/drain",lambda:_mos65("p",sige=0.25)),("plain Si source/drain",lambda:_mos65("p"))],
+    "45nm NMOS, high-k/metal gate": [
+        ("HfO2 on SiO2, TiN gate (EOT 1.05 nm)",lambda:_mos65("n",p=N45)),
+        ("1.2 nm SiON, n+ poly gate",lambda:_mos65("n",p=N45_SION,poly=1e20))],
+    "45nm PMOS, high-k/metal gate": [
+        ("HfO2 on SiO2, TiN gate (EOT 1.05 nm)",lambda:_mos65("p",p=N45)),
+        ("1.2 nm SiON, p+ poly gate",lambda:_mos65("p",p=N45_SION,poly=1e20))],
+    "65nm PMOS, p+ poly gate (depletion, boron penetration)": [
+        ("p+ poly gate 1e20 (depletion)",lambda:_mos65("p",poly=1e20)),
+        ("metal gate, same work function",lambda:_mos65("p")),
+        ("BF2 poly on plain SiO2, 1000 C 30 min (boron penetration)",lambda:_mos65("p",poly=1e20,bpen=BPEN65))],
     "65nm CMOS inverter": [
         ("plain",lambda:_inv65()),("dual stress liners + eSiGe",lambda:_inv65(strain=True))],
     "65nm CMOS inverter, dual stress liners + eSiGe": [
@@ -6268,6 +6647,14 @@ TEMPLATE_VARIANTS = {
     "Avalanche: Si p+n diode breakdown": [
         ("impact ionisation on", lambda:_aval_diode(True)),
         ("impact ionisation off",lambda:_aval_diode(False))],
+    "Field plate: planar p+n junction edge": [
+        ("metal field plate, 3 um over 400 nm oxide",lambda:_fp_diode(True)),
+        ("no field plate",lambda:_fp_diode(False))],
+    "Field plate: LDMOS drain extension (off-state)": [
+        ("gate field plate, drift 1.4e16 (2x RESURF)",lambda:_fp_ldmos(True)),
+        ("no field plate, drift 1.4e16",lambda:_fp_ldmos(False)),
+        ("RESURF drift 7e15, no field plate",lambda:_fp_ldmos(False,Nd=7e15)),
+        ("RESURF drift 7e15, gate field plate",lambda:_fp_ldmos(True,Nd=7e15))],
     "Avalanche: NPN BV_CBO, BV_CES, BV_CEO": [
         ("BV_CES (base shorted to the emitter)",lambda:_bv_bjt("ces")),
         ("BV_CEO (base open)",lambda:_bv_bjt("ceo")),
@@ -6285,7 +6672,9 @@ TEMPLATE_GROUPS = [
         "n-JFET"]),
     ("65 nm planar CMOS (implants, halo, strain)", ["65nm NMOS (halo, LDD, spacers)","65nm PMOS (halo, LDD, spacers)",
         "65nm CMOS inverter","65nm NMOS, tensile nitride liner","65nm PMOS, embedded SiGe source/drain",
-        "65nm CMOS inverter, dual stress liners + eSiGe"]),
+        "65nm CMOS inverter, dual stress liners + eSiGe","65nm PMOS, p+ poly gate (depletion, boron penetration)"]),
+    ("45 nm high-k / metal gate", ["45nm NMOS, high-k/metal gate","45nm PMOS, high-k/metal gate",
+        "45nm CMOS inverter, high-k/metal gate"]),
     ("Short-channel effects (planar / FinFET / GAA)", list(SCE_TEMPLATES)),
     ("BJT design grid (crowding / Kirk / Early / breakdown)", list(BJT_TEMPLATES)),
     ("Gate dielectrics & tunnelling", ["Gate leakage: 1.2nm SiO2 NMOS","Gate leakage: HfO2 high-k NMOS",
@@ -6310,6 +6699,8 @@ TEMPLATE_GROUPS = [
         "BJT effects: emitter current crowding","BJT effects: Early effect (output curve)",
         "Avalanche: Si p+n diode breakdown","Avalanche: NPN BV_CBO, BV_CES, BV_CEO",
         "Snapback: NPN, base shorted to emitter (current drive)"]),
+    ("Field plates (edge terminations)", ["Field plate: planar p+n junction edge",
+                                          "Field plate: LDMOS drain extension (off-state)"]),
     ("Time domain (transient)", ["Transient: Si PiN rectifier vs frequency",
         "Transient: Si PiN reverse recovery (t_rr)", "Transient: PiN recovery, snappy (40 um drift)",
         "Transient: PiN recovery, soft (100 um drift)", "Transient: Si PiN half-wave rectifier with capacitor",
@@ -6588,6 +6979,23 @@ def _con_net(cid, con, cons):
         first=next((k for k,c in enumerate(cons) if (getattr(c,"net","") or "").strip()==n),cid)
         api_cnet(cid,first)
 
+def _gate_poly(cid, con):
+    """0.3.3: a face (Robin) gate of doped poly-Si - its depletion in series with the oxide."""
+    if getattr(con,"poly",0.)>0. and con.bc==2 and con.face<=5:
+        api_gpoly(cid,float(con.poly)*1e6,1 if con.poly_type()=="n" else -1)
+
+# 0.3.3 non-local impact ionisation: the energy-relaxation length lam = v_sat tau_w (nm) of
+# electrons and holes - v_sat 1.07e7 / 8.37e6 cm/s (Canali et al. 1975), tau_w 0.3 / 0.25 ps
+II_LAM = {"n": 32., "p": 21.}
+def ii_nonlocal(t):
+    """The device's non-local impact-ionisation setting: {'on', 'lam_n', 'lam_p' (nm)}."""
+    d=dict(t.get("ii_nonlocal") or {})
+    return dict(on=bool(d.get("on",False)),lam_n=float(d.get("lam_n",II_LAM["n"]) or 0.),
+                lam_p=float(d.get("lam_p",II_LAM["p"]) or 0.))
+def _set_ii_nl(t):
+    s=ii_nonlocal(t)
+    api_iinl(s["lam_n"]*1e-9 if s["on"] else 0.,s["lam_p"]*1e-9 if s["on"] else 0.)
+
 def _gate_stack(cid, con, mids, T):
     """Layer stack of a Robin gate for tunnelling (ignored unless tunnelling is on)."""
     lay=con.layers(); ids=[]
@@ -6710,7 +7118,7 @@ def setup_device(t, solver=(2000,1000,500,1e-8,1e-6,1.,1.), models=7, T=300., gr
         raise MemoryError(
             f"Could not allocate {Nx}x{Ny}x{Nz} = {N_total:,} nodes "
             f"(~{N_total*BYTES_PER_NODE/1024**3:.1f} GB).\nTry a coarser grid.")
-    api_models(models); api_caxis(CAXIS_ID[caxis_of(t)])
+    api_models(models); api_caxis(CAXIS_ID[caxis_of(t)]); _set_ii_nl(t)
     dd=None
     if any(getattr(r,"shape",None) is not None for r in t["regs"]) or t.get("defects") or t.get("implants"):
         # shaped regions, defects or doping profiles: node by node
@@ -6752,7 +7160,7 @@ def setup_device(t, solver=(2000,1000,500,1e-8,1e-6,1.,1.), models=7, T=300., gr
         tox=con.eot() if robin else con.tox
         bc_c,pm_c,_=contact_core(con,t["regs"],L3,models)
         cid=_addcon(con.face,i0,i1,j0,j1,k0,k1,bc_c,V,pm_c,tox*1e-9,con.nox*1e4)
-        if robin and cid>=0: _gate_stack(cid,con,mids,T)
+        if robin and cid>=0: _gate_stack(cid,con,mids,T); _gate_poly(cid,con)
         if cid>=0: _con_net(cid,con,t["cons"])
         if cid>=0 and getattr(con,"shape",None) is not None:
             # shaped box contact: its nodes as a list (staircase of the outline)
@@ -7117,7 +7525,7 @@ def _setup_tri(t, solver, models, T, volt):
     N,E,rp,cj,h,ar,vol,pos=pm.graph()
     if not api_graph(N,E,_ip(rp),_ip(cj),_dp(h),_dp(ar),_dp(vol),_dp(pos)):
         raise MemoryError(f"Could not set up the prism mesh ({N:,} nodes, {E:,} edges).")
-    api_models(models); api_caxis(CAXIS_ID[caxis_of(t)])
+    api_models(models); api_caxis(CAXIS_ID[caxis_of(t)]); _set_ii_nl(t)
     own=pm.node_regions()
     mat,Nd,Na=_node_arrays(t["regs"],own,mids)
     if t.get("implants"): _add_implants(t,np.asarray(pos).reshape(-1,3)*1e9,_node_names(t["regs"],own),Nd,Na)
@@ -7140,7 +7548,7 @@ def _setup_tri(t, solver, models, T, volt):
         nodes,areas=pm.contact_nodes(con)
         api_cnodes(cid,len(nodes),_ip(nodes),_dp(areas))
         if rob:
-            _gate_stack(cid,con,mids,T)
+            _gate_stack(cid,con,mids,T); _gate_poly(cid,con)
             sn=nodes[kind[nodes]==0]
             if len(sn): robin.append((sn,con.face//2,con.face%2))
             kind[nodes[kind[nodes]!=0]]=2
@@ -7248,6 +7656,8 @@ api_prog    = _opt("api3_get_progress",V,DP)       # 8 doubles, see core
 api_Vsol    = _opt("api3_get_contact_Vsolved",D,I,default=float("nan"))
 api_threads = _opt("api3_set_threads",V,I)
 api_cnet    = _opt("api3_set_contact_net",V,I,I)     # contact id, its net's first contact (0.3.2)
+api_gpoly   = _opt("api3_set_gate_poly",V,I,D,I)     # contact id, poly doping (m^-3), +1 n+ / -1 p+ (0.3.3)
+api_iinl    = _opt("api3_set_ii_nonlocal",V,D,D)     # energy-relaxation lengths (m) of the impact ionisation (0.3.3)
 api_aa      = _opt("api3_get_aa_depth",I,default=0)
 api_gstack  = _opt("api3_set_gate_stack",I,I,I,IP,DP,default=0)   # cid,nl,mat idx,t(m)
 api_ntp     = _opt("api3_get_ntp",I,I,default=0)                   # tunnelling paths (-1: all)
@@ -7427,7 +7837,7 @@ def solve_floating(fidx,V0,lo,hi,job=None,slope=None,vtol=1e-9,maxev=40,max_bad=
     return xr,fx,found,len(hist),(sl or slope)
 
 def run_sweep(cons,tgt,Vs,Ve,Np,flt=None,job=None,on_point=None,vapp=None,refine=True,max_fail=0,cap=None,
-              trace=False):
+              trace=False,knee_fails=None):
     """Sweep the node `tgt` (contact indices, driven together) from Vs to Ve in
     Np points, continuing from the present C state (setup_device first).
     Every point also records the electron and hole charge stored in the
@@ -7494,7 +7904,11 @@ def run_sweep(cons,tgt,Vs,Ve,Np,flt=None,job=None,on_point=None,vapp=None,refine
     at the current-driven points; 'traced': the index of the first of them,
     -1 if none; 'trace_dir': 'down' (traced from above) or 'up' (climbed
     by current); 'false_dropped', 'refilled': counts).  A traced sweep keeps the order it was solved in (not sorted
-    by V: a knee with snapback is not single-valued in V)."""
+    by V: a knee with snapback is not single-valued in V).
+    knee_fails (0.3.3; default KNEE_FAILS = 12): the failed solves at |V| >= 3 V that the steps (1)-(1d)
+    may spend in all - past them no more retries, and max_fail ends the sweep as without trace; and
+    once two smaller steps of (1) failed before any knee is traced, (1d) climbs by current at once
+    (when it can) instead of halving on (the NPN avalanche BV_CES sweep: 261 s, was 690 s)."""
     nc=len(cons); Np=max(1,int(Np))
     vapp=list(vapp) if vapp is not None else [c.V for c in cons]
     tgt=list(tgt); flt=[c for c in (flt or []) if c not in tgt]
@@ -7517,6 +7931,7 @@ def run_sweep(cons,tgt,Vs,Ve,Np,flt=None,job=None,on_point=None,vapp=None,refine
             st["slope"]=sl
         else:
             ok=bool(api_resolve()); ne=1; Vx=float("nan")
+        if not ok and trace and abs(Vt)>=3.: nkf[0]+=1          # (0.3.3: the knee's failed solves, bounded)
         Vr=api_Vsol(tgt[0]); Qn,Qp=carrier_charge()
         rec=dict(V=(Vr if (ok and Vr==Vr) else Vt),I=[api_conI(c) for c in range(nc)],     # (a failed point: its target)
                  F=[api_conF(c) for c in range(nc)],conv=bool(ok),Vf=Vx,nev=ne,t=time.time(),Qn=Qn,Qp=Qp,
@@ -7547,7 +7962,9 @@ def run_sweep(cons,tgt,Vs,Ve,Np,flt=None,job=None,on_point=None,vapp=None,refine
     prev=None; nfail=0; stop_fail=float("nan")
     trace=bool(trace) and not flt and int(api_dccirc(0,0.,0.,(D*4)()))>=0   # (the current drive needs the coupled Newton)
     idrv=[]; trc=[-1]; good=[-1]                      # good: index of the last converged record
-    nfalse=[0]; nfill=[0]; tdir=["down"]; climbed=[False]; nover=[0]
+    nfalse=[0]; nfill=[0]; tdir=["down"]; climbed=[False]; nover=[0]; nkf=[0]
+    kmax=KNEE_FAILS if knee_fails is None else int(knee_fails)
+    def kbud(): return nkf[0]<kmax and not (job is not None and job.stop)
     gk=[-1]; gst=[None]; nback=[0]       # the last good point of the sweep's own grid and its state (trace)
     def Iof(rec): return sum(rec["I"][c] for c in tgt)
     def Fof(rec): return sum(abs(rec["F"][c]) for c in tgt)
@@ -7560,10 +7977,10 @@ def run_sweep(cons,tgt,Vs,Ve,Np,flt=None,job=None,on_point=None,vapp=None,refine
         into the Newton Jacobian (in smaller steps the voltage climbs the knee where a whole step stalls):
         a quarter of the way first, a step that fails halved (to 1/256), one that converges x1.5; a point
         below the knee stays (the last good one), the first above it (or Vt) is returned; at most 20 solves"""
-        old=int(api_nwiij(2))
+        old=int(api_nwiij(2)); nf=0
         try:
             V0=float(R["V"][good[0]]); h=frac*(Vt-V0); n=0
-            while n<20 and not (job is not None and job.stop):
+            while n<20 and kbud() and not (nf>=2 and trc[0]<0 and not climbed[0] and can_climb()):
                 Vg=float(R["V"][good[0]]); rest=Vt-Vg
                 if abs(rest)<1e-9: break
                 Vn=Vt if abs(h)>=abs(rest)*0.999 else Vg+h
@@ -7572,7 +7989,7 @@ def run_sweep(cons,tgt,Vs,Ve,Np,flt=None,job=None,on_point=None,vapp=None,refine
                     if Vn==Vt or abs(Iof(r))>100.*max(abs(Iof(lo)),Fof(lo)): return r
                     good[0]=i; h*=1.5
                 else:
-                    drop(i); h*=0.5
+                    drop(i); h*=0.5; nf+=1             # (0.3.3: two failures with the current resolved: the climb next)
                     if abs(h)<abs(Vt-V0)/256.: break
         finally: api_nwiij(old)
         return None
@@ -7624,6 +8041,9 @@ def run_sweep(cons,tgt,Vs,Ve,Np,flt=None,job=None,on_point=None,vapp=None,refine
                 if st0 is not None: set_state(st0)
         finally: api_nwiij(old)
         return None
+    def can_climb(gi=None):
+        lo=R_at(good[0] if gi is None else gi)
+        return abs(Iof(lo))>=30.*Fof(lo)
     def climb(Vt,gi=None,keep=False):
         """the knee climbed by a current drive from the last good point, when every voltage step into it
         stalled (retry): log steps up from twice its current (30 of its resolution floors at least) until
@@ -7710,11 +8130,15 @@ def run_sweep(cons,tgt,Vs,Ve,Np,flt=None,job=None,on_point=None,vapp=None,refine
         if trace and abs(Vt)>=3. and good[0]>=0 and not (job is not None and job.stop):
             if not rec["conv"]:
                 fr=R_at(len(R["V"])-1); drop(len(R["V"])-1)  # (the failed record, set aside)
-                r2=retry(Vt)
-                if r2 is None and trc[0]<0 and nover[0]<2:
+                r2=retry(Vt) if kbud() else None
+                # 0.3.3: the current drive straight after the smaller steps when the last good point's current
+                # is well above its resolution floor (a snapback knee: there the voltage steps only stall)
+                if r2 is None and trc[0]<0 and not climbed[0] and kbud() and can_climb():
+                    climbed[0]=True; r2=climb(Vt)
+                if r2 is None and trc[0]<0 and nover[0]<2 and kbud():
                     nover[0]+=1; r2=overshoot(Vt)
                 if (r2 is None and trc[0]<0 and nback[0]<1 and gst[0] is not None and 0<=gk[0]<good[0]
-                        and not (job is not None and job.stop)):
+                        and kbud()):
                     # the smaller steps reached a state from which nothing goes on (an unsettled solution the
                     # knee's ill-conditioning let through): those steps go, and the climb starts again from the
                     # grid's last good point with another first step
@@ -7725,7 +8149,7 @@ def run_sweep(cons,tgt,Vs,Ve,Np,flt=None,job=None,on_point=None,vapp=None,refine
                     set_state(gst[0])
                     r2=retry(Vt,0.1)
                     if r2 is None: r2=overshoot(Vt)
-                if r2 is None and trc[0]<0 and not climbed[0]:
+                if r2 is None and trc[0]<0 and not climbed[0] and kbud():
                     climbed[0]=True; r2=climb(Vt)
                 if r2 is not None: rec=r2
                 else:
@@ -7748,7 +8172,7 @@ def run_sweep(cons,tgt,Vs,Ve,Np,flt=None,job=None,on_point=None,vapp=None,refine
         nfail=0 if rec["conv"] else nfail+1
         # (while a knee is still to be traced, two more points: a step past the knee lands on the high-current
         # branch, which is well posed, and the trace then fills the knee from there)
-        if max_fail and nfail>=max_fail+(2 if trace and trc[0]<0 else 0) and k<len(Vv)-1:
+        if max_fail and nfail>=max_fail+(2 if trace and trc[0]<0 and kbud() else 0) and k<len(Vv)-1:
             stop_fail=float(Vt); break
         if flt and refine and prev is not None:
             stack=[(prev,rec)]
@@ -7775,6 +8199,9 @@ def run_sweep(cons,tgt,Vs,Ve,Np,flt=None,job=None,on_point=None,vapp=None,refine
     return out
 
 SWEEP_DRIVES=("voltage","current","load line","arc length")
+# 0.3.3: the failed solves a voltage sweep may spend on an avalanche knee (each costs the solver its whole
+# step-halving search, 10-60 s on a 2-D device): past them the knee is left and max_fail ends the sweep
+KNEE_FAILS=12
 def _sweep_drive_t(sw):
     """The template keys of a device file's sweep drive (none for a voltage sweep)."""
     dr=sw.get("drive") or "voltage"
@@ -10473,7 +10900,8 @@ def template_device_json(name,t):
                        tunnel=bool(mdl&M_TUN),metal_te=bool(mdl&M_TE),metal_tunnel=bool(mdl&M_SBT),
                        avalanche=bool(mdl&M_II),ionisation=bool(mdl&M_INC),btbt=bool(mdl&M_BTB),
                        btbt_nonlocal=bool(mdl&M_BTBNL),trapdyn=bool(mdl&M_TRD),fermi_dirac=bool(mdl&M_FD),
-                       tau0="" if tau is None else ("none" if tau==0 else f"{tau:g}"),caxis=caxis_of(t)))
+                       tau0="" if tau is None else ("none" if tau==0 else f"{tau:g}"),caxis=caxis_of(t),
+                       **({"ii_nonlocal":ii_nonlocal(t)} if ii_nonlocal(t)["on"] else {})))
     if t.get("implants"): d["implants"]=[obj_dict(im) for im in t["implants"]]
     if t.get("layers"): d["layers"]=[layer_dict(l) for l in t["layers"]]          # 0.3.1
     if t.get("strain"): d["strain"]=strain_settings(t["strain"])
@@ -10504,6 +10932,7 @@ def device_from_json(d):
            refine=copy.deepcopy(meta.get("refine")),mesh=ms.get("type","rect"),
            prism=None if ms.get("prism_axis","auto")=="auto" else ms.get("prism_axis"),
            extrude=meta.get("extrude"),tau0=tau0,caxis=caxis_of(so),amr=amr or None,
+           ii_nonlocal=ii_nonlocal(dict(ii_nonlocal=so.get("ii_nonlocal"))) if so.get("ii_nonlocal") else None,
            memory=copy.deepcopy(meta.get("memory")),stored=copy.deepcopy(meta.get("stored")),
            ivS=(d.get("sweep") or {}).get("Vs",0.),ivE=(d.get("sweep") or {}).get("Ve",1.),
            ivN=(d.get("sweep") or {}).get("N",11),wl=meta.get("wl"),
@@ -12308,7 +12737,7 @@ def device_signature(t,solver,models,T,graded):
     """Everything that requires a fresh setup_device (not the voltages)."""
     regs=[(r.mat,r.x0,r.y0,r.z0,r.x1,r.y1,r.z1,r.dtype,r.doping,_shape_key(r),getattr(r,"xge",0.)) for r in t["regs"]]
     cons=[(c.face,c.i0p,c.i1p,c.j0p,c.j1p,c.k0p,c.k1p,c.bc,c.pm,c.tox,c.nox,repr(c.stack),_shape_key(c),
-           getattr(c,"metal","")) for c in t["cons"]]
+           getattr(c,"metal",""),getattr(c,"poly",0.),getattr(c,"ptype","")) for c in t["cons"]]
     shs=[(s.axis,s.pos,s.a0,s.a1,s.b0,s.b1,s.sigma) for s in t.get("sheets",[])]
     shs+=[tuple(sorted(vars(im).items())) for im in (t.get("implants") or [])]
     return repr((t["Lx"],t["Ly"],t["Lz"],t["Nx"],t["Ny"],t["Nz"],regs,cons,shs,
@@ -12319,7 +12748,7 @@ def device_signature(t,solver,models,T,graded):
                  repr(sorted((k,sorted(v)) for k,v in (t.get("amr") or {}).items())),
                  repr(sorted(SO.light_settings(t["light"]).items())) if (t.get("light") or {}).get("on") else "",
                  repr([layer_dict(l) for l in (t.get("layers") or [])]),repr(t.get("strain")),
-                 repr(sorted((t.get("stored") or {}).items()))))
+                 repr(sorted((t.get("stored") or {}).items())),repr(sorted(ii_nonlocal(t).items()))))
 
 # ══════════════════════════════════════════════════════════════
 #  GUI TOOLKIT: fonts, two-way scrolling pages, tooltips, help text
@@ -12328,7 +12757,7 @@ import queue, json, copy, textwrap
 import tkinter.font as tkfont
 from matplotlib.ticker import FuncFormatter
 
-VERSION="0.3.2"
+VERSION="0.3.3"
 # the settings file: SEMISIM_SETTINGS (a file path) wins - the tests use it;
 # on Windows os.path.expanduser ignores HOME, so HOME cannot redirect it there
 SETTINGS_FILE=os.environ.get("SEMISIM_SETTINGS") or os.path.join(os.path.expanduser("~"),".semisim3d.json")
@@ -12535,7 +12964,7 @@ Typical workflow for a new design: load the closest template, change regions and
 ("Status and terms", f"""
 # Status and terms
 SemiSim 3D {VERSION} is an early public version - a test version: it is still being tested, so read its results with care.
-- The physics is checked against textbook theory (`validate.py`, 497 checks), not yet against measurements of real devices. How the simulator works - the equations, the numerics, the checks - is explained with animations in `docs/PHYSICS.md`.
+- The physics is checked against textbook theory (`validate.py`, 522 checks), not yet against measurements of real devices. How the simulator works - the equations, the numerics, the checks - is explained with animations in `docs/PHYSICS.md`.
 - Results can be wrong, and some effects are not modelled at all (see Limitations). Check anything important against measurements, the literature or an established simulator.
 - The `RW:` templates are modelled on the device class and ratings of real parts, not on their real dies; currents are per simulated cell.
 - macOS support, native Windows support (new in 0.2.5), the WSL2 full-screen workaround and the light theme (new in 0.2.6) are new and have been tried on few computers so far.
@@ -12837,9 +13266,9 @@ Drift-diffusion: Poisson's equation plus electron and hole continuity with Schar
 ("Limitations", """
 # Limitations and troubleshooting
 ## Not modelled
-- impact ionisation is a local-field model (no dead space, no energy relaxation): very short high-field regions (below ~100 nm) break down at too low a voltage; snapback is traced by a current-driven sweep (Sweep page: Drive), but isothermally - no second (thermal) breakdown; the runaway shows only when the leakage it multiplies is above the current resolution (in tiny cells with long lifetimes shorten τ0 on the Solver page - it raises the leakage, not BV); no coefficients for Ge, InP and the alloys;
+- impact ionisation is a local-field model by default (no dead space, no energy relaxation): very short high-field regions (below ~100 nm) break down at too low a voltage - the Solver page's non-local option (0.3.3) relaxes the field along the current (the dead space), a first version: in channels it does not replace an energy-balance model; snapback is traced by a current-driven sweep (Sweep page: Drive), but isothermally - no second (thermal) breakdown; the runaway shows only when the leakage it multiplies is above the current resolution (in tiny cells with long lifetimes shorten τ0 on the Solver page - it raises the leakage, not BV); no coefficients for Ge, InP and the alloys;
 - the silicon ionisation coefficients (van Overstraeten & de Man) are fitted for 1.75–6e5 V/cm only - an abrupt Si junction at 1e17 cm⁻³ breaks down at 14 V here against about 11 V measured;
-- band-to-band tunnelling is local (the generation sits at each node's field, not spread along the path), generation only (no forward tunnel current: an Esaki diode has no peak and valley), without phonon- or trap-assisted tunnelling, with silicon's parameters measured and the other materials' scaled; with avalanche on, the local ionisation model (no dead space) multiplies too much in junctions thinner than ~50 nm, so a 2-3 V Zener's temperature coefficient comes out at about −0.03 %/K where real ones show −0.05 to −0.08 %/K;
+- band-to-band tunnelling is local by default (the generation sits at each node's field, not spread along the path), generation only (no forward tunnel current: an Esaki diode has no peak and valley; the non-local path model, since 0.3.2, has them), without phonon- or trap-assisted tunnelling, with silicon's parameters measured and the other materials' scaled; with avalanche on, the local ionisation model (no dead space) multiplies too much in junctions thinner than ~50 nm, so a 2-3 V Zener's temperature coefficient comes out at about −0.03 %/K where real ones show −0.05 to −0.08 %/K;
 - incomplete ionisation of dopants: 4H-SiC only (N, Al), with Boltzmann statistics and in steady state; no Mott transition, so heavily doped n+/p+ SiC stays partly ionised (the level depths fall with doping but not to a metal); p-GaN (Mg) and the other materials are fully ionised - p-GaN is far too conductive;
 - Fermi-Dirac statistics (since 0.3.0, Solver page, off by default): a degeneracy factor of the densities of states - no band non-parabolicity, and incomplete ionisation stays Boltzmann; with band-gap narrowing on, part of the degeneracy is counted twice (Slotboom's BGN was fitted with Boltzmann statistics); with the Gummel loop alone a large degenerate device can stall (the LM2940 template);
 - negative differential mobility: GaAs and InP electrons saturate smoothly at v_sat (no transferred-electron velocity peak, no Gunn effect), so short GaAs/InP channels carry 2–3x too little current near the peak field;
@@ -13640,6 +14069,8 @@ class App(tk.Tk):
         self.m_ii=tk.BooleanVar(value=False)          # impact ionisation (avalanche)
         self.m_btb=tk.BooleanVar(value=False)         # band-to-band tunnelling (Zener)
         self.m_btbnl=tk.BooleanVar(value=False)       # ... along non-local paths, with the Esaki current (0.3.2)
+        self.m_iinl=tk.BooleanVar(value=False)        # 0.3.3: non-local impact ionisation (energy relaxation)
+        self.iinl_n=tk.StringVar(value=f"{II_LAM['n']:g}"); self.iinl_p=tk.StringVar(value=f"{II_LAM['p']:g}")
         self.m_trd=tk.BooleanVar(value=False)         # trap dynamics in transients
         self.m_fd=tk.BooleanVar(value=False)          # Fermi-Dirac statistics
         self.sh_on=tk.BooleanVar(value=False)         # self-heating of the bias point (0.3.0)
@@ -13776,6 +14207,9 @@ class App(tk.Tk):
         self.ly_z0=tk.StringVar(value="0"); self.ly_z1=tk.StringVar(value="1e9")
         self.ly_h0=tk.StringVar(value="0"); self.ly_h1=tk.StringVar(value="50"); self.ly_st=tk.StringVar(value="0")
         self.strain_mode=tk.StringVar(value="computed"); self.strain_typed=tk.StringVar(value="0, 0, 0")
+        # 0.3.3: SiGe relaxation, a finite-width (3-D) stress solve between trench isolation
+        self.strain_relax=tk.StringVar(value="0"); self.strain_3d=tk.BooleanVar(value=False)
+        self.sti_w=tk.StringVar(value="200"); self.sti_d=tk.StringVar(value="300"); self.sti_s=tk.StringVar(value="0")
         self.rb_x0=tk.DoubleVar(); self.rb_y0=tk.DoubleVar(); self.rb_z0=tk.DoubleVar()
         self.rb_x1=tk.DoubleVar(value=200.); self.rb_y1=tk.DoubleVar(value=200.); self.rb_z1=tk.DoubleVar(value=200.)
         # doping-profile (implant) form
@@ -13797,6 +14231,7 @@ class App(tk.Tk):
         self.cb_j0=tk.DoubleVar(value=0.); self.cb_j1=tk.DoubleVar(value=100.)
         self.cb_k0=tk.DoubleVar(value=0.); self.cb_k1=tk.DoubleVar(value=100.)
         self.cb_tox=tk.DoubleVar(value=10.); self.cb_nox=tk.DoubleVar(value=0.)
+        self.cb_poly=tk.StringVar(value="")             # 0.3.3: a poly-silicon gate's doping (cm^-3; empty = metal)
         self.cb_stack=tk.StringVar(value="")
         self.cb_metal=tk.StringVar(value=METAL_NONE)
         # defects (semidefects.py): the list, the defect form, random scatter
@@ -14993,6 +15428,14 @@ class App(tk.Tk):
             ws.append(ttk.Radiobutton(sf,text=t2,variable=self.strain_mode,value=v))
         ef=tk.Frame(sf,bg=C["panel"]); self._E(ef,self.strain_typed,0,0,14); ws.append(ef)
         self._flow(sf,ws,padx=3)
+        sf2=tk.Frame(fr,bg=C["panel"]); sf2.pack(fill=tk.X,padx=4,pady=(2,2))
+        rf=tk.Frame(sf2,bg=C["panel"]); self._L(rf,"SiGe relaxed",0,0); self._E(rf,self.strain_relax,0,1,6)
+        wf=tk.Frame(sf2,bg=C["panel"])
+        ttk.Checkbutton(wf,text="3-D at the device's width (Lz), trench isolation:",variable=self.strain_3d).grid(row=0,column=0,sticky="w")
+        tf=tk.Frame(sf2,bg=C["panel"])
+        self._L(tf,"width / depth (nm)",0,0); self._E(tf,self.sti_w,0,1,6); self._E(tf,self.sti_d,0,2,6)
+        self._L(tf,"stress (GPa)",0,3); self._E(tf,self.sti_s,0,4,6)
+        self._flow(sf2,[rf,wf,tf],padx=3)
         self._hint(fr,"Layers above the silicon (y < 0, heights measured up from the surface) are mechanical "
                       "only: they are not meshed for the electrical solve, but the stress solver includes them "
                       "with the regions - SiGe (a Si region with a Ge fraction) pushes on the channel, a stressed "
@@ -15000,7 +15443,13 @@ class App(tk.Tk):
                       "the whole stack (the device repeats mirrored at x = 0 and Lx). Typed: the same stress in "
                       "every silicon node. The stress sets each axis' mobility (piezoresistance, saturating) and "
                       "shifts the bands (deformation potentials); the 3D Slicer shows σ, the mobility factor and "
-                      "the shifts. Tensor (rectangular) mesh.")
+                      "the shifts. Tensor (rectangular) mesh. SiGe relaxed: the fraction of the SiGe misfit taken "
+                      "up by dislocations at its bottom (0 = fully strained), or 'mb' - the Matthews-Blakeslee "
+                      "equilibrium for each SiGe region's thickness (an upper bound; layers grown cold stay "
+                      "strained well past it). 3-D: a device uniform along z is normally solved in plane strain "
+                      "(infinitely wide); ticked, it is solved at its width Lz between trench-isolation oxide "
+                      "(the layers carry on over it; a compressive oxide, about -0.3 GPa, is the narrow-width "
+                      "stress), and the silicon gets the width-averaged stress - slower (about 30 s).")
     def _rfl(self,redraw=True):
         if not hasattr(self,"ltree"): return
         for it in self.ltree.get_children(): self.ltree.delete(it)
@@ -15048,12 +15497,27 @@ class App(tk.Tk):
             except Exception:
                 if strict: raise ValueError("typed strain: three stresses σxx, σyy, σzz in GPa, e.g. '-1, 0, 0'")
                 return dict(on=True,typed=None)
-        return dict(on=m!="off",typed=None)
+        d=dict(on=m!="off",typed=None,relax=(self.strain_relax.get() or "0").strip())
+        if self.strain_3d.get():
+            d.update(full3d=True,sti_w=self.sti_w.get(),sti_d=self.sti_d.get(),sti_stress=self.sti_s.get())
+        try: return strain_settings(d)
+        except Exception as e:
+            if strict: raise ValueError(str(e))
+            return dict(on=m!="off",typed=None)
+    def _strain_extra(self):
+        """True when the strain setting holds more than the default (0.3.3 options)."""
+        st=self._strain_set()
+        return any(k in st for k in ("relax","full3d"))
     def _strain_get(self,st):
         st=st or {}
         if st.get("typed") is not None:
             self.strain_mode.set("typed"); self.strain_typed.set(", ".join(f"{v:g}" for v in st["typed"]))
         else: self.strain_mode.set("computed" if st.get("on",True) else "off")
+        rx=st.get("relax",0.) or 0.
+        self.strain_relax.set(rx if isinstance(rx,str) else f"{float(rx):g}")
+        self.strain_3d.set(bool(st.get("full3d")))
+        for v,k in ((self.sti_w,"sti_w"),(self.sti_d,"sti_d"),(self.sti_s,"sti_stress")):
+            v.set(f"{float(st.get(k,STRAIN_3D[k])):g}")
     def _page_contacts(self,p):
         fr=self._sec(p,"Contacts")
         cols=("#","Label","Net","Face","BC","Metal","V","φm","EOT (stack)","Nox","Range (nm)")
@@ -15082,7 +15546,9 @@ class App(tk.Tk):
         self._L(fm,"Gate tox (nm)",9,0); self._E(fm,self.cb_tox,9,1,8)
         self._L(fm,"Nox (q/cm²)",9,2); self._E(fm,self.cb_nox,9,3,9)
         self._L(fm,"Gate stack",10,0); self._E(fm,self.cb_stack,10,1,26,columnspan=3)
-        self._L(fm,"Label",11,0); self._E(fm,self.cb_lbl,11,1,26,columnspan=3)
+        self._L(fm,"Poly gate (cm⁻³)",11,0); self._E(fm,self.cb_poly,11,1,8)
+        self._L(fm,"empty = metal; n+ / p+ by φm",11,2,columnspan=2)
+        self._L(fm,"Label",12,0); self._E(fm,self.cb_lbl,12,1,26,columnspan=3)
         bf=tk.Frame(fr2,bg=C["panel"]); bf.pack(fill=tk.X,padx=4,pady=4)
         items=[("+ Add",self._addcon,"#0a8f5a"),("✎ Update",self._editcon,C["accent"]),
                ("⧉ Duplicate",self._dupcon,"#0e7490"),("✕ Delete",self._delcon,"#a3243b"),
@@ -15098,6 +15564,8 @@ class App(tk.Tk):
                        "metal electrode. Gate stack (face gates, optional): layers from the semiconductor "
                        "outwards in nm, e.g. 'SiO2 0.5, HfO2 2.5' - it replaces tox (EOT computed from the "
                        "permittivities) and is what gate tunnelling sees; empty = SiO2 of thickness tox. "
+                       "Poly gate (face gates): the doping of a poly-silicon electrode - its surface depletes "
+                       "under inversion (a few tenths of a nm more oxide); n+ when φm < 4.61 eV, else p+. "
                        "Contacts sharing a Net always have the same voltage - editing one member's V "
                        "updates the whole net.")
         self._upd_con_axes()
@@ -15503,6 +15971,11 @@ class App(tk.Tk):
         ttk.Checkbutton(fm,text="Self-heating of the bias point (Run)",variable=self.sh_on).grid(row=22,column=0,columnspan=3,sticky="w",padx=4,pady=(6,1))
         self._L(fm,"Heat sinks",23,0); self._E(fm,self.sh_sinks,23,1,14)
         self._L(fm,"contact = R_th K·cm²/W, e.g. Drain=0",23,2)
+        ttk.Checkbutton(fm,text="Impact ionisation non-local (energy relaxation along the current)",
+                        variable=self.m_iinl).grid(row=24,column=0,columnspan=3,sticky="w",padx=4,pady=(6,1))
+        self._L(fm,"λ electrons / holes (nm)",25,0); _f=tk.Frame(fm,bg=C["panel"]); _f.grid(row=25,column=1,sticky="w")
+        ttk.Entry(_f,textvariable=self.iinl_n,width=6).pack(side=tk.LEFT); ttk.Entry(_f,textvariable=self.iinl_p,width=6).pack(side=tk.LEFT,padx=(4,0))
+        self._L(fm,"32 / 21 nm = v_sat τ_w",25,2)
         for k,(txt,var) in enumerate([("Band-gap narrowing (Klaassen)",self.m_bgn),
                                       ("SRH lifetime τ(N)",self.m_tau),
                                       ("Velocity saturation",self.m_vsat),
@@ -15532,7 +16005,11 @@ class App(tk.Tk):
                       "from the literature, see the Help). It turns a reverse-biased junction's current into an "
                       "avalanche: the I-V tab then reports the breakdown voltage where the current runs away. "
                       "Near breakdown the multiplication grows without bound and the solver stops converging; "
-                      "the last converged points mark BV. Off: fields can be read, breakdown cannot.")
+                      "the last converged points mark BV. Off: fields can be read, breakdown cannot. "
+                      "Non-local (0.3.3): a carrier gains its energy over a relaxation length λ, so α follows an "
+                      "effective field relaxed along the current (λ u·∇F_eff + F_eff = F) - in a short channel's "
+                      "drain-end peak the local model overstates the substrate current many times; for junction "
+                      "breakdown the local model stays the reference (BV a few % apart).")
         self._hint(fr,"Background SRH τ0: the lifetime of the semiconductors' built-in midgap recombination "
                       "(empty = material defaults: Si 10 µs, Ge 1 ms, 4H-SiC 1 µs for electrons and 0.1 µs for "
                       "holes, GaN 10 ns, GaAs 1 ns; τ(N) still "
@@ -17080,6 +17557,7 @@ class App(tk.Tk):
         self.iv_I1.set(t.get("ivI1",1e-5)); self.iv_R.set(t.get("ivR",1e6))
         self.tau0.set("" if t.get("tau0") is None else ("none" if t["tau0"]==0 else f"{t['tau0']:g}"))
         self.caxis.set(caxis_of(t))
+        _nl=ii_nonlocal(t); self.m_iinl.set(_nl["on"]); self.iinl_n.set(f"{_nl['lam_n']:g}"); self.iinl_p.set(f"{_nl['lam_p']:g}")
         pw=t.get("power") or {}                       # die scaling (Sweep page): the template's, else none
         self.pw_area.set(float(pw.get("area",0.) or 0.)); self.pw_rsp.set(float(pw.get("rsp",0.) or 0.))
         self.pw_rpkg.set(float(pw.get("rpkg",0.) or 0.))
@@ -17193,7 +17671,13 @@ class App(tk.Tk):
                     mesh=self.mesh_type.get(),prism=None if self.prism_ax.get()=="auto" else self.prism_ax.get(),
                     extrude=self.tmeta.get("extrude"),tau0=self._tau0(strict=False),caxis=self.caxis.get(),
                     amr=copy.deepcopy(self.amr_nodes) if self.amr_nodes else None,light=self._light(),
-                    memory=cp(self.tmeta.get("memory")),stored=cp(self.tmeta.get("stored")))
+                    memory=cp(self.tmeta.get("memory")),stored=cp(self.tmeta.get("stored")),ii_nonlocal=self._iinl())
+    def _iinl(self):
+        """The Solver page's non-local impact-ionisation setting (0.3.3)."""
+        def f(v,d):
+            try: x=float(v.get()); return x if x>=0. else d
+            except Exception: return d
+        return dict(on=bool(self.m_iinl.get()),lam_n=f(self.iinl_n,II_LAM["n"]),lam_p=f(self.iinl_p,II_LAM["p"]))
     def _amr_clear(self):
         if self.busy: return
         had=bool(self.amr_nodes); self.amr_nodes={}; self._amr_label()
@@ -17538,8 +18022,13 @@ class App(tk.Tk):
                                  f"(nm, semiconductor side first; materials: {', '.join(sorted(INSULATORS))})."); return None
         lbl=self.cb_lbl.get().strip() or f"{Con.FNAME[face]} {Con.BCNAME[bc]} {V:g}V"
         metal=self.cb_metal.get(); metal=metal if metal in METALS else ""
+        try:
+            poly=float(self.cb_poly.get().strip() or 0.)
+            if not 0.<=poly<=1e22: raise ValueError
+        except ValueError:
+            messagebox.showerror("Contact","Poly gate: the doping in cm⁻³ (e.g. 1e20), or empty for a metal."); return None
         c=Con(face,i0/100.,i1/100.,j0/100.,j1/100.,bc,V,pm,lbl,tox,nox,k0/100.,k1/100.,
-              net=self.cb_net.get().strip(),stack=stack,metal=metal)
+              net=self.cb_net.get().strip(),stack=stack,metal=metal,poly=poly)
         if stack: c.tox=round(c.eot(),4)
         return c
     def _sync_net(self,c):
@@ -17574,6 +18063,7 @@ class App(tk.Tk):
                     (self.cb_k0,c.k0p),(self.cb_k1,c.k1p)): v.set(round(x*100.,4))
         self.cb_tox.set(round(c.eot(),4)); self.cb_nox.set(c.nox); self.cb_lbl.set(c.label)
         self.cb_stack.set(Con.stack_str(c.stack)); self.cb_metal.set(getattr(c,"metal","") or METAL_NONE)
+        self.cb_poly.set(f"{c.poly:g}" if getattr(c,"poly",0.) else "")
     def _upd_metal(self):
         """Barrier of the metal chosen in the contact form, on whatever lies
         under the contact; the φm entry is locked while a metal sets it."""
@@ -17739,6 +18229,7 @@ class App(tk.Tk):
             mV0=tk.StringVar(value="0"),mV1=tk.StringVar(value="1.2"),mN=tk.StringVar(value="13"),
             rev=tk.BooleanVar(value=True),K=tk.StringVar(value=f"{HC.K_IT:g}"),n=tk.StringVar(value=f"{HC.N_IT:g}"),
             cv=tk.StringVar(value="50"),cg=tk.StringVar(value="10"))
+        v.setdefault("meas",tk.StringVar(value=""))
         if v["gate"].get() not in keys: v["gate"].set(gates[0] if gates else (keys[0] if keys else ""))
         if v["drain"].get() not in keys: v["drain"].set(drain)
         if gates and drain:
@@ -17761,16 +18252,31 @@ class App(tk.Tk):
         lab("Lifetime at |ΔV_th| (mV)",2,4); ent(v["cv"],2,5); lab("|Δg_m| (%)",2,6); ent(v["cg"],2,7)
         tk.Checkbutton(fm,text="Reverse monitor (source and drain swapped)",variable=v["rev"],bg=C["panel"],fg=C["text"],
                        selectcolor=C["field"],activebackground=C["panel"],font=F).grid(row=2,column=8,columnspan=4,sticky="w")
+        lab("Measured ΔV_th (s:mV)",3,0); ent(v["meas"],3,1,w=46).grid(columnspan=6)
+        def load_meas():
+            fn=filedialog.askopenfilename(parent=top,title="Measured ΔV_th against stress time (CSV: s, V)",
+                                          filetypes=[("CSV / text","*.csv *.txt *.dat"),("All files","*.*")])
+            if not fn: return
+            try: rows=HC.read_measured(fn)
+            except Exception as e: messagebox.showerror("Measured ΔV_th",str(e),parent=top); return
+            v["meas"].set(", ".join(f"{a:g}:{1e3*b:.4g}" for a,b in rows))
+        self._btn(fm,"Load CSV…",load_meas).grid(row=3,column=7,columnspan=2,sticky="w",padx=4)
         tk.Label(top,text="Lucky-electron model (Tam, Ko, Hu 1984) on the drift-diffusion field, capped by the potential drop "
                  "the carriers have crossed; ageing: Hu's interface-trap law dN_it = K [t I_D/W exp(-3.7 eV/qλE)]^n, the traps "
-                 "placed under the gate and the monitor curve solved again. K and n are process numbers: fit them to "
-                 "your measured ΔV_th.",bg=C["panel"],fg=C["sub"],font=self.F["small"],justify="left",wraplength=1000
+                 "placed under the gate and the monitor curve solved again. K and n are process numbers: type or load "
+                 "your measured ΔV_th after each stress time (the same stress and monitor) and 'Fit K, n' - n from the "
+                 "measured slope, K from the amount (a fixed n: tick 'keep n'). A CSV file holds stress time (s) and "
+                 "ΔV_th (V); an ageing CSV of the agent reads too.",bg=C["panel"],fg=C["sub"],font=self.F["small"],justify="left",wraplength=1000
                  ).pack(anchor="w",padx=10)
         bf=tk.Frame(top,bg=C["panel"]); bf.pack(fill=tk.X,padx=8,pady=4)
         pf=tk.Frame(top,bg=C["bg"]); pf.pack(fill=tk.BOTH,expand=True,padx=6,pady=(0,6))
         self._hot_fig,self._hot_cv=mfig(pf)
         self._btn(bf,"Gate current at this bias",self._hot_now).pack(side=tk.LEFT,padx=3)
         self._btn(bf,"Run ageing",self._hot_age).pack(side=tk.LEFT,padx=3)
+        self._btn(bf,"Fit K, n to measured",self._hot_fit).pack(side=tk.LEFT,padx=3)
+        v.setdefault("keepn",tk.BooleanVar(value=False))
+        tk.Checkbutton(bf,text="keep n",variable=v["keepn"],bg=C["panel"],fg=C["text"],selectcolor=C["field"],
+                       activebackground=C["panel"],font=F).pack(side=tk.LEFT,padx=3)
         self._btn(bf,"Close",top.destroy,bg=C["border"]).pack(side=tk.RIGHT,padx=3)
         self._hot_draw(getattr(self,"_hot_last",None))
     def _light_win(self):
@@ -17824,8 +18330,8 @@ class App(tk.Tk):
             ax.text(0.5,0.5,"Solve a planar MOSFET at a hot-carrier bias (high V_D), then 'Gate current at this bias';\n"
                     "or set the stress and monitor and 'Run ageing'.",ha="center",va="center",color=C["sub"],fontsize=10)
             self._hot_cv.draw_idle(); return
-        r=res["lucky"]; A=res.get("age")
-        ax=fig.add_subplot(121 if A else 111); sax(ax,"x (nm)","E_eff (V/cm)","Along the channel (the surface under the gate)")
+        r=res["lucky"]; A=res.get("age"); Cf=res.get("fit")
+        ax=fig.add_subplot(121 if (A or Cf) else 111); sax(ax,"x (nm)","E_eff (V/cm)","Along the channel (the surface under the gate)")
         ax.plot(r["x"],r["Epar"],color=C["accent"],lw=1.6,label="heating field E_eff")
         ax2=ax.twinx(); ax2.set_yscale("log"); ax2.tick_params(labelsize=7,colors=C["sub"])
         ax2.set_ylabel("relative to its peak",fontsize=8)
@@ -17848,6 +18354,13 @@ class App(tk.Tk):
                 bx.loglog(tt,[max(abs(100*q["dgm"]),1e-4) for q in A["rows"]],"s-",color=C["red"],label="|Δg_m| (%)")
                 bx.axhline(1e3*A["crit"],color=C["accent"],ls=":",lw=1); bx.axhline(100*A["crit_gm"],color=C["red"],ls=":",lw=1)
                 bx.legend(fontsize=7,loc="upper left")
+        if Cf:
+            bx=fig.add_subplot(122); sax(bx,"stress time (s)","|ΔV_th| (mV)",
+                                         f"Fit: K = {Cf['K']:.3g}, n = {Cf['n']:.3f} (rms {Cf['rms']:.3f} decades)")
+            tt=[q["t"] for q in Cf["rows"]]
+            bx.loglog(tt,[1e3*q["meas"] for q in Cf["rows"]],"o",color=C["accent"],label="measured")
+            bx.loglog(tt,[1e3*q["fit"] for q in Cf["rows"]],"-",color=C["red"],label="simulated with the fit")
+            bx.legend(fontsize=7,loc="upper left")
         fig.tight_layout(); self._hot_cv.draw_idle()
     def _hot_now(self):
         import semihot as HC
@@ -17888,6 +18401,40 @@ class App(tk.Tk):
                         reverse=rev,job=job,log=log)
             return dict(A=A,W=t["Lz"])
         self._start(job,work,self._hot_age_done)
+    def _hot_fit(self):
+        """0.3.3: K and n of the ageing law fitted to the measured ΔV_th."""
+        import semihot as HC
+        if self.busy: return
+        v=self._hot_vars
+        try:
+            t,solver,models,T,graded=self._snapshot()
+            num=lambda k: float(v[k].get())
+            txt=v["meas"].get().strip()
+            if not txt: raise ValueError("Type the measured ΔV_th first: stress time (s) : ΔV_th (mV) pairs, e.g. "
+                                         "'100:2, 1000:5, 1e4:12' - or Load CSV…")
+            meas=[(a,b*1e-3) for a,b in HC.read_measured(txt)]
+            stress=(num("VG"),num("VD")); mon=(num("mVD"),num("mV0"),num("mV1"),int(num("mN")))
+            if mon[3]<4: raise ValueError("The monitor curve needs 4 points at least.")
+            n0=num("n") if v["keepn"].get() else None
+            gate,drain,rev=v["gate"].get(),v["drain"].get(),bool(v["rev"].get())
+        except ValueError as e:
+            messagebox.showerror("Fit K, n",str(e) or "The fields must be numbers.",parent=self._hot_top); return
+        job=Job("agefit",12); job.nthreads=self._nthreads()
+        self.sv.set("Fitting K, n: the stress, then monitor curves at several amounts of damage…")
+        def log(m): self._q.put(("call",lambda m=m: self._log("Ageing fit: "+m.splitlines()[0])))
+        def work(job):
+            C_=HC.calibrate(t,solver,models,T,graded,gate,drain,stress,mon,meas,n0=n0,reverse=rev,job=job,log=log)
+            return dict(C=C_,W=t["Lz"])
+        self._start(job,work,self._hot_fit_done)
+    def _hot_fit_done(self,res):
+        import semihot as HC
+        self._c_sig=None; self._c_ok=False
+        C_=res["C"]; v=self._hot_vars
+        v["K"].set(f"{C_['K']:.4g}"); v["n"].set(f"{C_['n']:.4g}")
+        self._hot_last=dict(lucky=C_["lucky"],fit=C_)
+        if getattr(self,"_hot_top",None) is not None and self._hot_top.winfo_exists(): self._hot_draw(self._hot_last)
+        self.sv.set(f"Ageing fit: K = {C_['K']:.3g}, n = {C_['n']:.3f} (now in the Damage fields)")
+        self._report("Hot-carrier ageing: K and n fitted to the measured ΔV_th",HC.calibrate_text(C_))
     def _hot_age_done(self,res):
         import semihot as HC
         self._c_sig=None; self._c_ok=False                 # the solver now holds the last aged device
@@ -21899,7 +22446,7 @@ class App(tk.Tk):
                    sheets=[obj_dict(s) for s in self.sheets],defects=[d.to_dict() for d in self.defects],
                    **({"implants":[obj_dict(im) for im in self.implants]} if self.implants else {}),
                    **({"layers":[layer_dict(l) for l in self.layers]} if self.layers else {}),
-                   **({"strain":self._strain_set()} if self.strain_mode.get()!="computed" else {}),
+                   **({"strain":self._strain_set()} if self.strain_mode.get()!="computed" or self._strain_extra() else {}),
                    **({"paths":[dict(name=str(q["name"]),pts=[[float(c) for c in pt] for pt in q.get("pts") or []],
                                      smooth=bool(q.get("smooth",True))) for q in self.paths],
                        "path_plane":self.path_plane.get()} if self.paths else {}),
@@ -21920,7 +22467,8 @@ class App(tk.Tk):
                                metal_te=self.m_te.get(),metal_tunnel=self.m_sbt.get(),
                                avalanche=self.m_ii.get(),ionisation=self.m_inc.get(),btbt=self.m_btb.get(),
                                btbt_nonlocal=self.m_btbnl.get(),trapdyn=self.m_trd.get(),fermi_dirac=self.m_fd.get(),tau0=self.tau0.get(),caxis=self.caxis.get(),
-                               selfheat=dict(on=bool(self.sh_on.get()),sinks=parse_sinks(self.sh_sinks.get(),strict=False))))
+                               selfheat=dict(on=bool(self.sh_on.get()),sinks=parse_sinks(self.sh_sinks.get(),strict=False)),
+                               **({"ii_nonlocal":self._iinl()} if self.m_iinl.get() else {})))
     def _open_device(self):
         if self.busy: return
         p=filedialog.askopenfilename(filetypes=[("SemiSim device","*.json"),("All files","*")])
@@ -23529,6 +24077,8 @@ class App(tk.Tk):
         _sh=selfheat_settings(so); self.sh_on.set(_sh["on"])
         self.sh_sinks.set(", ".join(f"{k}={v:g}" for k,v in _sh["sinks"].items()))
         self.caxis.set(caxis_of(so))
+        _nl=ii_nonlocal(dict(ii_nonlocal=so.get("ii_nonlocal")))
+        self.m_iinl.set(_nl["on"]); self.iinl_n.set(f"{_nl['lam_n']:g}"); self.iinl_p.set(f"{_nl['lam_p']:g}")
         self.dc_method.set(dc_method((0,)*7+(so.get("method","auto"),)))
         a=d.get("ac") or {}
         self._ac_keys=(a.get("inp"),a.get("out")); self.ac_in.set(""); self.ac_out.set("")

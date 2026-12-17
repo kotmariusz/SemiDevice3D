@@ -1,4 +1,4 @@
-"""SemiSim 3D 0.3.1 - mechanical stress in a device and what it does to silicon.
+"""SemiSim 3D 0.3.3 - mechanical stress in a device and what it does to silicon.
 
 Strain engineering: a SiGe source/drain (its larger lattice squeezes the
 channel along it), a stress liner over the transistor (a tensile nitride for
@@ -27,7 +27,13 @@ Sources: elastic constants Hopcroft, Nix and Kenny 2010 (Si), McSkimin 1953
 piezoresistance Smith 1954; deformation potentials Van de Walle and Martin
 1986, Laude, Pollak and Cardona 1971, Fischetti and Laux 1996; SiGe valence-band
 offset People and Bean 1986; saturation of the mobility gain Thompson et al.
-2004/2006.
+2004/2006; SiGe relaxation by misfit dislocations Matthews and Blakeslee 1974
+(equilibrium), People and Bean 1985 (metastable layers).
+
+0.3.3: a SiGe region can be partly relaxed (a fraction, or the
+Matthews-Blakeslee equilibrium for its thickness), and a device uniform
+along z can be solved at its finite width between trench isolation (3-D)
+instead of in plane strain.
 """
 import math
 import numpy as np
@@ -138,6 +144,57 @@ def sige_C(x):
 def sige_mismatch(x):
     """(a(SiGe) - a(Si)) / a(Si): a = 5.431 + 0.20 x + 0.027 x^2 Angstrom (Dismukes et al. 1964)."""
     return (0.20 * x + 0.027 * x * x) / A_SI
+
+
+# ── SiGe relaxation (0.3.3) ──────────────────────────────────────────────
+B_DISL = A_SI / math.sqrt(2.) / 10.                 # nm: Burgers vector of a 60 degree misfit dislocation, a/sqrt(2)
+NU_MB = 0.28                                        # Poisson ratio in the Matthews-Blakeslee balance
+
+
+def mb_strain(h_nm, nu=NU_MB):
+    """Matthews and Blakeslee (1974): the misfit strain an epitaxial layer h
+    nm thick keeps in equilibrium (60 degree dislocations on {111}: cos alpha
+    = cos lambda = 1/2) - eps = b (1 - nu/4) (ln(h/b) + 1) / (4 pi (1 + nu) h).
+    A layer thinner than its critical thickness keeps all its misfit."""
+    h = max(float(h_nm), B_DISL)
+    return B_DISL * (1. - nu / 4.) * (math.log(h / B_DISL) + 1.) / (4. * math.pi * (1. + nu) * h)
+
+
+def mb_critical(f, nu=NU_MB):
+    """Critical thickness h_c (nm) of a layer with misfit f: mb_strain(h_c) = f."""
+    f = abs(float(f))
+    if f <= 0.:
+        return math.inf
+    A = B_DISL * (1. - nu / 4.) / (4. * math.pi * (1. + nu) * f)
+    h = 10. * B_DISL
+    for _ in range(200):                            # h = A (ln(h/b) + 1): a contraction for h > b
+        h2 = A * (math.log(max(h, B_DISL) / B_DISL) + 1.)
+        if abs(h2 - h) < 1e-10 * h2:
+            break
+        h = h2
+    return h2
+
+
+def sige_relaxed(x, h_nm, relax=0.):
+    """The relaxed fraction R (0 fully strained ... 1 fully relaxed) of a SiGe
+    layer h nm thick with Ge fraction x: relax a number (taken as given) or
+    'mb' - the Matthews-Blakeslee equilibrium, R = 1 - eps_MB(h) / f (an upper
+    bound: layers grown cold stay metastable far past h_c, People and Bean
+    1985)."""
+    if isinstance(relax, str):
+        if relax.strip().lower() != "mb":
+            raise ValueError("strain 'relax': a fraction 0..1 or 'mb' (Matthews-Blakeslee)")
+        f = sige_mismatch(x)
+        return 0. if f <= 0. else max(0., 1. - mb_strain(h_nm) / f)
+    return min(max(float(relax or 0.), 0.), 1.)
+
+
+def sige_eigen(x, R=0.):
+    """Eigenstrain of a SiGe layer on a (001) silicon surface (y up) relaxed by
+    the fraction R: misfit dislocations at the bottom interface take R of the
+    misfit in the plane of it (x and z), none along y."""
+    f = sige_mismatch(x)
+    return np.diag([f * (1. - R), f, f * (1. - R)])
 
 
 # ── the mechanical mesh and the solve ────────────────────────────────────
@@ -274,11 +331,35 @@ def mech_grid(t, xs, ys, zs, layers):
     return xs, yl, zl, zuni, top
 
 
+def width_lines(Lz, sti_w, h0=4., grow=1.35):
+    """Mechanical z lines (nm) of a finite-width device: from the middle of the
+    active width (Lz/2, a mirror plane) to its edge at Lz, then across half the
+    trench isolation (Lz + sti_w/2, the next device's mirror plane); finest
+    (h0) at the edge, growing by `grow`."""
+    def graded(a, b):                               # finest at b
+        out = [b]; h = h0
+        while out[-1] - h > a + 0.5 * h:
+            out.append(out[-1] - h); h *= grow
+        out.append(a)
+        return sorted(out)
+    left = graded(0.5 * Lz, Lz)
+    right = [2 * Lz - v for v in reversed(graded(Lz - 0.5 * sti_w, Lz))][1:]
+    return np.array(left + right)
+
+
 def device_stress(t, xs, ys, zs, log=None):
     """Stress (GPa, Voigt xx yy zz yz xz xy) at the electrical nodes of a
     tensor-mesh device (Nz, Ny, Nx, 6) and the solve's details - or None
     when nothing stresses it.  Typed stress: t['strain'] = {'typed': [sxx,
-    syy, szz]} (GPa) in every semiconductor node."""
+    syy, szz]} (GPa) in every semiconductor node.
+
+    0.3.3 options in t['strain']: 'relax' - the relaxed fraction of every SiGe
+    region (0..1, or 'mb': Matthews-Blakeslee equilibrium for its thickness);
+    'full3d' - a device uniform along z is solved in 3-D at a finite width
+    (its Lz) between trench isolation ('sti_w' wide, 'sti_d' deep, nm, oxide
+    with the intrinsic stress 'sti_stress' GPa) instead of in plane strain;
+    the layers that span the width carry on over the isolation.  The
+    electrical nodes get the width-averaged stress."""
     import semimesh as SM
     st = t.get("strain") or {}
     regs = t["regs"]
@@ -294,11 +375,18 @@ def device_stress(t, xs, ys, zs, log=None):
         return None
     xl, yl, zl, zuni, top = mech_grid(t, xs, ys, zs, layers)
     Lx, Ly, Lz = t["Lx"], t["Ly"], t["Lz"]
+    relax = st.get("relax", 0.) or 0.
+    full = bool(st.get("full3d")) and zuni
+    sti_w, sti_d = float(st.get("sti_w", 200.)), float(st.get("sti_d", 300.))
+    sti_s = float(st.get("sti_stress", 0.) or 0.)
+    if full:
+        zl = width_lines(Lz, sti_w)
     cx, cy, cz = 0.5 * (xl[1:] + xl[:-1]), 0.5 * (yl[1:] + yl[:-1]), 0.5 * (zl[1:] + zl[:-1])
     Zc, Yc, Xc = np.meshgrid(cz, cy, cx, indexing="ij")
-    own = SM.region_index(regs, Xc, np.where(Yc >= 0, Yc, -1.), Zc, (Lx, Ly, Lz))
+    Zr = np.minimum(Zc, Lz * (1. - 1e-9)) if full else Zc     # beyond the width: what lies under the isolation
+    own = SM.region_index(regs, Xc, np.where(Yc >= 0, Yc, -1.), Zr, (Lx, Ly, Lz))
     own = np.where(Yc >= 0, own, -1)
-    mats = []; semi = []; emat = np.full(own.shape, -1, int)
+    mats = []; semi = []; emat = np.full(own.shape, -1, int); rlx = []
     from main import INSULATORS
     for k, r in enumerate(regs):
         sel = own == k
@@ -308,12 +396,22 @@ def device_stress(t, xs, ys, zs, log=None):
             C4 = _to4(_iso(*ISO.get(r.mat, (150., 0.25)))); eig = np.zeros((3, 3))
         elif r.mat in ("Si",):
             x = float(getattr(r, "xge", 0.) or 0.)
-            C4 = cubic_device(*sige_C(x)); eig = np.eye(3) * sige_mismatch(x)
+            C4 = cubic_device(*sige_C(x)); R = 0.
+            if x > 0.:
+                R = sige_relaxed(x, min(r.y1, Ly) - max(r.y0, 0.), relax)
+                rlx.append((r.label or f"region {k + 1}", round(R, 4)))
+            eig = sige_eigen(x, R)
         else:
             C4 = _to4(_iso(150., 0.25)); eig = np.zeros((3, 3))
         emat[sel] = len(mats); mats.append((C4, eig)); semi.append(r.mat not in INSULATORS)
+    if full:                                           # the trench isolation along both sides
+        sel = (Zc > Lz) & (Yc >= 0) & (Yc < sti_d)
+        E_, nu = ISO["SiO2"]
+        emat[sel] = len(mats); mats.append((_to4(_iso(E_, nu)), np.eye(3) * (-sti_s * (1 - nu) / E_)))
+        semi.append(False)
     for l in layers:                                   # later layers win, like regions
-        sel = (Yc < 0) & (Yc >= -l.h1) & (Yc <= -l.h0) & (Xc >= l.x0) & (Xc <= l.x1) & (Zc >= l.z0) & (Zc <= l.z1)
+        zin = (Zc >= l.z0) & ((Zc <= l.z1) | (full and l.z1 >= Lz - 1e-6))
+        sel = (Yc < 0) & (Yc >= -l.h1) & (Yc <= -l.h0) & (Xc >= l.x0) & (Xc <= l.x1) & zin
         if not sel.any():
             continue
         E_, nu = ISO.get(l.mat, (150., 0.25))
@@ -333,10 +431,24 @@ def device_stress(t, xs, ys, zs, log=None):
     nod = acc / np.maximum(w, 1e-30)[..., None]
     jj = np.searchsorted(yl, np.asarray(ys) * 1e9 - 1e-7)
     nod = nod[:, jj, :, :]
+    info = dict(kind="computed", iterations=int(it), residual=float(res), layers=len(layers),
+                mesh=(len(xl), len(yl), len(zl)), plane_strain=bool(zuni and not full))
+    if rlx:
+        info["sige_relaxed"] = rlx
+    if full:
+        # the width average over the active half (Lz/2 .. Lz, trapezoids), and the middle and edge
+        # of the channel's surface (the node under the middle of x, 2 nm deep) for the record
+        ka = np.where(zl <= Lz + 1e-6)[0]; za = zl[ka]
+        w = np.zeros(len(za)); dz = np.diff(za); w[:-1] += 0.5 * dz; w[1:] += 0.5 * dz
+        i0 = int(np.argmin(np.abs(np.asarray(xs) * 1e9 - 0.5 * Lx)))
+        j0 = int(np.argmin(np.abs(np.asarray(ys) * 1e9 - 2.)))
+        info.update(full3d=True, width=float(Lz), sti=[sti_w, sti_d, sti_s],
+                    centre=[round(float(v), 4) for v in nod[ka[0], j0, i0, :3]],
+                    edge=[round(float(v), 4) for v in nod[ka[-1], j0, i0, :3]])
+        nod = np.einsum("k,kjip->jip", w / w.sum(), nod[ka])[None]
+        info["average"] = [round(float(v), 4) for v in nod[0, j0, i0, :3]]
     if zuni:
         nod = np.repeat(nod[:1], Nz, axis=0)
-    info = dict(kind="computed", iterations=int(it), residual=float(res), layers=len(layers),
-                mesh=(len(xl), len(yl), len(zl)), plane_strain=bool(zuni))
     return nod, info
 
 
