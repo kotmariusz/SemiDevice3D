@@ -8033,6 +8033,19 @@ static int nw_solve_p(Dev *d, double *Va, int np, const unsigned *pm, const doub
                     ap_,i1,j1,l1,d->kind[kp_],ac_,i2,j2,l2,d->n[kc_],d->p[kc_],d->Nd[kc_]-d->Na[kc_],d->con_mask[kc_]);
         }
         if(polish && fmax(mp,mc*0.02585)>fmax(10.*epol,10.*tol)){
+            /* ... but not where the residual has grown far above its best
+               (round-off stirring leaves it where it was): the steps with
+               reused factors drifted to a state that is no solution - the
+               electrons of an inversion layer with no contact and no
+               recombination (a MOS capacitor at threshold) walk off by
+               ~0.2 V a step, collapsing 1000-fold, an update the doping-scaled
+               norm does not see; its residual grows 2e7-fold or more.  Not
+               converged: the Gummel loop, or a shorter step, takes over.
+               (A Schottky contact's stirring reaches ~750-fold.) */
+            if(fres>1e5*fbest){
+                if(d->verbose) fprintf(stderr,"semisim: Newton: the residual grew %.1e-fold over the steps with reused factors - not a solution\n",fres/fbest);
+                break;
+            }
             if(d->verbose>1) fprintf(stderr,"  newton %2d: the polishing step (%.2e) is not taken\n",it,fmax(mp,mc*0.02585));
             err=epol; conv=1; d->nw_its++; break;
         }

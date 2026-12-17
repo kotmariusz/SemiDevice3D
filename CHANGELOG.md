@@ -79,6 +79,17 @@
 - Sweeps through an avalanche knee have a budget (`KNEE_FAILS`, 12 failed
   solves) and climb by current after two failed retries: the NPN avalanche
   BV_CES template's sweep takes 261 s instead of 690 s, with the same BV.
+- Solver: Newton no longer accepts a state reached with reused factors
+  whose residual has grown more than 1e5 times above its best. Before, a
+  large final ("polishing") step there was taken for the round-off stirring
+  of a floating region and skipped. In a MOS capacitor at threshold (an
+  inversion layer with no contact and no recombination), those steps let the
+  electrons' quasi-Fermi level drift ~0.2 V a step until the layer had
+  emptied (the residual grew 2e7 times or more), and the surface potential
+  came out 6 mV high: on Windows CI (`validate.py` section 6), and here in
+  4 of 81 slightly shifted grids and gate voltages. Now such a step fails
+  and the Gummel loop takes over: 0 of 81. (Real stirring, at a Schottky
+  contact, stays below ~750 times.)
 - Agent: `check` notes a poly gate, the stress options and the non-local
   ionisation; `run` prints the stress solve; `--set strain.relax=mb` and
   `strain.full3d=true` work on a device without a strain section.
