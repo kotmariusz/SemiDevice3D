@@ -110,11 +110,11 @@ def stage_agent():
 def stage_gui(full):
     for flat in ((False, True) if full else (False,)):
         args = [os.path.join("tests", "gui_smoke.py")] + (["--flat"] if flat else [])
-        env = None if full else {"SEMISIM_SMOKE_ONLY": "0.3.1|0.3.2|PN diode solves|every plot tab draws|panel toggles|"
+        env = None if full else {"SEMISIM_SMOKE_ONLY": "0.3.1|0.3.2|0.3.3|PN diode solves|every plot tab draws|panel toggles|"
                                                        "pinned sweeps|doping profiles|failed run"}
         out, code, dt = run("gui" + ("_flat" if flat else ""), args, 3 * 3600 if full else 1800, env)
         ok = len(tail_lines(out, r"^\s+ok\s", 500))
-        say(f"== tests/gui_smoke.py{' --flat' if flat else ''}{'' if full else ' (0.3.1 and 0.3.2 steps + a few)'} "
+        say(f"== tests/gui_smoke.py{' --flat' if flat else ''}{'' if full else ' (0.3.1-0.3.3 steps + a few)'} "
             f"({dt / 60:.1f} min): {ok} steps ok, " + ("passed" if code == 0 else f"FAILED (exit {code})"))
         for ln in tail_lines(out, r"!!|FAILED|Traceback|Error", 30): say("   " + ln[:240])
 
