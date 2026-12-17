@@ -254,6 +254,29 @@ die with space between its devices). Phase 1 has no thermal transients (Z_th).
 - Contacts on one net (a JBS anode's Schottky fingers and p+ stripes) are one terminal for the
   solver's settled-current test: thermionic-emission contacts on such nets now work.
 
+## Poly gates, non-local ionisation, stress options, ageing fit, field plates (0.3.3)
+
+- Poly-gate depletion: `cons[Gate].poly` (cm⁻³) on a face oxide gate; ~-8 to -11 % on-current at
+  1e20 on 1.9 nm SiON. High-k / metal gates: start from the `45nm …` templates (EOT 1.05 nm; their
+  SiON / poly twins show the gate-leakage and V_th trade). Boron penetration: the 65 nm poly
+  PMOS's variant, `main.boron_penetration(tox_nm, NB, T_C, t_s, f_F, f_N)` for the dose (the
+  fluorine factor is an assumption - say so).
+- Thin multiplication regions (< ~0.5 um, APDs, short drift): `solver.ii_nonlocal.on=true` raises
+  BV by the dead space (a 100 nm i-layer +8 %); wide junctions barely change (< 1 %). With it on,
+  a thin region's knee may not be traced by current - BV is then where the solver stops.
+- SiGe that may have relaxed: `strain.relax` (fraction, or `mb` = Matthews-Blakeslee upper
+  bound); narrow devices or STI stress: `strain.full3d=true` (+ `sti_stress`, ~-0.3 GPa), slower
+  (10-100 s), width-averaged stress. `run`'s summary prints the stress solve.
+- Ageing for a real process: `hot DEVICE --bias ... --fit measured.csv` (s, V) at the measurement's
+  stress and monitor, then `--age` with the fitted `--K --n` at other biases. Report the fit's rms.
+- Edge terminations: `Field plate: …` templates; a plate is a `con_box` metal in the field oxide
+  on the anode's or gate's net. Plates move the peak field from the junction / gate corner to the
+  plate's end - compare BV with and without (its no-plate variant). A plate pays where the drift
+  is above the RESURF dose (~1e12 cm⁻²; the LDMOS template: 56 -> 131 V); at RESURF it can cost
+  voltage (153 -> 136 V) - run both before recommending one.
+- Thyristor latching, snapback and other S-curves: `sweep.drive="arc length"` (the BT151 template
+  uses it for its gate) - no failed points at the fold.
+
 ## Habits that prevent wrong answers
 
 - Run `check` before every new device and after every structural `derive`.

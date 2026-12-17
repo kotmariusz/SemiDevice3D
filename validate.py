@@ -3563,6 +3563,198 @@ def s47_halo_mesh_light():
     check(47, "... a level without an estimate (-1) or within it (0.5) is kept",
           float(M.tr_false_level([0.] * 8 + [-1.]) or M.tr_false_level([0.] * 8 + [0.5])), 0., 0., "abs")
 
+def s48_cmos_accuracy():
+    print("48. 0.3.3 CMOS accuracy: the poly gate's depletion against its 1-D Poisson solution, Pearson IV implant "
+          "profiles, boron through the gate oxide, non-local impact ionisation, the 45 nm high-k / metal gate and "
+          "the 65 nm poly PMOS")
+    t = time.time()
+    VT = 0.025852; EPS = 11.7 * 8.8541878128e-14; QE = 1.602176634e-19
+    # (1) poly depletion: a 1-D MOS capacitor (2 nm oxide, 1e17 substrate) with a metal gate and with a poly gate
+    # of the same work function: at the same charge in the silicon the gate voltages differ by the poly's own band
+    # bending, psi_p(Q) from Q = Q0 sqrt(e^-u + u - 1), psi_p = u kT/q, Q0 = sqrt(2 q eps N kT) (no fit)
+    def mosc(sub, pm, poly, ptype=""):
+        d = dict(Lx=10., Ly=300., Lz=10., Nx=2, Ny=160, Nz=2, dense_x=[], dense_y=[0.], dense_z=[],
+                 regs=[M.Reg("Si", 0, 0, 0, 10, 300, 10, sub, 1e17, "substrate")],
+                 cons=[M.con_part(2, 0., 1., 0., 1., 2, 0., "Gate", pm, tox=2., poly=poly), M.con_full(3, 0, 0., "Bulk")])
+        if ptype: d["cons"][0].ptype = ptype
+        M.setup_device(d, models=0); return d
+    def qs():
+        s_ = M.pull(); y = s_["y"] * 1e-7
+        w = np.diff(np.concatenate([[y[0]], 0.5 * (y[1:] + y[:-1]), [y[-1]]]))
+        return QE * float(np.sum((s_["p"] - s_["n"] + s_["Nion"])[0, :, 0] * w))
+    def curve(sub, pm, poly, V):
+        d = mosc(sub, pm, poly); out = []
+        for v in V:
+            M.run_point(d["cons"], [], None, [v, 0.]); out.append(qs())
+        return np.array(out)
+    def psip(QG, Np):
+        Q0 = math.sqrt(2 * QE * EPS * Np * VT); g = abs(QG) / Q0; lo, hi = 0., 400.
+        for _ in range(200):
+            u = 0.5 * (lo + hi)
+            if math.sqrt(math.expm1(-u) + u) < g: lo = u
+            else: hi = u
+        return u * VT
+    for sub, pm, sg, tag in (("p", 4.05, 1., "n+ poly on p-Si (NMOS side)"), ("n", 5.17, -1., "p+ poly on n-Si (PMOS side)")):
+        Vm = sg * np.linspace(0., 2.5, 51); Qm = curve(sub, pm, 0., Vm)
+        Vp = sg * np.array([1.0, 1.5, 2.0, 2.5]); Qp = curve(sub, pm, 1e20, Vp)
+        o = np.argsort(Qm); worst = 0.
+        for v, q in zip(Vp, Qp):
+            vm = float(np.interp(q, Qm[o], Vm[o]))
+            worst = max(worst, abs(abs(v - vm) / psip(q, 1e20) - 1.))
+        check(48, f"poly depletion, {tag} 1e20: dV_G at equal charge = psi_poly(Q) (worst of 1-2.5 V)", worst, 0.,
+              2e-3, "abs", f"(psi_poly at 2.5 V {psip(Qp[-1], 1e20) * 1e3:.0f} mV) [{time.time() - t:.1f} s]")
+    # (2) Pearson IV: the profile's moments are the ones asked for; the anneal keeps the dose
+    Rp, sg_, ga, be = 600., 60., -0.6, 4.0              # (the surface 10 sigma away: no truncation)
+    x, f = M.pearson_profile(Rp, sg_, ga, be)
+    w = f / np.trapezoid(f, x); m1 = np.trapezoid(x * w, x); m2 = np.trapezoid((x - m1) ** 2 * w, x)
+    m3 = np.trapezoid((x - m1) ** 3 * w, x) / m2 ** 1.5; m4 = np.trapezoid((x - m1) ** 4 * w, x) / m2 ** 2
+    check(48, "Pearson IV profile (Rp 600, dRp 60 nm, skewness -0.6, kurtosis 4.0): mean and straggle",
+          max(abs(m1 / Rp - 1.), abs(math.sqrt(m2) / sg_ - 1.)), 0., 3e-3, "abs")
+    check(48, "... skewness and kurtosis", max(abs(m3 - ga), abs(m4 - be) / be), 0., 0.02, "abs",
+          f"(gamma {m3:.3f}, beta {m4:.3f})")
+    x2, f2 = M.pearson_profile(Rp, sg_, ga, be, Dt=30. ** 2)
+    w2 = f2 / np.trapezoid(f2, x2); n1 = np.trapezoid(x2 * w2, x2); n2 = np.trapezoid((x2 - n1) ** 2 * w2, x2)
+    check(48, "... annealed (Dt = 900 nm^2, away from the surface): the variance grows by 2 Dt", n2, m2 + 2 * 900., 5e-3, "rel")
+    # (3) boron through the oxide: the series and the long-time branch of the time-lag solution meet; the
+    # steady flux limit; the sample 65 nm case
+    BP = M.boron_penetration
+    a = BP(3., 1e20, 1000., 1e3); D = a["D"]; l = 3e-7
+    def Q_at(tau):
+        return BP(3., 1e20, 1000., tau * l * l / D)["Q"]
+    check(48, "boron penetration: the short-time series and the long-time series agree at tau = 0.5",
+          Q_at(0.4999999) / Q_at(0.5000001), 1., 1e-5, "rel")
+    C0 = 1e20 / M.BPEN_SEG; tau = 50.                    # (the oxide side of the poly/oxide interface: N_B / m)
+    check(48, "... and approach the steady flux C0 l (tau - 1/6) (Crank 1975)", Q_at(tau) / (C0 * l), tau - 1. / 6., 1e-6, "rel")
+    b = BP(1.9, 1e20, 1000., 1800., f_F=10.); bN = BP(1.9, 1e20, 1000., 1800., f_F=10., f_N=0.1)
+    check(48, "... 1.9 nm SiO2, BF2 poly, 1000 C 30 min: boron through (cm^-2)", b["Q"], 1e11, 1e13, "range",
+          f"(nitrided oxide f_N 0.1: {bN['Q']:.2g})")
+    # (4) non-local impact ionisation: a wide junction (2.6 um depletion) barely notices; a 100 nm i-layer breaks
+    # down later (the carriers need ~lambda to heat up after entering the field: the dead space)
+    def bv(tp, mods, nl, Ve, N):
+        if nl: tp["ii_nonlocal"] = dict(on=True)
+        cons = tp["cons"]; M.setup_device(tp, models=mods); M.run_point(cons, [], None, [0. for _ in cons])
+        R = M.run_sweep(cons, [0], 0., Ve, N, vapp=[0. for _ in cons], max_fail=2, trace=True)
+        A_ = M.api_conA(0) * 1e4; J = np.abs(np.asarray(R["I"])[:, 0]) / A_; F = np.abs(np.asarray(R["F"])[:, 0]) / A_
+        return abs(M.avalanche_bv(R["V"], J, R["conv"], floor=F, knee=R["idrv"])[0] or 0.)
+    t = time.time(); name = "Avalanche: Si p+n diode breakdown"
+    b0 = bv(M.TEMPLATES[name](), M.TEMPLATES[name]()["models"], False, -56., 57)
+    b1 = bv(M.TEMPLATES[name](), M.TEMPLATES[name]()["models"], True, -56., 57)
+    check(48, "non-local impact ionisation, p+n (1e16) diode: BV within 3 % of the local model's", b1 / b0, 0.97, 1.03,
+          "range", f"({b1:.2f} against {b0:.2f} V) [{time.time() - t:.0f} s]")
+    def pin(W):
+        a_ = 250.; Ly = 2 * a_ + W
+        return dict(Lx=10., Ly=Ly, Lz=10., Nx=2, Ny=160, Nz=2, dense_x=[], dense_y=[a_, a_ + W], dense_z=[], tau0=1e-8,
+                    regs=[M.Reg("Si", 0, 0, 0, 10, Ly, 10, "n", 1e15, "i"), M.Reg("Si", 0, 0, 0, 10, a_, 10, "p", 1e19, "p+"),
+                          M.Reg("Si", 0, a_ + W, 0, 10, Ly, 10, "n", 1e19, "n+")],
+                    cons=[M.con_full(2, 0, 0., "Anode"), M.con_full(3, 0, 0., "Cathode")])
+    t = time.time()
+    p0 = bv(pin(100.), M.M_DEFAULT | M.M_II, False, -15., 61); p1 = bv(pin(100.), M.M_DEFAULT | M.M_II, True, -15., 61)
+    check(48, "... p+ / 100 nm i / n+ diode: the dead space raises BV by 3-20 %", p1 / p0, 1.03, 1.20, "range",
+          f"({p1:.2f} against {p0:.2f} V) [{time.time() - t:.0f} s]")
+    # (5) the 45 nm high-k / metal gate pair and their SiON / poly twins; the 65 nm poly PMOS
+    def fom(t_, sg=1.):
+        cons = t_["cons"]; M.setup_device(t_, models=t_.get("models", 255))
+        gi = [k for k, c in enumerate(cons) if c.bc == 2]
+        def tr(VD):
+            v = [0. for _ in cons]; v[1] = VD; M.run_point(cons, [], None, v)
+            R = M.run_sweep(cons, gi, 0., sg * t_.get("VDD", 1.2), 13, vapp=v, refine=False)
+            I = np.abs(np.asarray(R["I"])[:, 1]) / (t_["Lz"] * 1e-3)
+            Ig = np.abs(np.asarray(R["I"])[:, gi[0]]) / (t_["Lz"] * 1e-3)
+            return np.abs(np.asarray(R["V"])), I, Ig
+        V, Il, _ = tr(sg * 0.05); vt = HC.vth_gm(V, Il, 0.05)[0]
+        V2, Is, Ig = tr(sg * t_.get("VDD", 1.2))
+        return vt, Is[-1] * 1e6, Is[0], Ig[-1] * 1e6
+    import semihot as HC
+    t = time.time()
+    n45 = M._mos65("n", p=M.N45); n45["VDD"] = 1.0
+    vt, ion, ioff, ig = fom(n45)
+    check(48, "45 nm NMOS, HfO2 / TiN (EOT 1.05 nm): on-current at 1 V (uA/um)", ion, 700., 950., "range",
+          f"(V_th {vt:.3f} V, I_off {ioff * 1e9:.2g} nA/um) [{time.time() - t:.0f} s]")
+    check(48, "... V_th (max g_m, 0.05 V) and off-current (A/um)", float(0.22 <= vt <= 0.38 and ioff < 3e-8), 1, 0, "abs")
+    s45 = M._mos65("n", p=M.N45_SION, poly=1e20); s45["VDD"] = 1.0
+    _, ion2, _, ig2 = fom(s45)
+    check(48, "... its 1.2 nm SiON / poly twin leaks more gate current (x10 at least)", ig2 / max(ig, 1e-30), 10., 1e9, "range",
+          f"({ig2:.2g} against {ig:.2g} uA/um at 1 V)")
+    p45 = M._mos65("p", p=M.N45); p45["VDD"] = 1.0
+    vtp, ionp, ioffp, _ = fom(p45, -1.)
+    check(48, "45 nm PMOS, HfO2 / TiN: on-current at -1 V (uA/um)", ionp, 480., 680., "range", f"(|V_th| {vtp:.3f} V)")
+    vt0, ion0, _, _ = fom(M._mos65("p"), -1.)
+    vt1, ion1, _, _ = fom(M._mos65("p", poly=1e20), -1.)
+    check(48, "65 nm PMOS: the p+ poly gate (1e20) loses 4-15 % of the on-current to a metal of its work function",
+          1. - ion1 / ion0, 0.04, 0.15, "range", f"({ion1:.0f} against {ion0:.0f} uA/um; |V_th| {vt1:.3f} against {vt0:.3f} V)")
+    vt2, ion2, ioff2, _ = fom(M._mos65("p", poly=1e20, bpen=M.BPEN65), -1.)
+    check(48, "... boron through plain SiO2 (1000 C, 30 min, BF2) lowers |V_th| by 15-80 mV", vt1 - vt2, 0.015, 0.08, "range",
+          f"(|V_th| {vt2:.3f} V, I_on {ion2:.0f} uA/um)")
+    print(f"   [{time.time() - t:.0f} s]")
+
+
+def s49_strain_ageing_latch():
+    print("49. 0.3.3 strain, ageing and latching: a partly relaxed SiGe film, the Matthews-Blakeslee balance, the "
+          "finite-width (3-D) stress against plane strain, the ageing law fitted back from its own degradation, the "
+          "thyristor's gate trigger traced by arc length")
+    import semistrain as ST, semihot as HC
+    t = time.time()
+    # (1) a Si0.75Ge0.25 film relaxed by 40 %: sxx = szz = -M f (1 - R), syy = 0
+    xg, R = 0.25, 0.4
+    d = dict(Lx=200., Ly=200., Lz=100., Nx=21, Ny=41, Nz=2, dense_x=[], dense_y=[0., 20.], dense_z=[],
+             regs=[M.Reg("Si", 0, 0, 0, 200, 200, 100, "p", 1e16, "substrate"),
+                   M.Reg("Si", 0, 0, 0, 200, 20, 100, "p", 1e16, "SiGe", xge=xg)],
+             cons=[M.con_full(2, 0, 0., "top"), M.con_full(3, 0, 0., "bottom")], strain=dict(on=True, typed=None, relax=R))
+    M.setup_device(d, models=M.M_DEFAULT); M.run_point(d["cons"], [], None, [0., 0.]); s = M.pull()
+    c11, c12, _ = ST.sige_C(xg); Mb = c11 + c12 - 2 * c12 ** 2 / c11; e0 = ST.sige_mismatch(xg)
+    j = int(np.argmin(np.abs(s["y"] - 10.))); i = len(s["x"]) // 2
+    check(49, "SiGe 25 % film relaxed by 40 %: sxx against -M f (1 - R)", float(s["sxx"][0, j, i]), -Mb * e0 * (1 - R), 0.05,
+          "rel", f"[{time.time() - t:.1f} s]")
+    # (2) Matthews-Blakeslee: the critical thickness is where the kept strain equals the misfit; 20 % Ge
+    f2 = ST.sige_mismatch(0.2); hc = ST.mb_critical(f2)
+    check(49, "Matthews-Blakeslee: eps_MB(h_c) = f, and h_c of Si0.8Ge0.2 in 10-20 nm", float(abs(ST.mb_strain(hc) / f2 - 1.) < 1e-9
+          and 10. <= hc <= 20.), 1, 0, "abs", f"(h_c {hc:.1f} nm)")
+    check(49, "... relax 'mb': a 35 nm Si0.75Ge0.25 layer keeps eps_MB(35 nm) of its misfit",
+          ST.sige_relaxed(0.25, 35., "mb"), 1. - ST.mb_strain(35.) / ST.sige_mismatch(0.25), 1e-12, "abs")
+    # (3) a stressed nitride over part of a silicon block: at 1 um width (3-D, trench isolation) the middle sees the
+    # plane-strain stress; at 100 nm with a compressive isolation oxide the width direction is squeezed
+    def block(st, Lz):
+        dd = dict(Lx=300., Ly=200., Lz=Lz, Nx=31, Ny=41, Nz=2, dense_x=[100., 200.], dense_y=[0.], dense_z=[],
+                  regs=[M.Reg("Si", 0, 0, 0, 300, 200, Lz, "p", 1e16, "Si")],
+                  cons=[M.con_full(3, 0, 0., "bottom")],
+                  layers=[dict(mat="Si3N4", x0=100., x1=200., z0=0., z1=1e9, h0=0., h1=50., stress=1.5)],
+                  strain=dict(on=True, typed=None, **st))
+        xs, ys, zs = M.make_grid(dd)
+        sg, info = ST.device_stress(dd, xs, ys, zs)
+        jj = int(np.argmin(np.abs(ys * 1e9 - 2.))); ii = int(np.argmin(np.abs(xs * 1e9 - 150.)))
+        return sg[0, jj, ii, :3], info
+    t = time.time()
+    p0, _ = block({}, 1000.); p1, inf = block(dict(full3d=True), 1000.)
+    check(49, "3-D stress at 1 um width: the middle equals plane strain (sxx, szz)", float(np.max(np.abs(
+          np.array(inf["centre"])[[0, 2]] - p0[[0, 2]])) / max(abs(p0[0]), 1e-9)), 0., 0.02, "abs",
+          f"(sxx {inf['centre'][0]:.4f} against {p0[0]:.4f} GPa) [{time.time() - t:.1f} s]")
+    p2, inf2 = block(dict(full3d=True, sti_stress=-0.4), 100.)
+    check(49, "... 100 nm wide between -0.4 GPa isolation: szz more compressive than in plane strain",
+          float(inf2["centre"][2] - p0[2]), -5., -0.02, "range", f"(szz {inf2['centre'][2]:.3f} against {p0[2]:.3f} GPa)")
+    # (4) the ageing law fitted back: the 65 nm NMOS aged with K = 4e11, n = 0.5; the fit recovers them
+    t = time.time()
+    tn = M._mos65("n"); G = [c.label for c in tn["cons"] if c.bc == 2][0]; solver = (2000, 1000, 500, 1e-8, 1e-6, 1., 1.)
+    A = HC.ageing(tn, solver, 255, 300., True, G, "Drain", (1.2, 1.8), (0.05, 0., 1.2, 13), [1e2, 1e3, 1e4, 1e5],
+                  K=4e11, n=0.5, reverse=True)
+    C = HC.calibrate(tn, solver, 255, 300., True, G, "Drain", (1.2, 1.8), (0.05, 0., 1.2, 13),
+                     [(q["t"], q["dVth"]) for q in A["rows"]], reverse=True)
+    check(49, "ageing fit: K back from the 65 nm NMOS's own dV_th(t) (4e11)", C["K"], 4e11, 0.10, "rel",
+          f"(n {C['n']:.4f}, rms {C['rms']:.3f} decades) [{time.time() - t:.0f} s]")
+    check(49, "... and n (0.5)", C["n"], 0.5, 0.03, "abs")
+    # (5) the thyristor's gate by arc length: the trigger, then back latched at V_G = 0, no failed point
+    t = time.time()
+    tt = M.T_rw_thyristor_800v(); cons = tt["cons"]
+    M.setup_device(tt, models=tt.get("models", 255)); v = [c.V for c in cons]; M.run_point(cons, [], None, v)
+    R2 = M.run_sweep_arclength(cons, [1], 0., 1., 1e-3, tt["ivN"], vapp=v)
+    Vg = np.asarray(R2["V"]); Ia = np.abs(np.asarray(R2["I"])[:, 2]); ok = np.asarray(R2["conv"], bool)
+    k = int(np.argmax(np.where(ok, Vg, -9.)))
+    check(49, "thyristor (BT151 class) by arc length: every point converged and the trigger V_GT in 0.55-0.70 V",
+          float(ok.all() and 0.55 <= Vg[k] <= 0.70), 1, 0, "abs", f"(V_GT {Vg[k]:.3f} V, {len(Vg)} points) [{time.time() - t:.0f} s]")
+    check(49, "... back at V_G = 0 latched: the anode current > 1e6 x its blocking value", float(Ia[-1] / Ia[0]), 1e6, 1e30,
+          "range", f"(I_A {Ia[0]:.2g} -> {Ia[-1]:.2g} A per cell at V_G {Vg[-1]:.3f} V)")
+    print(f"   [{time.time() - t:.0f} s]")
+
+
 SECTIONS = {1: s1_equilibrium, 2: s2_reverse, 3: s3_forward, 4: s4_sic_blocking, 5: s5_hetero,
             6: s6_mos, 7: s7_nmos, 8: s8_bjt, 9: s9_templates, 10: s10_cmos_finfet,
             11: s11_tunnelling, 12: s12_mlda_lombardi, 13: s13_prism_mesh, 14: s14_metal_contacts,
@@ -3574,7 +3766,8 @@ SECTIONS = {1: s1_equilibrium, 2: s2_reverse, 3: s3_forward, 4: s4_sic_blocking,
             32: s32_tune_calibrate, 33: s33_btbt, 34: s34_light, 35: s35_weighted_currents,
             36: s36_trap_dynamics, 37: s37_current_drive, 38: s38_small_signal_ac, 39: s39_fermi_dirac, 40: s40_self_heating,
             41: s41_final_round, 42: s42_fields_implants, 43: s43_strain_hot_65nm,
-            44: s44_recovery_contacts_fd_trace, 45: s45_btbt_gaa, 46: s46_memory_cells, 47: s47_halo_mesh_light}
+            44: s44_recovery_contacts_fd_trace, 45: s45_btbt_gaa, 46: s46_memory_cells, 47: s47_halo_mesh_light,
+            48: s48_cmos_accuracy, 49: s49_strain_ageing_latch}
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -3584,7 +3777,7 @@ if __name__ == "__main__":
                     help="only the first checks of every section (a smoke test of the physics, a few minutes)")
     a = ap.parse_args()
     QUICK = 2 if a.quick else 0
-    sel = [int(s) for s in a.only.split(",") if s.strip()] or [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47] + ([9] if a.templates else [])
+    sel = [int(s) for s in a.only.split(",") if s.strip()] or [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49] + ([9] if a.templates else [])
     T0 = time.time(); times = []
     for s in sel:
         t = time.time()

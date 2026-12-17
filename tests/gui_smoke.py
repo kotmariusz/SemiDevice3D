@@ -816,6 +816,35 @@ try:
     step("0.3.2 templates reset the solver page; staircase note; the Light view; a photodiode light pulse; "
          "the halo grid's V_th and DIBL against L; a circuit transient starts at once", light032)
 
+    def cmos033():                       # 0.3.3: poly gate, non-local ionisation, stress options, ageing fit, arc length
+        app._load("65nm PMOS, p+ poly gate (depletion, boron penetration)"); pump(0.4)
+        assert any(getattr(c, "poly", 0.) == 1e20 for c in app.cons), [getattr(c, "poly", 0.) for c in app.cons]
+        app._run(); wait()
+        assert "CONVERGED" in app.sv.get() and "NOT" not in app.sv.get(), app.sv.get()
+        app.m_iinl.set(True); app.strain_relax.set("mb"); app.strain_3d.set(True); app.sti_s.set("-0.3")
+        js = app._device_json(); M.check_device_json(js)
+        assert js["solver"].get("ii_nonlocal", {}).get("on") and js["strain"].get("relax") == "mb" \
+            and js["strain"].get("full3d") and js["strain"].get("sti_stress") == -0.3, (js["solver"], js["strain"])
+        assert any(c.get("poly") for c in js["cons"]), "the poly doping travels with the file"
+        app.m_iinl.set(False); app.strain_relax.set("0"); app.strain_3d.set(False)
+        app._load("65nm NMOS (halo, LDD, spacers)"); pump(0.4); app._run(); wait()
+        app._hot_win(); pump(0.4)
+        v = app._hot_vars; v["VG"].set("1.2"); v["VD"].set("1.8"); v["mN"].set("7")
+        v["meas"].set("1e3:0.4, 1e4:1.2, 1e5:3.6"); v["keepn"].set(False)
+        app._hot_fit(); wait(900)
+        F = (app._hot_last or {}).get("fit") or {}
+        assert F.get("K", 0.) > 0. and 0.2 < F.get("n", 0.) < 0.9, (F.get("K"), F.get("n"))
+        assert abs(float(v["n"].get()) - F["n"]) < 1e-3, "the fitted n goes into the Damage fields"
+        app._hot_top.destroy(); pump(0.2)
+        app._load("RW: Si thyristor 800V (BT151)"); pump(0.4)
+        assert app.iv_drive.get() == "arc length", app.iv_drive.get()
+        app._sweep(); wait(600)
+        R = (app.ivd or {}).get("R") or {}
+        assert len(R.get("conv", [])) > 30 and all(R["conv"]), (len(R.get("conv", [])), R.get("conv"))
+        assert not app.banner.winfo_ismapped(), app.ban_lbl.cget("text")
+    step("0.3.3 a poly gate; non-local ionisation and the stress options in the device file; the ageing fit; "
+         "the thyristor's gate swept by arc length through latching", cmos033)
+
     def buttons():
         b = app.b_run   # a toolbar button: disabled while busy, invokable when idle
         assert str(b.cget("state")) in ("normal", "active"), b.cget("state")

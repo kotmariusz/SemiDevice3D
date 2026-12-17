@@ -541,7 +541,8 @@ Gauss points), the silicon and SiGe cubic with the crystal rotated into the
 device's axes ($`x = [110]`$, $`y = [001]`$, $`z = [1\bar10]`$), the films
 isotropic. The loads are eigenstrains: a SiGe region's lattice mismatch
 $`(0.20x + 0.027x^2)/5.431`$ (Dismukes 1964) and a film's intrinsic stress
-$`\sigma_0`$ ($`\varepsilon_0 = -\sigma_0(1-2\nu)/E`$, isotropic). Symmetry
+$`\sigma_0`$ ($`\varepsilon_0 = -\sigma_0(1-\nu)/E`$, isotropic: the eigenstrain that leaves a
+biaxially clamped film at $`\sigma_0`$). Symmetry
 planes at the $`x`$ and $`z`$ faces (the device repeats mirrored), the bottom
 held; a device uniform along $`z`$ is solved in plane strain. Matrix-free
 conjugate gradients with a Jacobi preconditioner, the element matrices
@@ -666,6 +667,78 @@ static noise margin is the side of the largest square in the smaller lobe
 QB = 0, the bit line is swept down until V_Q falls to the read curve's
 trip point.
 
+### CMOS accuracy, 3-D stress, ageing fit (0.3.3)
+
+**Poly-silicon gate.** A face (Robin) gate of doped poly-Si carries its own
+band bending $`\psi_p`$ in series with the oxide. From the poly's 1-D
+Poisson equation with its majority carriers only (Boltzmann, no poly
+inversion), the gate charge per area and $`\psi_p`$ are tied by
+
+```math
+Q = s\,Q_0\,g(u),\qquad \psi_p = s\,u\,\frac{kT}{q},\qquad g(u)=\operatorname{sign}(u)\sqrt{e^{-u}+u-1},\qquad Q_0=\sqrt{2q\varepsilon_\text{Si}N_\text{poly}kT}
+```
+
+($`s = +1`$ for n+ poly, $`-1`$ for p+), and the gate condition becomes
+$`V_G' - \psi_s = Q/C_\text{ox} + \psi_p(Q)`$, solved for $`Q`$ at every node
+of the gate (a safeguarded Newton in $`u`$); its derivative,
+$`dQ/dV = (1/C_\text{ox} + (kT/q)/(Q_0 g'(u)))^{-1}`$, the oxide's
+capacitance in series with the poly's depletion layer, goes into the
+Jacobian, the AC matrix and the oxide field. At the same charge in the
+silicon a poly gate needs exactly $`\psi_p(Q)`$ more than a metal of its
+work function - section 48 checks that to 1e-4.
+
+**Boron through the gate oxide.** The oxide is a slab of thickness $`l`$
+with the gate's boron on its top side, $`C_0 = N_B/m`$ ($`m = 0.3`$, Grove
+1964), and the silicon a sink: the dose through after $`t`$ is the time-lag
+solution (Crank 1975), $`Q = 4C_0\sqrt{Dt}\sum_k \operatorname{ierfc}\frac{(2k+1)l}{2\sqrt{Dt}}`$
+for $`\tau = Dt/l^2 < 1/2`$, else
+$`Q = C_0 l\,[\tau - 1/6 - (2/\pi^2)\sum_n (-1)^n n^{-2} e^{-n^2\pi^2\tau}]`$,
+$`D = 1.83\times10^{-2}\,\text{cm}^2/\text{min}\;e^{-3.82\,\text{eV}/kT}`$
+(Aoyama 1993) times a fluorine factor (BF2 gates, assumed 10) and a
+nitrogen factor (oxynitride, < 1). The dose enters the channel as an erfc
+of the anneal's diffusion length.
+
+**Non-local impact ionisation.** The ionisation coefficients take an
+effective field that relaxes along the carrier's path,
+
+```math
+\lambda_c\,(\hat u_c\cdot\nabla)F_\text{eff} + F_\text{eff} = F_c ,
+```
+
+the energy balance along the path written as a field: $`\hat u_c`$ the
+direction of the carrier's motion, $`F_c`$ the field along it (signed: a
+carrier climbing a barrier cools), $`\lambda = v_\text{sat}\tau_w`$ the
+energy-relaxation length, 32 nm for electrons and 21 nm for holes
+($`\tau_w`$ 0.3 / 0.25 ps). Upwind differences along each axis, Gauss-Seidel
+sweeps in the eight index orders; carriers entering from a surface, an
+insulator or the domain's edge start cold. In a uniform field
+$`F_\text{eff} = F`$ (the measured coefficients unchanged); over a thin
+multiplication region the carriers need $`\sim\lambda`$ before they ionise
+(the dead space) and breakdown moves up.
+
+**SiGe relaxation.** Misfit dislocations at a SiGe layer's bottom take a
+share $`R`$ of its misfit $`f`$ in the plane of the interface: the eigenstrain
+is $`\operatorname{diag}(f(1-R),\,f,\,f(1-R))`$. Matthews and Blakeslee's
+balance gives the strain a layer $`h`$ thick keeps,
+$`\varepsilon(h) = b(1-\nu/4)(\ln(h/b)+1)/(4\pi(1+\nu)h)`$ ($`b = a/\sqrt2`$,
+60° dislocations), so $`R = 1-\varepsilon(h)/f`$ beyond the critical
+thickness $`h_c`$ where $`\varepsilon(h_c) = f`$ - an equilibrium, the
+upper bound of a metastable layer.
+
+**Stress at a finite width.** A device uniform along $`z`$ is otherwise
+solved in plane strain. In 3-D the mechanical mesh runs from the middle of
+the width ($`L_z/2`$, a mirror plane) to its edge and across half the
+trench isolation (an oxide with its own intrinsic stress), graded towards
+the edge; the layers that span the width run on over the isolation. The
+electrical nodes take the width-averaged stress.
+
+**Ageing fit.** For an exponent $`n`$ the damage's shape along the channel
+is $`R(x)^n`$, $`R = (I_D/W)e^{-3.7\,\text{eV}/w}`$, and only its amount
+$`A = Kt^n`$ grows; the simulated $`|\Delta V_{th}| = g_n(A)`$ is mapped on
+a few amounts spanning the measured range. The measured log-log slope
+$`m`$ gives $`n = m/(d\ln g/d\ln A)`$ (repeated until it settles), then
+$`\ln K`$ is the least-squares fit of $`\ln|\Delta V_{th}| = \ln g_n(Kt^n)`$.
+
 ## 6. Numbers from a solution
 
 | Number | How it is computed |
@@ -687,9 +760,9 @@ parameter table and the Transient tab.
 ## 7. How it is checked
 
 `python3 validate.py` runs the core against closed-form theory and exact
-solutions: 497 checks in 46 sections (about 50 minutes on two cores);
-`--templates` adds section 9, every one of the 110 templates at its default
-bias: 607 checks. Each check prints its value, the reference and the
+solutions: 522 checks in 48 sections (about 60 minutes on two cores);
+`--templates` adds section 9, every one of the 116 templates at its default
+bias: 638 checks. Each check prints its value, the reference and the
 tolerance. Some of them:
 
 | Check | Agreement |

@@ -597,7 +597,7 @@ def t_031():
         ok = True
     check("device file: a layer whose top lies below its bottom is refused", ok)
     names = [k for k in M.TEMPLATES if k.startswith("65nm")]
-    check("six 65 nm templates, each with an A/B variant", len(names) == 6 and all(k in M.TEMPLATE_VARIANTS for k in names),
+    check("seven 65 nm templates (six of 0.3.1, the p+ poly PMOS of 0.3.3), each with an A/B variant", len(names) == 7 and all(k in M.TEMPLATE_VARIANTS for k in names),
           ", ".join(names))
 
 def t_032():
@@ -726,11 +726,55 @@ def t_032c():
     check("BV of a knee with snapback climbed by a current drive: the trigger (34.3 V), not the leakage's tenfold "
           "rise at 22 V", bv is not None and abs(bv - 34.275) < 1e-9, f"{bv} ({how})")
 
+def t_033():
+    section("21. Poly gates, non-local ionisation, stress options, the ageing fit, field plates, arc length (0.3.3)")
+    import semihot as HC
+    nm = "65nm PMOS, embedded SiGe source/drain"
+    gate = next(c["label"] for c in M.template_device_json(nm, M.TEMPLATES[nm]())["cons"] if c.get("bc") == 2)
+    d, ch = SA.derive(nm, sets=["strain.relax=mb", "strain.full3d=true", "solver.ii_nonlocal.on=true",
+                                f"cons[{gate}].poly=3e19"])
+    ok = (d["strain"].get("relax") == "mb" and d["strain"].get("full3d") is True
+          and d["solver"]["ii_nonlocal"]["on"] and any(c.get("poly") == 3e19 for c in d["cons"]))
+    check("derive: strain.relax, strain.full3d, solver.ii_nonlocal and a poly gate by path", ok, "; ".join(ch)[:200])
+    codes = {f["code"] for f in SA.check_device(d).findings}
+    check("check notes the poly gate, the 3-D stress, the SiGe relaxation and the non-local ionisation (with "
+          "impact ionisation off: no effect)",
+          {"contacts.poly", "strain.full3d", "strain.relax", "solver.ii_nonlocal"} <= codes, str(sorted(codes))[:300])
+    for bad in (dict(on=True, relax=1.5), dict(on=True, relax="maybe"), dict(on=True, full3d=True, sti_w=-5)):
+        try:
+            M.strain_settings(bad); ok = False
+        except ValueError:
+            ok = True
+        check(f"strain settings refuse {bad}", ok)
+    m = HC.read_measured("100:0.002, 1e3:0.005, 1e4:0.012")
+    check("read_measured: time:dV pairs", [round(a) for a, _ in m] == [100, 1000, 10000] and abs(m[2][1] - 0.012) < 1e-15,
+          str(m))
+    f = os.path.join(TMP, "meas.csv")
+    with open(f, "w", encoding="utf-8") as fh: fh.write("t_s,Id_A,dVth_V\n100,1e-4,0.002\n1000,1e-4,0.005\n")
+    m = HC.read_measured(f)
+    check("read_measured: a CSV with a dVth column", len(m) == 2 and abs(m[1][1] - 0.005) < 1e-15, str(m))
+    u = np.linspace(-14., 14., 28001); p_ = M.pearson4(u, 1., -0.5, 3.8); p_ = p_ / p_.sum()
+    mu = (u * p_).sum(); var = ((u - mu) ** 2 * p_).sum(); sk = ((u - mu) ** 3 * p_).sum() / var ** 1.5
+    check("Pearson IV: its mean at u = 0, unit straggle, skewness -0.5", abs(mu) < 2e-3 and abs(var - 1) < 2e-3
+          and abs(sk + 0.5) < 5e-3, f"mean {mu:.5f}, variance {var:.5f}, skewness {sk:.4f}")
+    new = ["45nm NMOS, high-k/metal gate", "45nm PMOS, high-k/metal gate", "45nm CMOS inverter, high-k/metal gate",
+           "65nm PMOS, p+ poly gate (depletion, boron penetration)", "Field plate: planar p+n junction edge",
+           "Field plate: LDMOS drain extension (off-state)"]
+    grouped = {n for _, ns in M.template_groups() for n in ns}
+    check("the 0.3.3 templates are in the menu, with their variants",
+          all(n in M.TEMPLATES and n in grouped for n in new) and all(n in M.TEMPLATE_VARIANTS for n in new[:2] + new[3:]),
+          str([n for n in new if n not in M.TEMPLATES or n not in grouped]))
+    js = M.template_device_json("bt151", M.TEMPLATES["RW: Si thyristor 800V (BT151)"]())
+    check("the thyristor's gate sweep is driven by arc length", js["sweep"].get("drive") == "arc length", str(js["sweep"]))
+    fp = M.TEMPLATES["Field plate: planar p+n junction edge"]()
+    check("the field plate is a contact on the anode's net", any(getattr(c, "net", "") == "Anode" and c.label == "Field plate"
+                                                                  for c in fp["cons"]), str([c.label for c in fp["cons"]]))
+
 if __name__ == "__main__":
     t0 = time.time()
     try:
         for fn in (t_materials, t_mobility, t_breakdown, t_templates, t_families, t_pn_physics, t_derive, t_grid,
-                   t_waveform, t_transient, t_cli, t_029, t_0210, t_ac, t_fd, t_selfheat, t_031, t_032, t_032b, t_032c):
+                   t_waveform, t_transient, t_cli, t_029, t_0210, t_ac, t_fd, t_selfheat, t_031, t_032, t_032b, t_032c, t_033):
             fn()
     finally:
         shutil.rmtree(TMP, ignore_errors=True)

@@ -2,8 +2,8 @@ cff-version: 1.2.0
 message: "If you use SemiSim 3D in your work, please cite it as below."
 title: "SemiSim 3D: a 3-D drift-diffusion semiconductor device simulator"
 type: software
-version: "0.3.2"
-date-released: "2026-12-13"
+version: "0.3.3"
+date-released: "2026-12-17"
 authors:
   - family-names: "Kot"
     given-names: "Mariusz"
@@ -14,18 +14,23 @@ abstract: >-
   interface and a C (OpenMP) core: box method on graded rectangular or
   triangular-prism meshes, Scharfetter-Gummel fluxes, a coupled Newton solver
   with its own sparse direct solver and a Gummel loop, Fermi-Dirac
-  statistics, impact ionisation, local and non-local band-to-band tunnelling,
+  statistics, local and non-local impact ionisation, local and non-local
+  band-to-band tunnelling,
   tunnelling through gate stacks, light (AM1.5G or one wavelength), defects
-  with trap dynamics, process implants, strain and hot carriers. It does
+  with trap dynamics, process implants (Gaussian and Pearson IV), poly-silicon
+  gate depletion and boron penetration, strain (plane strain or 3-D across the
+  width, SiGe relaxation) and hot carriers with an ageing law fitted to
+  measurements. It does
   transient (BDF) simulation with SPICE-like circuit netlists, small-signal
   AC (Y(f), f_T, f_max, high-frequency C-V), self-heating of the bias point,
   sweeps driven by a voltage, a current, a load line or along the curve
   (snapback, avalanche knees), memory-cell analysis (NAND floating-gate and
   charge-trap program, erase and retention; 6T SRAM noise margins) and
-  comparison grids of device variants. 110 device templates range from
-  textbook diodes to FinFETs, stacked GAA nanosheets, SiC and GaN power
-  devices and memory cells; a command-line agent toolkit designs, checks,
-  runs and judges devices; a validation suite of 497 checks compares the
+  comparison grids of device variants. 116 device templates range from
+  textbook diodes to FinFETs, 45 nm high-k/metal-gate CMOS, stacked GAA
+  nanosheets, SiC and GaN power devices, field-plate terminations and memory
+  cells; a command-line agent toolkit designs, checks,
+  runs and judges devices; a validation suite of 522 checks compares the
   core with closed-form theory.
 keywords:
   - semiconductor device simulation
@@ -41,3 +46,4 @@ keywords:
   - band-to-band tunnelling
   - impact ionisation
   - flash memory
+  - high-k metal gate

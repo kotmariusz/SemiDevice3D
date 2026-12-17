@@ -82,7 +82,7 @@ def stage_platform():
 
 
 def stage_validate(full):
-    args = ["validate.py"] + (["--templates"] if full else ["--only", "27,40,41,42,43,44,45,46,47"])
+    args = ["validate.py"] + (["--templates"] if full else ["--only", "27,40,41,42,43,44,45,46,47,48,49"])
     out, code, dt = run("validate_new" if not full else "validate_full", args, 4 * 3600 if full else 1800)
     summ = tail_lines(out, r"checks passed")
     say(f"== validate.py {' '.join(args[1:])} ({dt / 60:.1f} min): " + (summ[-1] if summ else f"no summary, exit {code}"))

@@ -356,6 +356,35 @@ their theory comparison and caveats, and never changes the program's source.
   1.2 V with and without the halo (20 cells): the linear V_th rises as the gate shortens (the
   reverse short-channel effect), the saturation V_th peaks at 45 nm where DIBL takes over.
 
+## New in 0.3.3: poly gates, non-local ionisation, stress options, ageing fit, field plates
+
+- Device-file keys: `cons[].poly` (cm⁻³; a face oxide gate of doped poly-Si: its own depletion in
+  series with the oxide, from the poly's 1-D Poisson solution; 0 = a metal) and `cons[].ptype`
+  (`"n"` / `"p"`, default from the work function); `solver.ii_nonlocal` (`{"on": true, "lam_n":
+  32, "lam_p": 21}` nm: the ionisation follows an effective field relaxed along the current, the
+  dead space of thin multiplication regions); `strain.relax` (the relaxed fraction of every SiGe
+  region, 0..1, or `"mb"`: Matthews-Blakeslee equilibrium for its thickness); `strain.full3d`
+  (`true`: a device uniform along z is stressed in 3-D at its width Lz between trench isolation,
+  `strain.sti_w`, `sti_d` nm, `sti_stress` GPa; the silicon gets the width-averaged stress).
+  `derive` edits them: `--set "cons[Gate].poly=1e20" --set solver.ii_nonlocal.on=true --set
+  strain.relax=mb --set strain.full3d=true`.
+- `check` notes them (`contacts.poly`, `strain.full3d`, `strain.relax` with each SiGe region's
+  relaxed fraction, `solver.ii_nonlocal`); `run`'s summary and `params.json` (`bias_point.stress`)
+  give the stress solve: plane strain or 3-D, iterations, for 3-D the channel surface's σ in the
+  middle, at the edge and averaged, and the SiGe relaxation.
+- `hot DEVICE --fit "100:0.004, 1000:0.011, 1e4:0.03"` (s:V) or `--fit measured.csv` (stress time,
+  ΔV_th in V; an ageing CSV of `hot --age` reads too): K and n of the ageing law fitted to measured
+  ΔV_th at the stress (`--bias`) and monitor (`--monitor`) the measurement used - `fit.K`, `fit.n`,
+  `fit.rms_decades`, the measured and fitted points. `--n 0.5` keeps n and fits K only.
+- Templates: `45nm NMOS, high-k/metal gate`, `45nm PMOS, high-k/metal gate`, `45nm CMOS inverter,
+  high-k/metal gate` (each with a 1.2 nm SiON / poly twin), `65nm PMOS, p+ poly gate (depletion,
+  boron penetration)` (metal and boron-penetration variants), `Field plate: planar p+n junction
+  edge` (no-plate variant), `Field plate: LDMOS drain extension (off-state)` (a drift of twice the
+  RESURF dose: 56.4 V without the gate plate, 130.8 V with it; the RESURF drift's variants show the
+  plate costing voltage there, 153 against 136 V). `RW: Si thyristor 800V (BT151)` now sweeps its gate by arc length.
+- Sweeps into an avalanche knee spend at most 12 failed solves on it (`main.KNEE_FAILS`) and climb
+  it by current after two failed retries: the NPN BV_CES sweep went from ~11 to ~4 minutes.
+
 ## For developers
 
 `semiagent.py` uses only GUI-independent functions of `main.py` (`template_device_json`,

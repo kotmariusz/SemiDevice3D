@@ -1,4 +1,4 @@
-# SemiSim 3D — semiconductor device simulator (v0.3.2)
+# SemiSim 3D — semiconductor device simulator (v0.3.3)
 
 [![CI](https://github.com/kotmariusz/Semiconductor_devices_simulator/actions/workflows/ci.yml/badge.svg)](https://github.com/kotmariusz/Semiconductor_devices_simulator/actions/workflows/ci.yml)
 
@@ -8,38 +8,34 @@ look at its bands, fields, current flow (flowlines, particles animated in
 the map and in 3-D)
 and I-V curves, extract MOSFET on-resistance and capacitances - and compare
 designs side by side, curves and a table of their parameters. A C core (OpenMP) does the numerics; the interface is
-Python/Tk. 110 ready-made devices are included: diodes, BJTs (among them
+Python/Tk. 116 ready-made devices are included: diodes, BJTs (among them
 comb-emitter power transistors, the lateral PNP of an LDO regulator, and
 small sections that show the Kirk effect, emitter current crowding, the
 Early effect, avalanche breakdown and snapback), MOSFETs, FinFETs, stacked nanosheet and nanowire GAA FETs, a CMOS inverter,
 JFETs, GaN HEMTs, Si and SiC power devices, solar cells, LEDs and
 photodiodes, flash and SRAM memory cells, a tunnel diode and a tunnel FET. It runs on Windows, Linux and macOS.
 
-**New in 0.3.2**
+**New in 0.3.3**
 
-- Memory cells: NAND floating-gate and charge-trap (TANOS, SONOS) cells
-  programmed, erased and baked in time with the tunnelling through every
-  column of the gate stack (threshold window, ISPP, retention), and a 6T SRAM
-  half-cell's butterflies, static noise margins and write margin.
-- Band-to-band tunnelling along non-local paths: the forward peak and valley
-  of an Esaki diode, a tunnel FET below 60 mV/dec.
-- Stacked three-sheet and three-wire gate-all-around FETs.
-- A soft-recovery (Lauritzen-Ma) diode for circuit netlists, fitted to any
-  simulated recovery, with snappy and soft PiN templates and a double-pulse
-  test.
-- Voltage sweeps that go through an avalanche knee (the knee traced by a
-  current drive by itself, BV where the current is 100 times its leakage).
-- A Light view (where the light enters, what it generates and how deep) and
-  a photodiode light-pulse template; the halo grid's V_th and DIBL against
-  the gate length.
-- Smaller things: real Schottky contacts on the SiC JBS template,
-  Fermi-Dirac statistics on large Gummel-only devices, the agent judges AC
-  and self-heated runs, the old 0.25 µm MOSFETs built from implants,
-  templates reset the solver settings left from the device before, a warning
-  for curved outlines on the rectangular mesh, a drawer that fits from
-  340 px.
+- CMOS accuracy: poly-silicon gates that deplete (solved in the gate
+  condition), boron penetration from a p+ poly gate through a thin oxide, a
+  45 nm high-k/metal-gate NMOS, PMOS and inverter with their SiON-and-poly
+  twins, Pearson IV implant profiles.
+- Non-local impact ionisation: carriers heat up over a distance, so thin
+  avalanche regions break down later (the dead-space effect).
+- Stress: SiGe that has partly relaxed (a fraction or the Matthews-Blakeslee
+  limit), and a 3-D stress solve across the device's width between trench
+  isolation.
+- Hot-carrier ageing fitted to your measured ΔV_th(t): K and n of the
+  ageing law from the device's own damage-to-ΔV_th relation.
+- Field plates: a planar junction's edge (BV 39.9 to 44.8 V) and an LDMOS
+  whose gate plate lets its drift carry twice the RESURF dose (56 to 131 V).
+- The thyristor's gate swept through latching (arc-length sweeps for any
+  S-shaped curve); avalanche knees within a time budget.
 
-Earlier versions brought zoomable maps with contour lines, fields on planes
+Earlier versions brought memory cells, band-to-band tunnelling along paths,
+stacked GAA FETs, a soft-recovery diode and sweeps through an avalanche knee
+(0.3.2); zoomable maps with contour lines, fields on planes
 and along drawn paths, process implants, strain and hot carriers (0.3.1);
 small-signal AC, Fermi-Dirac statistics and self-heating (0.3.0); circuit
 netlists, light, trap dynamics and snapback (0.2.9); the coupled Newton
@@ -47,7 +43,7 @@ solver (0.2.8); transient simulation and the agent toolkit (0.2.7);
 comparison grids (0.2.6); and native Windows (0.2.5). Everything, version by
 version: [CHANGELOG.md](CHANGELOG.md).
 
-> **v0.3.2 is an early public version and still a test version.** Its results
+> **v0.3.3 is an early public version and still a test version.** Its results
 > can be wrong - see [Status](#status).
 
 ![FinFET with a tapered, rounded fin on the triangular-prism mesh](docs/screenshots/finfet_structure.png)
@@ -227,7 +223,7 @@ maximise button). On a Mac, ⌘R runs and ⌘. stops.
 
 ## Status
 
-- The physics is checked against textbook theory (`validate.py`, 497
+- The physics is checked against textbook theory (`validate.py`, 522
   checks), not yet against measurements of real devices.
 - 0.3.2's memory cells tunnel through ideal oxides only (no trap-assisted
   or stress-induced leakage: a floating gate keeps its charge), in a 2-D
@@ -236,12 +232,20 @@ maximise button). On a Mac, ⌘R runs and ⌘. stops.
   margins are DC with identical halves.
 - 0.3.1's process models are first versions: the implant range table is
   approximate (~15-20 %; type a profile by its peak and depth for exact
-  numbers), strain is elastic and plane-strain in a 2-D section, the
-  hot-carrier gate current and ageing are the lucky-electron picture with
-  a damage law whose K and n you should fit, and the solver's local-field
-  avalanche model overrates impact ionisation in channels below ~100 nm
-  (the hot-carrier window's energy-capped estimate is the better number
-  there).
+  numbers), strain is elastic (plane strain in a 2-D section, or since
+  0.3.3 a 3-D solve across the width), the hot-carrier gate current and
+  ageing are the lucky-electron picture with a damage law whose K and n
+  you should fit (0.3.3 fits them to your measured ΔV_th), and the
+  solver's local-field avalanche model overrates impact ionisation in
+  channels below ~100 nm (the hot-carrier window's energy-capped estimate
+  is the better number there; 0.3.3's non-local option helps thin
+  junctions, not channels).
+- 0.3.3: the poly gate depletes but does not invert (no poly-gate
+  inversion at large opposite bias); boron penetration's fluorine and
+  nitrogen factors are typical values, not a fit; with non-local impact
+  ionisation a thin layer's knee is not traced by a current drive (the
+  BV is where the sweep stops); field plates on GaN HEMTs do not converge
+  yet above ~20 V off-state.
 - Results can be wrong; self-heating is a lumped estimate (a heat map and
   one device temperature fed back, not a temperature that varies across
   the device in the electrical models), band-to-band

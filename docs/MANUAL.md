@@ -19,8 +19,8 @@ solution), or triangular prisms (`semimesh.py`) that follow round and sloped
 interfaces. The core (`semiconductor_3d.c`, OpenMP) returns bands, quasi-Fermi
 levels, fields, currents, mobilities, recombination and trapped charge; the
 interface (`main.py`, Python/Tk) builds the device, runs bias points and sweeps
-and draws the results. The 110 templates range from textbook diodes to FinFETs,
-a CMOS inverter, SiC/GaN power devices, comb-emitter power BJTs and parts
+and draws the results. The 116 templates range from textbook diodes to FinFETs,
+CMOS inverters (65 nm, 45 nm high-k/metal gate), field-plate terminations, SiC/GaN power devices, comb-emitter power BJTs and parts
 modelled on real components (device class only - not their real dies).
 
 ## Install
@@ -1494,6 +1494,72 @@ uniform. It replaces the local model where both are on; rectangular mesh
 | GAA nanosheet stack (3 sheets) | three 30 × 5 nm sheets, L_g 12 nm, inner spacers: V_th 0.27 V, SS 80 mV/dec, 104 µA per stack at 0.7 V, DIBL 97 mV/V | the wire stack |
 | GAA nanowire stack (3 wires) | three 8 nm wires: V_th 0.31 V, SS 77 mV/dec, 38 µA, DIBL 78 mV/V | the sheet stack |
 
+## CMOS accuracy, strain in 3-D, ageing fit, field plates (0.3.3)
+
+- **Poly-silicon gates** (Contacts page → *Poly gate (cm⁻³)*, an oxide gate on a
+  face): 0 is a metal; a doping makes the gate doped poly-Si of the type its
+  work function says (n+ below 4.61 eV, p+ above). Under inversion the poly's
+  own surface depletes: the gate condition becomes V_G' − ψ_s = Q/C_ox +
+  ψ_poly(Q), with ψ_poly from the poly's 1-D Poisson solution (no poly
+  inversion, no grains). At 1e20 it adds ~0.3 nm to a 1.9 nm oxide: the
+  65 nm PMOS loses 8 % of its on-current (327 against 356 µA/µm), the NMOS
+  11 %. Checked against the closed form to 1e-4 (validate.py section 48).
+- **Boron through the gate oxide** (the 65 nm poly PMOS's variant C): a p+
+  poly gate annealed hot loses boron through a thin oxide - the time-lag
+  solution of diffusion through a slab (D = 1.83e-2 cm²/min·exp(−3.82 eV/kT),
+  Aoyama 1993; ×10 assumed for a BF2 gate's fluorine, ×0.1 for an
+  oxynitride's nitrogen), the dose spread into the channel as an erfc. 1.9 nm
+  SiO2, 1000 °C 30 min: 8e11 cm⁻², |V_th| −34 mV, I_off ×2.9.
+- **45 nm high-k / metal gate** (three templates): HfO2 2.0 nm on 0.7 nm SiO2
+  (EOT 1.05 nm), TiN gates at 4.15 / 4.95 eV, L = 35 nm, 1.0 V. NMOS 821
+  µA/µm, 6.7 nA/µm off, V_th 0.30 V; PMOS 572 µA/µm, |V_th| 0.33 V; gate
+  leakage 16 times below the 1.2 nm SiON / poly twin's.
+- **Non-local impact ionisation** (Solver page, under the ionisation model):
+  the generation follows an effective field relaxed along the current,
+  λ (u·∇) F_eff + F_eff = F, λ = 32 nm for electrons and 21 nm for holes;
+  carriers entering a high field from a low one start cold. A wide
+  junction hardly notices (the 1e16 p+n diode: 51.4 against 51.8 V); a
+  100 nm intrinsic layer breaks down 8 % later (7.3 against 6.8 V: the dead
+  space). There the knee is not traced by current: BV is where the solver
+  stops.
+- **SiGe relaxation** (Regions page, Strain row: *SiGe relaxed*): the share of
+  the SiGe misfit taken up by dislocations at the layer's bottom (0 = fully
+  strained), or `mb` - Matthews-Blakeslee equilibrium for each SiGe region's
+  thickness (h_c 13 nm for 20 % Ge; a 35 nm Si0.75Ge0.25 source/drain would
+  relax by 63 %). Layers grown cold stay metastable far past h_c: `mb` is
+  the upper bound.
+- **Stress at the device's width (3-D)** (Strain row: *3-D*): a device uniform
+  along z is normally stressed in plane strain (infinitely wide). Ticked, it
+  is solved at its width Lz between trench-isolation oxide (width, depth,
+  intrinsic stress; the layers run on over it) and the silicon gets the
+  width-averaged stress. At 1 µm the middle equals plane strain (0.1 %); at
+  100 nm a −0.4 GPa isolation squeezes the width direction (σzz −0.18
+  against −0.06 GPa). Slower: 10-100 s for the stress solve.
+- **Ageing fit** (*Analysis → Hot carriers*, *Measured ΔV_th (s:mV)* and *Fit
+  K, n to measured*; `semiagent.py hot --fit`): type or load measured ΔV_th
+  after each stress time at the window's stress and monitor; n follows from
+  the measured slope, K from the amount (tick *keep n* to fit K only). The
+  fitted K and n go into the Damage fields for *Run ageing* at other
+  biases. The 65 nm NMOS aged with K = 4e11, n = 0.5 gives back 3.9e11 and
+  0.497.
+- **Field plates**: a metal box in the field oxide on the anode's (or the
+  gate's) net. *Field plate: planar p+n junction edge* breaks down at 44.8 V
+  with a 3 µm plate over 400 nm, 39.9 V without (the parallel-plane junction:
+  ~52 V). *Field plate: LDMOS drain extension (off-state)*: a drift of twice
+  the RESURF dose (2.1e12 cm⁻²) breaks down at 56.4 V at the field oxide's
+  source-side edge; with the gate run on 3 µm over the oxide, 130.8 V. At the
+  RESURF dose (variants C, D) the plate costs voltage: 153 V without, 136 V
+  with it - plates pay where the drift is above RESURF. The LDMOS sweep takes
+  15-30 minutes. Plates on GaN HEMTs: not yet (the off-state does not
+  converge above ~20 V).
+- **Thyristor gate by arc length**: the BT151 template's gate sweep follows
+  the curve through the trigger (V_GT 0.62 V) and back to V_G = 0 latched,
+  ~1700 A/cm² where it blocked 3e-11 A/cm²: 74 points in ~40 s (the voltage
+  sweep had 2-3 failed points and took 10-20 minutes).
+- **Avalanche knees cost less**: a sweep spends at most 12 failed solves on a
+  knee and climbs it by current after two failed retries (the NPN BV_CES
+  template's sweep: ~4 instead of ~11 minutes, the same curve).
+
 ## Agent toolkit: design, check, run and judge devices without the window
 
 `semiagent.py` (next to `main.py`) does from a terminal what the editor, ▶ Run
@@ -1577,12 +1643,12 @@ sets the defaults and your choices override them.
 
 ## Validation
 
-`python3 validate.py` runs 497 checks against closed-form theory (about 50 min
-on two cores); `--templates` adds section 9: all 607 checks in about 55 min.
+`python3 validate.py` runs 522 checks against closed-form theory (about 60 min
+on two cores); `--templates` adds section 9: all 638 checks in about 65 min.
 `python tests/check_release.py` runs the release checks on your computer
-(sections 27 and 40-47, every section's first checks, the agent and platform
-tests, the GUI smoke test's 0.3.1 and 0.3.2 steps, every template's Run one
-after another in one session, the 65 nm and 1N4148 numbers; about 50-60
+(sections 27 and 40-49, every section's first checks, the agent and platform
+tests, the GUI smoke test's 0.3.1, 0.3.2 and 0.3.3 steps, every template's Run one
+after another in one session, the 65 nm and 1N4148 numbers; about 60-70
 min, `--full` about 4 h with every template's sweep). `python tests/template_cycle.py`
 alone runs every template in one session (`--sweep` what F6 runs,
 `--reverse` the menu backwards) and lists any that fail and writes one short report, `check_release_output.txt`.
@@ -1600,7 +1666,7 @@ example of driving the core without the interface. The references are in
 | 6 | MOS capacitor: flat band, ψₛ(V_T) = 2φ_F, inversion charge | 0.06 mV; dQ/dV = 0.96 C_ox |
 | 7 | Long-channel NMOS, linear region: I_D vs μQ_inv V_DS/L | +1.25 % |
 | 8 | 2-D BJT (band-gap narrowing, τ(N)): base current vs Gummel number | within 0.45 % |
-| 9 | (`--templates`) all 110 templates converge at their default bias | all converge |
+| 9 | (`--templates`) all 116 templates converge at their default bias | all converge |
 | 10 | CMOS inverter, FinFET | V_T ±0.48 vs ±0.46 V; V_M 1.14 V; SS 67 mV/dec, DIBL 28 mV/V |
 | 11 | Gate tunnelling: Tsu-Esaki kernel, thin SiO2, high-k, Fowler-Nordheim | kernel 0.01 %; 81 A/cm² at 1 V (1.2 nm); FN slope 2.25e10 V/m |
 | 12 | MLDA quantum confinement, Lombardi mobility | ΔV_th +57 mV, centroid 0.82 nm; universal curve within 18 % |
@@ -1639,6 +1705,8 @@ example of driving the core without the interface. The references are in
 | 45 | 0.3.2: band-to-band tunnelling along non-local paths - the Ge Esaki diode's forward peak, peak voltage and peak-to-valley ratio, the local model against it (forward and reverse), the Si tunnel FET's swing and current; the stacked GAA nanosheet and nanowire currents | 160 A/cm² at 0.08 V, PVCR 8600, local < 1e-4 at the peak and 2.3× in reverse; SS 37.5 mV/dec, I_on 2.42e-9 A; 104.1 / 38.4 µA |
 | 46 | 0.3.2: memory cells - Tsu-Esaki/WKB against Fowler-Nordheim (7 nm SiO2, 8-12 MV/cm), the floating gate's V_th (transfer curves) against its coupling relation, the window, the coupling ratio, the ISPP slope, retention; the TANOS window and charge centroid; the SRAM half-cell's hold and read SNM and write margin | −2.6…−4.2 %; 12 / 9 mV; 6.60 V, 0.55; slope ~1.03; loss 4e-10; 5.97 V, 3.53 V, 1.85 nm; 419 mV, 209 mV, 0.175 V |
 | 47 | 0.3.2: the halo grid's V_th against the gate length (the linear V_th rises as the gate shortens with the halo, falls without it; the saturation V_th peaks at 45 nm; DIBL at 30 and 130 nm), a fresh solve against the bundled cell, rectangular against triangular mesh; no template with a curved outline on the rectangular mesh; the Light view against Beer-Lambert (absorbed fraction, 1 − 1/e above 1/α, A/W against qλ/hc); the photodiode light-pulse template (I_ph, rise, collection, no false spike, no failed Newton solves after the light goes off); the transient's false-level guard | 0.39 / 0.25 V; 6 mV; 0 templates; 1e-3; 41.4 µA, 0 failed |
+| 48 | 0.3.3: CMOS accuracy - the poly gate's drop against ψ_poly(Q) (n+ and p+ gates), the Pearson IV profile's mean, straggle, skewness and kurtosis and an anneal's added variance 2Dt, the boron penetration series (continuous at its switch, the steady limit), non-local impact ionisation on a wide p+n junction (within 3 %) and a 100 nm PIN (3-20 % higher), the 45 nm NMOS and PMOS (I_on, V_th, I_off), the SiON / poly twin's gate current, the 65 nm poly gate's on-current loss and the boron |V_th| shift | 1.3e-4 V; moments exact; 51.38 against 51.83 V, 7.32 against 6.79 V; 821 / 572 µA/µm; gate ×16; −8.2 %; 34 mV |
+| 49 | 0.3.3: a 40 %-relaxed SiGe film's stress, Matthews-Blakeslee (ε_MB(h_c) = f, h_c of Si0.8Ge0.2, the `mb` option), the 3-D stress of a 1 µm wide device against plane strain and of a 100 nm one with a −0.4 GPa trench, the hot-carrier ageing fit's round trip (K and n back from data made with them), the thyristor's arc-length gate sweep (V_GT, every point, still latched at V_G = 0) | exact; 13.4 nm; 0.1 %; σzz −0.18 against −0.06 GPa; K −2.2 %, n 0.497; 0.62 V, 74/74, latched/off 5.6e10 |
 
 ## Device templates
 
@@ -1658,6 +1726,8 @@ through that terminal. y is depth: the top surface is y = 0 in every template.
 | NMOS / PMOS | 7 nm oxide MOSFETs, L = 320 nm, V_th ≈ 0.6 / −0.52 V; MLDA + Lombardi on; since 0.3.2 an A/B variant built from implants (0.25 µm process: halo, LDD, spacers) | V_GS = V_DS = ±1.5 V | Drain 0…±3 V |
 | **CMOS Inverter (0.25um)** | Twin-well NMOS + PMOS with STI; gates on net `Vin`, drains on net `Out`; an A/B variant from implants (0.3.2) | Vin 0 V, Out floating | Vin 0…2.5 V with Out floating: transfer curve, gain ≈ 21, V_M ≈ 1.06 V |
 | **65nm NMOS / PMOS / CMOS inverter**, tensile-liner NMOS, eSiGe PMOS, strained inverter (0.3.1) | 65 nm planar CMOS from its process implants (halo, extensions, spacers, deep S/D, spike anneal), 1.9 nm SiON, L = 45 nm; strain from liners and SiGe (see *65 nm planar CMOS*) | V_G = V_D = ±1.2 V; inverters V_in = 0 | Transfer curve at V_D = ±1.2 V; inverters V_in 0…1.2 V, Out floating |
+| **65nm PMOS, p+ poly gate (depletion, boron penetration)** (0.3.3) | The 65 nm PMOS with a 1e20 p+ poly gate that depletes; B: the metal gate, C: 8e11 cm⁻² of boron through the oxide | V_G = V_D = −1.2 V: 327 µA/µm (metal 356; boron 388) | Transfer curve at V_D = −1.2 V |
+| **45nm NMOS / PMOS / CMOS inverter, high-k/metal gate** (0.3.3) | 0.7 nm SiO2 + 2.0 nm HfO2 (EOT 1.05 nm), TiN 4.15 / 4.95 eV, L = 35 nm; B twins with 1.2 nm SiON under poly | V_G = V_D = ±1.0 V: 821 / 572 µA/µm; inverter V_in = 0 | Transfer curve at V_D = ±1.0 V; inverter V_in 0…1.0 V |
 | **FinFET (bulk tri-gate)** | 22 nm class: 10 nm fin, L_g 30 nm, 0.5 nm SiO2 + 2.5 nm HfO2, metal gate on three sides | V_G = V_D = 0.8 V | Gate 0…0.8 V: SS 67 mV/dec, I_on 48 µA/fin, I_on/I_off 3e6 |
 | **FinFET (tapered, rounded fin)** | The same FinFET with a tapered fin and rounded corners, on the triangular mesh | V_G = V_D = 0.8 V | Gate 0…0.8 V |
 | **GAA nanowire FET (round)** | 10 nm Si wire, gate all round, triangular mesh | V_G = V_D = 0.7 V | Gate 0…0.7 V: SS ≈ 65 mV/dec |
@@ -1683,8 +1753,10 @@ through that terminal. y is depth: the top surface is y = 0 in every template.
 | RW: IRLZ44N, diffused | The 55 V cell with diffused, self-aligned p-body and n+ source (doping profiles): channel ~0.55 µm, V_GS(th) ~1.3 V; A/B twin of the box version | V_GS 5 V, V_DS 2 V | Drain output curve |
 | RW: IGBT 1200 V (IKW40N120) | Field-stop trench IGBT with a transparent collector | V_GE 15, V_CE 1.5 V | Collector 0…1.8 V |
 | RW: GaN RF HEMT 28 V, GaN HEMT 650 V (GS66508) | RF HEMT; e-mode p-GaN gate | V_D 28 / 1 V | Drain / gate |
-| RW: Thyristor 800 V (BT151) | 4-layer pnpn; latching near V_G ≈ 0.65 V | V_AK 2 V | Gate 0…1 V (2-3 points at the latching jump do not converge) |
+| RW: Thyristor 800 V (BT151) | 4-layer pnpn; the gate trigger at V_GT 0.62 V | V_AK 2 V | Gate 0…1 V by arc length (0.3.3): up to the trigger (3 µA per cell), then back to V_G = 0 latched at ~1700 A/cm²; 74 points, ~40 s (the voltage sweep before: 2-3 failed points at the jump, 10-20 min) |
 | **Transient: Si PiN reverse recovery (t_rr)** | 600 V PiN diode (10 mm², τ = 1 µs), Sweep page in Transient mode: 10 A, then the source ramps to −300 V through 1.9 Ω | Source 20 V | Transient: I_RM −11.1 A, t_rr 615 ns, Q_rr 3.44 µC - see *Transient* |
+| **Field plate: planar p+n junction edge** (0.3.3) | A p+ anode implanted through a window in 600 nm of field oxide into a 1e16 drift; the anode metal run on 3 µm over 400 nm of oxide (B: no plate) | 0 V | Anode 0…−60 V: BV 44.8 V (no plate 39.9 V), the knee traced by current |
+| **Field plate: LDMOS drain extension (off-state)** (0.3.3) | Lateral DMOS, 400 nm field oxide over a 1.4e16 drift (2× RESURF), the gate run on 3 µm over the oxide; B no plate, C/D the RESURF drift 7e15 without / with the plate | 0 V | Drain 0…160 V: BV 130.8 V (B 56.4, C 153, D 136 V); 15-30 min |
 | **Transient: PiN recovery, snappy (40 µm drift) / soft (100 µm drift)** (0.3.2) | The 600 V class PiN (1e14, τ = 1 µs) with a thin drift that punches through at 300 V, or a thick one that keeps plasma at the cathode; 10 A, a 1 µs ramp to −300 V through 1.9 Ω and 100 nH (A/B twins) | Source 20 V | Snappy: I_RM −22 A, t_rr 257 ns, softness 0.68, fitted Lauritzen-Ma τ 391 ns, T_M 43 ns; soft: −20 A, 516 ns, S 2.6, τ 966 ns, T_M 324 ns |
 | **Circuit: double-pulse test, Si power MOSFET, soft-recovery diode** (0.3.2) | The MOSFET double-pulse test with its freewheeling diode as a Lauritzen-Ma model (τ 10 ns, T_M 5 ns: the plain diode's stored charge, leaving with a tail) | - | E_on 7.05 µJ, I_D peak 34.7 A (plain diode: 7.53 µJ, 40.7 A); A/B twin with the plain diode (~6 min) |
 | **Transient: photodiode light pulse (BPW34 class)** (0.3.2) | The BPW34-class PIN (30 µm intrinsic) at −5 V through an ideal source; a 20 ns pulse of 850 nm light (0.1 ns edges) | - | I_ph 41.4 µA, rise and fall 1.5 ns, 98.4 % collected; −1 V variant: 7.0 / 11.8 ns, 94 % - see *Where the light goes* |
@@ -1883,9 +1955,12 @@ In short:
 
 ## Limitations
 
-* **Impact ionisation is local** (the field at each node - no dead space, no
-  energy relaxation): high-field regions shorter than ~100 nm break down at
-  too low a voltage. Near breakdown the Gummel iteration fails, so the
+* **Impact ionisation is local** by default (the field at each node - no
+  dead space, no energy relaxation): high-field regions shorter than ~100 nm
+  break down at too low a voltage. The non-local option (0.3.3, Solver page)
+  relaxes the field along the current - the dead space of thin junctions; a
+  first version, not an energy-balance model (in a thin layer its knee is
+  not traced by current). Near breakdown the Gummel iteration fails, so the
   breakdown voltage comes from the current's runaway; snapback is traced by
   driving the terminal with a current or along the curve (Sweep page →
   `Drive`), but isothermally - no second (thermal) breakdown, no avalanche
@@ -1898,9 +1973,10 @@ In short:
   abrupt Si junction at 1e17 cm⁻³ breaks down at 14 V here against about 11 V
   in the classical curves (Sze & Gibbons); at 1e16 cm⁻³ the 52 V agree with
   the literature.
-* **Band-to-band tunnelling is local** (the generation sits at each node's
-  field, not spread along the path) and generation only (no forward tunnel
-  current: an Esaki diode has no peak and valley), without phonon- or
+* **Band-to-band tunnelling is local** by default (the generation sits at
+  each node's field, not spread along the path) and generation only (no
+  forward tunnel current: an Esaki diode has no peak and valley; the
+  non-local path model of 0.3.2 has them), without phonon- or
   trap-assisted tunnelling; silicon's parameters are measured, the other
   materials' scaled from them. With avalanche on, the local ionisation model
   (no dead space) multiplies too much in junctions thinner than ~50 nm, so a
@@ -1960,7 +2036,8 @@ In short:
   temperature for the electrical models, no Peltier/Thomson heat, no thermal
   transients, rectangular mesh only; the package and the die's lateral spreading
   belong in the sink's R_th.
-* **Not modelled:** field plates. Sweeps and transients are isothermal; a circuit netlist holds one simulated device on at most
+* **Field plates** (0.3.3) are metal boxes on a contact's net, checked on a silicon junction's
+  edge; on GaN HEMTs the off-state does not converge above ~20 V yet. Sweeps and transients are isothermal; a circuit netlist holds one simulated device on at most
   four circuit nodes; a large 3-D mesh or a prism mesh runs on the
   Gummel loop (minutes to hours); hard switching of a 2-D device takes minutes - hours if the circuit
   rings undamped (give the stray inductance a snubber: the time steps follow every cycle). The C-V sweep's

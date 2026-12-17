@@ -1,6 +1,105 @@
 # Changelog
 
-## Unreleased
+## 0.3.3 (2026-12-17) - CMOS accuracy (poly-gate depletion, boron penetration, 45 nm high-k/metal gates, non-local impact ionisation); SiGe relaxation and stress at the device's width; hot-carrier ageing fitted to measurements; field plates; the thyristor's gate swept through latching
+
+- Poly-silicon gates (Contacts page: a face gate's **Poly gate (cm⁻³)**;
+  agent `cons[...].poly`): the gate's own surface depletes (or accumulates) under
+  the gate charge. The core solves the 1-D Poisson equation in the poly at
+  each gate node: V_G' - ψ_s = Q/C_ox + ψ_poly(Q), with
+  Q = s·√(2qε N V_T)·√(e^-u + u - 1), inside Newton (no poly inversion). The
+  n+ poly NMOS at 65 nm loses 11 % of its on-current (461 against 517 µA/µm),
+  the p+ poly PMOS 8 % (327 against 356); `validate.py` checks the gate drop
+  against the closed form to 1e-4 V.
+- Boron penetration through a thin gate oxide (`main.boron_penetration`):
+  boron from a p+ poly gate through the oxide during an anneal (diffusion in
+  SiO2 after Aoyama et al. 1993/1995, segregation 0.3 at the poly side, the
+  time-lag slab solution; fluorine speeds it, nitrogen slows it - factors of
+  the template, marked as assumptions) and the dose that reaches the channel,
+  spread over a depth. Template variant: 8e11 cm⁻² from BF2 poly on plain SiO2
+  after 30 min at 1000 °C moves the 65 nm PMOS's |V_th| by 34 mV and triples
+  its off-current.
+- 45 nm high-k / metal-gate set: `45nm NMOS, high-k/metal gate` (0.7 nm SiO2
+  + 2.0 nm HfO2, EOT 1.05 nm, TiN 4.15 eV: 821 µA/µm on, 6.7 nA/µm off at
+  1.0 V, gate 0.8 nA/µm), `45nm PMOS, high-k/metal gate` (572 µA/µm, gate 0.3
+  pA/µm), each with a 1.2 nm SiON + poly twin (the gate current 16 times
+  higher), and `45nm CMOS inverter, high-k/metal gate`. `65nm PMOS, p+ poly
+  gate (depletion, boron penetration)` with metal and boron variants.
+- Implant profiles: a Pearson IV shape (`pearson4`, kind "pearson":
+  range, straggle, skewness and kurtosis) as well as the Gaussian, with the
+  dose kept in the silicon; `tools/range_table.py`, a small binary-collision
+  range calculator and an SRIM table reader, to fill the range table.
+- Non-local impact ionisation (Solver page: **Impact ionisation non-local**,
+  agent `solver.ii_nonlocal`): carriers need a distance to heat up, so the field
+  that drives ionisation relaxes along the current, λ u·∇F_eff + F_eff = F,
+  λ = v_sat τ_w (32 nm electrons, 21 nm holes); carriers entering from a
+  contact, an insulator or the domain's edge start cold. A wide p+n junction
+  barely changes (51.4 against 51.8 V); a 100 nm intrinsic layer breaks down
+  8 % higher (7.32 against 6.79 V), the dead-space effect. Its knee is not
+  traced by a current drive; the breakdown voltage is then where the run
+  stops.
+- SiGe relaxation (Regions page, Strain row: **SiGe relaxed**, agent
+  `strain.relax`):
+  a fraction of the misfit relieved by dislocations, or `mb`, the
+  Matthews-Blakeslee equilibrium (h_c 13.4 nm for Si0.8Ge0.2; the strain a
+  thicker film keeps falls as ln(h)/h). The 65 nm PMOS's eSiGe stress -0.35
+  GPa when fully strained, -0.13 GPa with `mb`.
+- Stress at the device's width (**3-D at the device's width**, agent
+  `strain.full3d`):
+  the stress solve runs in 3-D across half the device's width (Lz) between
+  trenches of oxide (width, depth and an optional intrinsic stress, ~-0.3 GPa
+  for HDP oxide), and the device gets the stress averaged over its width. A 1
+  µm wide device matches the plane-strain solve to 0.1 %; at 100 nm the stress
+  liner's σxx rises 7 %, and a -0.4 GPa trench turns the across-width
+  stress from -0.06 to -0.18 GPa.
+- Hot-carrier ageing fitted to a measurement (*Analysis → Hot carriers*:
+  **Measured ΔV_th**, **Fit K, n to measured**; agent `hot ... --fit
+  file.csv`): K and n of the ageing law found from measured ΔV_th(t) at the
+  stress bias, through the device's own damage-to-ΔV_th relation (simulated,
+  not linearised), Gauss-Newton on log ΔV_th; n can be kept. Data made with
+  K 4e11, n 0.5 come back as 3.91e11 and 0.497 (rms 0.013 decades).
+- Field plates: `Field plate: planar p+n junction edge` - the anode's metal
+  run on 3 µm past its window over 400 nm of field oxide raises the edge's
+  breakdown from 39.9 to 44.8 V (75 % to 84 % of the parallel-plane
+  junction's), the peak field moved from the junction's curve to the
+  plate's end; a no-plate variant. `Field plate: LDMOS drain extension
+  (off-state)` - a lateral DMOS whose drift (1.4e16 under 400 nm of field
+  oxide: 2.1e12 cm⁻², twice the RESURF dose) breaks down at 56.4 V at the
+  oxide's source-side edge; the gate run on 3 µm over the field oxide raises
+  it to 130.8 V. At the RESURF dose (variants C and D) the drift holds 153 V
+  by itself and the plate costs voltage (136 V: a new peak at its end, more
+  of the voltage on the drain side) - plates pay where the drift is above
+  RESURF. Plates on the GaN HEMTs are not in this release: their off-state
+  does not converge above ~20 V yet.
+- The thyristor's gate is swept through latching: `RW: BT151 thyristor`'s
+  sweep now follows the I-V curve by arc length (Sweep page: Drive = **arc
+  length**, Keller 1977) - the gate voltage turns back at the latching point
+  and the sweep goes on along the latched branch: 74 of 74 points in about 40
+  s, V_GT 0.62 V, still latched at V_G = 0 (1700 A/cm²). Any sweep can use it
+  (an S-shaped or snapback curve).
+- Sweeps through an avalanche knee have a budget (`KNEE_FAILS`, 12 failed
+  solves) and climb by current after two failed retries: the NPN avalanche
+  BV_CES template's sweep takes 261 s instead of 690 s, with the same BV.
+- Agent: `check` notes a poly gate, the stress options and the non-local
+  ionisation; `run` prints the stress solve; `--set strain.relax=mb` and
+  `strain.full3d=true` work on a device without a strain section.
+- validate.py: section 48 (16 checks: the poly gate's drop against its
+  closed form, the Pearson IV moments and an anneal's added variance, the
+  boron penetration series and its steady limit, the non-local ionisation on
+  a wide and a thin junction, the 45 nm currents and the SiON twin's gate
+  current, the poly and boron shifts at 65 nm) and section 49 (9 checks: a
+  relaxed SiGe film, Matthews-Blakeslee, the 3-D stress against plane strain
+  and with a stressed trench, the ageing fit's round trip, the thyristor's
+  arc-length sweep): 522 checks, 638 with the 116 templates.
+  `tests/check_release.py` runs sections 48 and 49 too; `tests/test_agent.py`
+  section 21 (the new device-file keys, `check`'s notes, the measured-data
+  reader, the Pearson IV moments, the new templates); a GUI smoke step for
+  the poly gate, the device-file options, the ageing fit and the thyristor.
+- Docs: the manual's and the physics overview's 0.3.3 sections, the agent
+  guide, the sources (Huang & Arora, Aoyama, Mistry, Robertson, Okuto-Crowell,
+  Hayat, Matthews-Blakeslee, People-Bean, Hobler, Baliga, Ludikhuize, Keller);
+  the physics overview's film eigenstrain is -σ0(1 - ν)/E (biaxial).
+
+### Fixes since 0.3.2 (already on GitHub's main)
 
 - Transients: where BDF2's history would leave less than 10 % of a trace
   carrier's density (below 1e-4 of the local n + p + |N|, collapsing by more
