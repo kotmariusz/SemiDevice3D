@@ -157,6 +157,13 @@ View → `WSL: turn maximise into fill screen` switches this off.
 * `▶ Run` (F5) solves at the contact voltages. `↔ Sweep` (F6) runs the sweep.
   `■ Stop` (Esc) stops within one Gummel iteration and keeps the last
   converged bias point.
+* A run continues from the previous solution when only voltages changed
+  (Solver page). If such a run fails, it is solved once more from
+  equilibrium by itself, as Run → Forget solution would: the status bar
+  then ends in `from equilibrium (continuing failed)`, and the log says so.
+  A sweep or an AC run that continues checks its start the same way, and a
+  run goes on only while the solver still holds this device's mesh and
+  contacts.
 * A run that fails is hard to miss: the status bar turns red and a red strip
   above the plots says which voltage was asked for, which was reached (the
   last solved state - what every tab then shows), the likely reason and

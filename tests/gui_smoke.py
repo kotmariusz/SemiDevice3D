@@ -845,6 +845,24 @@ try:
     step("0.3.3 a poly gate; non-local ionisation and the stress options in the device file; the ageing fit; "
          "the thyristor's gate swept by arc length through latching", cmos033)
 
+    def stale033():                      # 0.3.3: a run that goes on from a state that does not fit
+        app._load("PN Diode"); pump(0.4); app._run(); wait()
+        st = M.get_state(); st[0][:] = np.nan; assert M.set_state(st)      # a broken state the next run goes on from
+        app._run(); wait()
+        assert "CONVERGED" in app.sv.get() and "NOT" not in app.sv.get(), app.sv.get()
+        assert "continuing failed" in app.cv2.get(), app.cv2.get()        # ... solved again from equilibrium
+        st = M.get_state(); st[0][:] = np.nan; assert M.set_state(st)
+        app._sweep(); wait()
+        R = (app.ivd or {}).get("R") or {}
+        assert len(R.get("conv", [])) > 3 and all(R["conv"]), R.get("conv")
+        assert "swept from equilibrium" in app.res_log.get("1.0", "end"), "the sweep's restart is logged"
+        M.setup_device(M.TEMPLATES["PIN Diode"]())                         # another device in the core, unannounced
+        app._run(); wait()
+        assert "CONVERGED" in app.sv.get() and "NOT" not in app.sv.get(), app.sv.get()
+        assert app.cv2.get().endswith("· from equilibrium"), app.cv2.get()  # set up again, not run on the PIN diode
+    step("0.3.3 a run going on from a state that does not fit: solved again from equilibrium; a sweep's start; "
+         "another device left in the core", stale033)
+
     def buttons():
         b = app.b_run   # a toolbar button: disabled while busy, invokable when idle
         assert str(b.cget("state")) in ("normal", "active"), b.cget("state")

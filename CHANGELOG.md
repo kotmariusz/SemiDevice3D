@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Runs that continue from the previous solution: one that fails is
+  solved once more from equilibrium by itself (as Run → Forget solution),
+  and the status bar and log say so; a continued sweep or AC run checks
+  its start the same way. A run goes on from the solver's state only while
+  the core still holds this device's mesh and contacts (another device
+  left in the core used to be solved and reported as converged). The
+  core no longer takes a state with NaN in it for converged (the update
+  norm's fmax passed over NaN): such a sub-step fails. Before, a run going
+  on from a state that did not fit showed NOT CONVERGED in 0.0 s until
+  Forget solution. `tests/gui_smoke.py` checks all three.
+
 ## 0.3.3 (2026-12-17) - CMOS accuracy (poly-gate depletion, boron penetration, 45 nm high-k/metal gates, non-local impact ionisation); SiGe relaxation and stress at the device's width; hot-carrier ageing fitted to measurements; field plates; the thyristor's gate swept through latching
 
 - Poly-silicon gates (Contacts page: a face gate's **Poly gate (cm⁻³)**;

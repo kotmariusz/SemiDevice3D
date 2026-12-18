@@ -8198,6 +8198,17 @@ static int nw_dc_on(Dev *d){ return NW_DC!=2 && !d->unstr && !d->tr_on && nw_ava
    Newton returns the failure (the continuation shortens the step) unless
    retry: then (method auto) the Gummel loop from the step's start.
    d->dc_used = 1 Newton, 2 Gummel, 4 Gummel after a failed Newton. */
+/* every potential of the state a number: an update norm built with fmax
+   passes over NaN (fmax(NaN, x) = x), so a state gone to NaN - or one a run
+   went on from - looked converged (a PN diode: every solve "converged" from
+   it, with NaN shown in every view) */
+static int state_finite(const Dev *d){
+    size_t N=NN(d); int ok=1;
+    #pragma omp parallel for schedule(static) reduction(&&:ok) if(N>PAR_MIN)
+    for(size_t k=0;k<N;k++)
+        ok = ok && fabs(d->phi[k])<=1e300 && fabs(d->phi_n[k])<=1e300 && fabs(d->phi_p[k])<=1e300;
+    return ok;
+}
 static int dc_step(Dev *d, const double *Va, int maxg, double gtol, int last, int retry, int *its, double *res){
     int tried=0, failed=0;
     d->dc_used=2; d->dc_nwits=0;
@@ -8207,7 +8218,9 @@ static int dc_step(Dev *d, const double *Va, int maxg, double gtol, int last, in
         tried=1;
         nw_keep(d,g_nw.bk);
         int itn=0; double rn=0.;
-        if(dc_newton(d,Va,last,&itn,&rn)){ d->dc_used=1; d->nw_fails=0; *its=itn; *res=rn; d->ii_err=0.; return 1; }
+        int nok=dc_newton(d,Va,last,&itn,&rn);
+        if(nok && !state_finite(d)){ nok=0; if(d->verbose) fprintf(stderr,"semisim: Newton: NaN in the state\n"); }
+        if(nok){ d->dc_used=1; d->nw_fails=0; *its=itn; *res=rn; d->ii_err=0.; return 1; }
         if(d->verbose) fprintf(stderr,"semisim: Newton step failed (%d its)%s\n",itn,retry&&NW_DC==0?" - the Gummel loop":"");
         nw_back(d,g_nw.bk);
         if(!retry || NW_DC==1){ *its=itn; *res=rn; d->dc_used=0; return 0; }
@@ -8215,6 +8228,7 @@ static int dc_step(Dev *d, const double *Va, int maxg, double gtol, int last, in
     }
     d->dc_used = tried ? 4 : 2;
     int ok=gummel(d,Va,maxg,gtol,last,its,res);
+    if(ok && !state_finite(d)){ ok=0; if(d->verbose) fprintf(stderr,"semisim: the Gummel loop: NaN in the state\n"); }
     /* Newton failed where the Gummel loop did not, twice in a row: leave
        the next steps to the Gummel loop (then try Newton again) */
     if(ok && failed && ++d->nw_fails>=2){ d->nw_skip=6; d->nw_fails=0; }

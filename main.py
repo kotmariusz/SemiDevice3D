@@ -13124,6 +13124,7 @@ Compensation of n-Si by a deep acceptor against charge neutrality (exact); the f
 # Running and sweeps
 ## Run (F5)
 Solves the device at the contact voltages. If only voltages changed since the last solve, the solver continues from the previous solution, which is much faster. Turn this off in the `Solver` page to always start from equilibrium.
+If a run that continued from the previous solution fails, it is solved once more from equilibrium by itself (as Run → Forget solution would), and the status bar says `from equilibrium (continuing failed)`. A sweep or an AC run that continues checks its start the same way. A run goes on from the previous solution only while the solver still holds this device's mesh and contacts.
 The bias is ramped adaptively from the previous state. MOS gates are ramped first, then the other terminals, like a real measurement. If a step fails, the step shrinks. If it still fails, the last converged bias point is kept and the status says NOT CONVERGED.
 ## Sweep (F6)
 - `Swept terminal`: a contact or a whole net.
@@ -16271,6 +16272,9 @@ class App(tk.Tk):
             I0=float(Ia[k]) if k<len(Ia) else 0.; A0=float(Aa[k]) if k<len(Aa) else 0.
             act=("Trace breakdown",lambda:self._trace_breakdown(k,va,I0,A0))
         else:
+            if r.get("retry") is not None:
+                txt+=(" It failed going on from the previous solution and again from equilibrium, so it is not a "
+                      "left-over state.")
             txt+=(" Try: reach this bias with a sweep in smaller steps (Sweep page), switch models off one at a time "
                   "(Solver page), refine the mesh at junctions and channels, or run the agent's diagnose on the "
                   "saved device (python3 semiagent.py diagnose device.json).")
@@ -17069,8 +17073,12 @@ class App(tk.Tk):
         self.sv.set(f"Small-signal AC {what}: {f[0]:.3g} … {f[-1]:.3g} Hz, {len(f)} frequencies…")
         self._log(f"AC {self.tname}: {what}, {f[0]:.3g} … {f[-1]:.3g} Hz ({len(f)} frequencies)")
         def work(job):
-            fresh=self._prepare(job,t,solver,models,T,graded,sig,reuse)
+            fresh=self._prepare(job,t,solver,models,T,graded,sig,reuse); retry=None
             ok,_=run_point(cons,[],job,vapp)
+            if not ok and not fresh and not job.stop:     # (as Run: the bias point once more from equilibrium)
+                retry=time.time()-job.t0
+                fresh=self._prepare(job,t,solver,models,T,graded,sig,False)
+                ok,_=run_point(cons,[],job,vapp)
             self._c_ok=True
             R=run_ac(cons,inkey,outkey,f,job=job) if ok and not job.stop else None
             s_=pull()
@@ -17078,8 +17086,8 @@ class App(tk.Tk):
                 s_["dev"]=dict(regs=t["regs"],cons=cons,sheets=t.get("sheets",[]),L=(t["Lx"],t["Ly"],t["Lz"]),
                                defects=t.get("defects") or [])
                 s_["models"]=models
-            return dict(R=R,s=s_,dcok=ok,fresh=fresh,dt=time.time()-job.t0,stopped=job.stop,cons=cons,vapp=vapp,
-                        inkey=inkey,outkey=outkey)
+            return dict(R=R,s=s_,dcok=ok,fresh=fresh,retry=retry,dt=time.time()-job.t0,stopped=job.stop,cons=cons,
+                        vapp=vapp,inkey=inkey,outkey=outkey)
         self._start(job,work,self._ac_done)
     def _ac_done(self,r):
         R=r["R"]
@@ -17089,7 +17097,9 @@ class App(tk.Tk):
             self._fill_results(r["s"],r["cons"],r["vapp"],[],None,note="AC bias point")
             self._new_solution_views()
         if R is None:
-            why=("stopped" if r["stopped"] else "the DC point did not converge" if not r["dcok"]
+            why=("stopped" if r["stopped"] else "the DC point did not converge"
+                 +(", going on from the previous solution nor from equilibrium" if r.get("retry") is not None else "")
+                 if not r["dcok"]
                  else "no coupled Newton for this device (unstructured mesh, or too large for a direct solver)")
             self.sv.set(f"Small-signal AC: no result - {why}"); self._log(f"AC: no result - {why}")
             if not r["stopped"]:
@@ -17100,6 +17110,9 @@ class App(tk.Tk):
             self.acd=None; self._plot_ac(); return
         self.acd=dict(R=R,inkey=r["inkey"],outkey=r["outkey"],vapp=r["vapp"],labels=[c.label for c in r["cons"]],
                       tname=self.tname,dt=r["dt"])
+        if r.get("retry") is not None:
+            self._log(f"AC {self.tname}: going on from the previous solution, the bias point failed after {r['retry']:.1f} s "
+                      "- solved again from equilibrium (as Run → Forget solution)")
         self.cv2.set(f"AC {len(R['f'])} frequencies · {r['dt']:.1f} s")
         self.sv.set(f"Small-signal AC done: {len(R['f'])} frequencies in {r['dt']:.1f} s · "+ac_summary(R)
                     +("" if R["ok"] else " (some frequencies did not converge)"))
@@ -18780,12 +18793,21 @@ class App(tk.Tk):
         The OpenMP thread count is a per-thread setting, so it is applied
         here, in the worker thread that runs the solver."""
         api_threads(max(1,int(getattr(job,"nthreads",0) or self.ncpu)))
-        if reuse and sig==self._c_sig and self._c_ok:
+        if reuse and sig==self._c_sig and self._c_ok and self._core_holds(len(t["cons"])):
             return False
         self._c_ok=False
         xs,ys,zs=setup_device(t,solver=solver,models=models,T=T,graded=graded)
-        self._c_sig=sig; self._grid=(xs,ys,zs)
+        self._c_sig=sig; self._grid=(xs,ys,zs); self._c_mesh=self._core_mesh()
         return True
+    def _core_mesh(self):
+        """(worker) the mesh and contact count now in the core."""
+        try: return (mesh_fingerprint()["hash"],int(_lib.api3_get_ncon()))
+        except Exception: return None
+    def _core_holds(self,ncon):
+        """(worker) the core still holds the mesh and contacts this window set up last: a tool that builds
+        another device in the core without saying so would otherwise have a run go on from that device."""
+        want=getattr(self,"_c_mesh",None)
+        return want is None or (self._core_mesh()==want and want[1]==ncon)
 
     def _run(self):
         if self.busy: return
@@ -18816,21 +18838,29 @@ class App(tk.Tk):
                     f"{', adaptive mesh' if amr else ''}{', self-heating' if sh else ''})…")
         def work(job):
             fresh=self._prepare(job,t,solver,models,T,graded,sig,reuse)
-            info=[]; shi=None
-            if amr:
-                base=dict(t); base["amr"]=None
-                N0=int(np.prod([len(a) for a in make_grid(base,graded)]))
-                ok,Vx,info=amr_run(t,cons,flt,job,vapp,solver,models,T,graded,passes=amr[0],
-                                   max_nodes=int(amr[1]*N0),kappa=amr[2])
-                if info:                                  # the C state is the refined device now
-                    self._c_sig=device_signature(t,solver,models,T,graded); self._grid=tuple(make_grid(t,graded))
+            info=[]; shi=None; retry=None
+            for attempt in (0,1):
+                if amr:
+                    base=dict(t); base["amr"]=None
+                    N0=int(np.prod([len(a) for a in make_grid(base,graded)]))
+                    ok,Vx,info=amr_run(t,cons,flt,job,vapp,solver,models,T,graded,passes=amr[0],
+                                       max_nodes=int(amr[1]*N0),kappa=amr[2])
+                    if info:                              # the C state is the refined device now
+                        self._c_sig=device_signature(t,solver,models,T,graded); self._grid=tuple(make_grid(t,graded))
+                        self._c_mesh=self._core_mesh()
+                        fresh=True
+                elif sh is not None:
+                    ok,Vx,shi=selfheat_point(t,solver,models,T,graded,cons,flt,vapp,sh)
+                    self._c_sig=None                      # (the core is at T_dev now)
                     fresh=True
-            elif sh is not None:
-                ok,Vx,shi=selfheat_point(t,solver,models,T,graded,cons,flt,vapp,sh)
-                self._c_sig=None                          # (the core is at T_dev now)
-                fresh=True
-            else:
-                ok,Vx=run_point(cons,flt,job,vapp)
+                else:
+                    ok,Vx=run_point(cons,flt,job,vapp)
+                # a run that went on from the previous solution and failed: that state may not fit this bias
+                # (one left by a stopped or failed solve, or by another tool) - once more from equilibrium, as
+                # Run -> Forget solution would; a device that fails from there too is reported as before
+                if ok or fresh or attempt or job.stop: break
+                retry=time.time()-job.t0
+                fresh=self._prepare(job,t,solver,models,T,graded,sig,False)
             self._c_ok=True
             s=pull()
             if s is not None and shi and shi.get("T") is not None and s.get("mesh")!="tri":
@@ -18839,7 +18869,7 @@ class App(tk.Tk):
                 s["dev"]=dict(regs=t["regs"],cons=cons,sheets=t.get("sheets",[]),L=(t["Lx"],t["Ly"],t["Lz"]),
                               defects=t.get("defects") or [])
                 s["models"]=models
-            return dict(ok=ok,Vx=Vx,s=s,fresh=fresh,dt=time.time()-job.t0,flt=flt,cons=cons,vapp=vapp,
+            return dict(ok=ok,Vx=Vx,s=s,fresh=fresh,retry=retry,dt=time.time()-job.t0,flt=flt,cons=cons,vapp=vapp,
                         its=api_stat(3),stopped=job.stop,notes=list(_DEFECT_NOTES) if t.get("defects") else [],
                         amr=copy.deepcopy(t.get("amr")) if amr else None,amr_info=info,amr_on=bool(amr),sh=shi,Tamb=T)
         self._start(job,work,self._run_done)
@@ -18866,8 +18896,15 @@ class App(tk.Tk):
         extra=""
         if r["flt"] and r["Vx"] is not None:
             extra=f" · floating {r['cons'][r['flt'][0]].net or r['cons'][r['flt'][0]].label} = {r['Vx']:.4f} V"
-        self.cv2.set(f"{'✓' if ok else '✗'} {dt:.1f} s · Gummel {r['its']}"+(" · from equilibrium" if r["fresh"] else " · continued"))
-        self.sv.set(f"{self.tname}: {state} in {dt:.1f} s{extra}")
+        how=(" · from equilibrium (continuing failed)" if r.get("retry") is not None else
+             " · from equilibrium" if r["fresh"] else " · continued")
+        self.cv2.set(f"{'✓' if ok else '✗'} {dt:.1f} s · Gummel {r['its']}"+how)
+        self.sv.set(f"{self.tname}: {state} in {dt:.1f} s{extra}"
+                    +(" - solved again from equilibrium: continuing from the previous solution failed"
+                      if r.get("retry") is not None and ok else ""))
+        if r.get("retry") is not None:
+            self._log(f"Run {self.tname}: continuing from the previous solution failed after {r['retry']:.1f} s "
+                      "- solved again from equilibrium (as Run → Forget solution)")
         self._log(f"Run {self.tname}: {state}, {dt:.1f} s, Gummel its {r['its']}"+extra)
         self._nc_text=""
         if r["stopped"] or not ok:
@@ -18958,7 +18995,18 @@ class App(tk.Tk):
         refine=bool(self.iv_refine.get()); reuse=bool(self.reuse_sol.get())
         if self.iv_live.get(): self.nb.select(self.ti)
         def work(job):
-            fresh=self._prepare(job,t,solver,models,T,graded,sig,reuse)
+            fresh=self._prepare(job,t,solver,models,T,graded,sig,reuse); retry=None
+            if not fresh and not job.stop:
+                # going on from the previous solution: its start first (where the sweep goes first anyway; a load
+                # line at the page's voltages) - if that fails, the state may not fit (one left by a stopped or
+                # failed solve, or by another tool): the device from equilibrium, as Run -> Forget solution would
+                v0=list(vapp)
+                if drive!="load line":
+                    for c in tgt: v0[c]=Vs
+                ok0,_=run_point(cons,flt,job,v0)
+                if not ok0 and not job.stop:
+                    retry=time.time()-job.t0
+                    fresh=self._prepare(job,t,solver,models,T,graded,sig,False)
             pt=lambda k,rec:self._q.put(("point",rec))
             if drive=="current":
                 R=run_sweep_circuit(cons,tgt,"I",I0,I1,Np,job=job,on_point=pt,vapp=vapp,vmax=max(abs(Vs),abs(Ve)) or None,
@@ -18978,7 +19026,7 @@ class App(tk.Tk):
                 s["dev"]=dict(regs=t["regs"],cons=cons,sheets=t.get("sheets",[]),L=(t["Lx"],t["Ly"],t["Lz"]),
                               defects=t.get("defects") or [])
                 s["models"]=models
-            return dict(R=R,A=A,s=s,fresh=fresh,dt=time.time()-job.t0,stopped=job.stop,
+            return dict(R=R,A=A,s=s,fresh=fresh,retry=retry,dt=time.time()-job.t0,stopped=job.stop,
                         cons=cons,vapp=vapp,tgt=tgt,flt=flt,notes=list(_DEFECT_NOTES) if t.get("defects") else [])
         self._start(job,work,self._sweep_done)
 
@@ -19020,7 +19068,11 @@ class App(tk.Tk):
                       "lower voltage (a false, unsettled solution of the ill-conditioned knee)")
         if int(R.get("refilled",0) or 0)>0:
             self._log(f"{int(R['refilled'])} failed point(s) solved again from the next converged point, downwards")
-        self.cv2.set(f"sweep {nc}/{n} converged · {r['dt']:.1f} s")
+        if r.get("retry") is not None:
+            self._log(f"Sweep {self.tname}: going on from the previous solution, its start failed after {r['retry']:.1f} s "
+                      "- swept from equilibrium instead (as Run → Forget solution)")
+        self.cv2.set(f"sweep {nc}/{n} converged · {r['dt']:.1f} s"+(" · from equilibrium (continuing failed)"
+                                                                    if r.get("retry") is not None else ""))
         self.sv.set(f"Sweep {state}: {nc} of {n} points converged in {r['dt']:.1f} s (fields show the last point)")
         self._log(f"Sweep {state}: {nc}/{n} converged, {r['dt']:.1f} s")
         bd=bool((m.get("models") or 0)&M_GEN)
