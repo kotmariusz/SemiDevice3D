@@ -110,6 +110,45 @@ static inline int omp_in_parallel(void){ return 0; }   /* single-threaded build 
 #define LN_MAX  150.0
 #define NFLOOR  1e-100
 #define PAR_MIN 16384     /* below this many nodes loops run serially */
+/* Sums over the nodes in fixed blocks.  OpenMP's reduction(+) adds the
+   threads' partial sums in the order the threads finish (GCC's libgomp),
+   so the last bits of a dot product changed from run to run - and with
+   them the path of a solve that is not far from failing: the Tunnel FET
+   template from equilibrium took 117 to 343 Gummel iterations on 4
+   threads, the same device each time, and a first run after start-up
+   could fail where the next one passed.  Above PAR_MIN a sum adds
+   DSUM_NB fixed blocks of its range, each in index order, then the blocks
+   in order: the same bits every run and with any number of threads.
+   Below it, one block: the serial sum as before.  The loop body (index k)
+   adds its terms to s_ (DSUM2: also t_) and may do other per-index work. */
+#ifndef DSUM_NB
+#define DSUM_NB 256
+#endif
+#define DSUM(n, out, ...) do{ \
+    const size_t dn_=(size_t)(n); const int dnb_ = dn_>(size_t)PAR_MIN ? DSUM_NB : 1; \
+    double dsp_[DSUM_NB]; \
+    _Pragma("omp parallel for schedule(static) if(dnb_>1)") \
+    for(int dq_=0;dq_<dnb_;dq_++){ \
+        const size_t k0_=dn_*(size_t)dq_/(size_t)dnb_, k1_=dn_*(size_t)(dq_+1)/(size_t)dnb_; \
+        double s_=0.; \
+        for(size_t k=k0_;k<k1_;k++){ __VA_ARGS__ } \
+        dsp_[dq_]=s_; \
+    } \
+    double dt_=0.; for(int dq_=0;dq_<dnb_;dq_++) dt_+=dsp_[dq_]; (out)=dt_; \
+}while(0)
+#define DSUM2(n, out1, out2, ...) do{ \
+    const size_t dn_=(size_t)(n); const int dnb_ = dn_>(size_t)PAR_MIN ? DSUM_NB : 1; \
+    double dsp_[DSUM_NB], dtp_[DSUM_NB]; \
+    _Pragma("omp parallel for schedule(static) if(dnb_>1)") \
+    for(int dq_=0;dq_<dnb_;dq_++){ \
+        const size_t k0_=dn_*(size_t)dq_/(size_t)dnb_, k1_=dn_*(size_t)(dq_+1)/(size_t)dnb_; \
+        double s_=0., t_=0.; \
+        for(size_t k=k0_;k<k1_;k++){ __VA_ARGS__ } \
+        dsp_[dq_]=s_; dtp_[dq_]=t_; \
+    } \
+    double ds_=0., dt_=0.; for(int dq_=0;dq_<dnb_;dq_++){ ds_+=dsp_[dq_]; dt_+=dtp_[dq_]; } \
+    (out1)=ds_; (out2)=dt_; \
+}while(0)
 
 /* size_t index arithmetic: no 32-bit overflow on very large grids */
 #define IDX(i,j,l,Nx,Ny)  ((size_t)(l)*(size_t)(Nx)*(size_t)(Ny)+(size_t)(j)*(size_t)(Nx)+(size_t)(i))
@@ -2543,8 +2582,7 @@ static inline void matvec(Dev *d, const double *x, double *y){
 
 static double dot(const Dev *d, const double *a, const double *b){
     size_t N=NN(d); double s=0.;
-    #pragma omp parallel for reduction(+:s) schedule(static) if(N>PAR_MIN)
-    for(size_t k=0;k<N;k++) s+=a[k]*b[k];
+    DSUM(N, s, s_+=a[k]*b[k]; );
     return s;
 }
 
@@ -2611,8 +2649,7 @@ static double bicgstab_core(Dev *d, const double *b, double *x, int maxit,
     mg_setup(d);
     matvec(d,x,t);
     double rr=0.;
-    #pragma omp parallel for reduction(+:rr) schedule(static) if(N>PAR_MIN)
-    for(size_t k=0;k<N;k++){ r[k]=b[k]-t[k]; rh[k]=r[k]; p[k]=0.; v[k]=0.; rr+=r[k]*r[k]; }
+    DSUM(N, rr, r[k]=b[k]-t[k]; rh[k]=r[k]; p[k]=0.; v[k]=0.; s_+=r[k]*r[k]; );
     /* rounding floor of this system: every row term carries a relative
        error ~atol (the scaled entries come from exp() of arguments up to
        ~100), so residuals below atol*||sum_b |A_ab x_b| + |b_a| || are noise
@@ -2622,19 +2659,44 @@ static double bicgstab_core(Dev *d, const double *b, double *x, int maxit,
     else {
         const Lev *v0=&d->lev[0]; const Sten *A=&v0->A;
         const int Nx=v0->Nx,Ny=v0->Ny,Nz=v0->Nz; const size_t NxNy=(size_t)Nx*Ny;
-        #pragma omp parallel for collapse(2) reduction(+:fl) schedule(static) if(N>PAR_MIN)
-        for(int l=0;l<Nz;l++) for(int j=0;j<Ny;j++){
-            size_t k=IDX(0,j,l,Nx,Ny);
-            for(int i=0;i<Nx;i++,k++){
-                double s=fabs(A->c[k]*x[k])+fabs(b[k]);
-                if(i>0)    s+=fabs(A->xm[k]*x[k-1]);
-                if(i<Nx-1) s+=fabs(A->xp[k]*x[k+1]);
-                if(j>0)    s+=fabs(A->ym[k]*x[k-Nx]);
-                if(j<Ny-1) s+=fabs(A->yp[k]*x[k+Nx]);
-                if(l>0)    s+=fabs(A->zm[k]*x[k-NxNy]);
-                if(l<Nz-1) s+=fabs(A->zp[k]*x[k+NxNy]);
-                fl+=s*s;
+        /* (by rows j,l: the blocks of DSUM split the rows; PAR_MIN counts nodes) */
+        const size_t nrow = N>(size_t)PAR_MIN ? (size_t)Ny*Nz : 0;
+        if(!nrow){
+            for(int l=0;l<Nz;l++) for(int j=0;j<Ny;j++){
+                size_t k=IDX(0,j,l,Nx,Ny);
+                for(int i=0;i<Nx;i++,k++){
+                    double s=fabs(A->c[k]*x[k])+fabs(b[k]);
+                    if(i>0)    s+=fabs(A->xm[k]*x[k-1]);
+                    if(i<Nx-1) s+=fabs(A->xp[k]*x[k+1]);
+                    if(j>0)    s+=fabs(A->ym[k]*x[k-Nx]);
+                    if(j<Ny-1) s+=fabs(A->yp[k]*x[k+Nx]);
+                    if(l>0)    s+=fabs(A->zm[k]*x[k-NxNy]);
+                    if(l<Nz-1) s+=fabs(A->zp[k]*x[k+NxNy]);
+                    fl+=s*s;
+                }
             }
+        } else {
+            double part[DSUM_NB];
+            #pragma omp parallel for schedule(static)
+            for(int q=0;q<DSUM_NB;q++){
+                const size_t r0=nrow*(size_t)q/DSUM_NB, r1=nrow*(size_t)(q+1)/DSUM_NB; double fq=0.;
+                for(size_t rw=r0;rw<r1;rw++){
+                    const int l=(int)(rw/(size_t)Ny), j=(int)(rw%(size_t)Ny);
+                    size_t k=IDX(0,j,l,Nx,Ny);
+                    for(int i=0;i<Nx;i++,k++){
+                        double s=fabs(A->c[k]*x[k])+fabs(b[k]);
+                        if(i>0)    s+=fabs(A->xm[k]*x[k-1]);
+                        if(i<Nx-1) s+=fabs(A->xp[k]*x[k+1]);
+                        if(j>0)    s+=fabs(A->ym[k]*x[k-Nx]);
+                        if(j<Ny-1) s+=fabs(A->yp[k]*x[k+Nx]);
+                        if(l>0)    s+=fabs(A->zm[k]*x[k-NxNy]);
+                        if(l<Nz-1) s+=fabs(A->zp[k]*x[k+NxNy]);
+                        fq+=s*s;
+                    }
+                }
+                part[q]=fq;
+            }
+            for(int q=0;q<DSUM_NB;q++) fl+=part[q];
         }
     }
     double r0=sqrt(rr), tgt=fmax(rtol*r0, atol*sqrt(fl));
@@ -2665,8 +2727,7 @@ static double bicgstab_core(Dev *d, const double *b, double *x, int maxit,
         double rv=dot(d,rh,v); if(fabs(rv)<1e-300) break;
         al=rho1/rv;
         double ss=0.;
-        #pragma omp parallel for reduction(+:ss) schedule(static) if(N>PAR_MIN)
-        for(size_t k=0;k<N;k++){ r[k]-=al*v[k]; ss+=r[k]*r[k]; }
+        DSUM(N, ss, r[k]-=al*v[k]; s_+=r[k]*r[k]; );
         if(sqrt(ss)<=tgt){
             #pragma omp parallel for schedule(static) if(N>PAR_MIN)
             for(size_t k=0;k<N;k++) x[k]+=al*ph[k];
@@ -2674,12 +2735,10 @@ static double bicgstab_core(Dev *d, const double *b, double *x, int maxit,
         }
         precond(d,r,sh); matvec(d,sh,t);
         double tt=0.,ts=0.;
-        #pragma omp parallel for reduction(+:tt,ts) schedule(static) if(N>PAR_MIN)
-        for(size_t k=0;k<N;k++){ tt+=t[k]*t[k]; ts+=t[k]*r[k]; }
+        DSUM2(N, tt, ts, s_+=t[k]*t[k]; t_+=t[k]*r[k]; );
         om = tt>0. ? ts/tt : 0.;
         rr=0.;
-        #pragma omp parallel for reduction(+:rr) schedule(static) if(N>PAR_MIN)
-        for(size_t k=0;k<N;k++){ x[k]+=al*ph[k]+om*sh[k]; r[k]-=om*t[k]; rr+=r[k]*r[k]; }
+        DSUM(N, rr, x[k]+=al*ph[k]+om*sh[k]; r[k]-=om*t[k]; s_+=r[k]*r[k]; );
         double rn=sqrt(rr);
         if(d->verbose>5) fprintf(stderr,"        it %d rn=%.3e om=%.3e al=%.3e\n",it,rn,om,al);
         if(rn<=tgt || om==0.) break;
@@ -2930,12 +2989,10 @@ static void gmatvec_L(const Dev *d, const Lev *v, const double *x, const double 
 /* rounding floor of the continuity system (see bicgstab_core) */
 static double gfloor(const Dev *d, const double *b, const double *x){
     const Lev *v=&d->lev[0]; const size_t N=v->N; double fl=0.;
-    #pragma omp parallel for reduction(+:fl) schedule(static) if(N>PAR_MIN)
-    for(size_t k=0;k<N;k++){
+    DSUM(N, fl,
         double s=fabs(v->dg[k]*x[k])+fabs(b[k]);
         for(int e=v->rp[k];e<v->rp[k+1];e++) s+=fabs(v->va[e]*x[v->cj[e]]);
-        fl+=s*s;
-    }
+        s_+=s*s; );
     return fl;
 }
 
@@ -3204,8 +3261,7 @@ static double poisson_eval(Dev *d, const double *phi, const double *Vapp,
         if(build){ A->c[k]+=dq*d->rob_A[r]; d->sc[k]=A->c[k]; }
     }
     double ss=0.;
-    #pragma omp parallel for reduction(+:ss) schedule(static) if(N>PAR_MIN)
-    for(size_t k=0;k<N;k++){ double r=F[k]/d->sc[k]; ss+=r*r; }
+    DSUM(N, ss, double r=F[k]/d->sc[k]; s_+=r*r; );
     return sqrt(ss);
 }
 
@@ -4266,14 +4322,12 @@ static int AA_DEPTH = AA_MAX;    /* env SEMISIM_AAM (0 = plain Gummel) */
 static void aa_reset(Dev *d){ d->aa_n=0; d->aa_pos=0; d->aa_have=0; }
 static double dot_fd(const float *a, const double *b, size_t L){
     double s=0.;
-    #pragma omp parallel for reduction(+:s) schedule(static) if(L>PAR_MIN)
-    for(size_t k=0;k<L;k++) s+=(double)a[k]*b[k];
+    DSUM(L, s, s_+=(double)a[k]*b[k]; );
     return s;
 }
 static double dot_ff(const float *a, const float *b, size_t L){
     double s=0.;
-    #pragma omp parallel for reduction(+:s) schedule(static) if(L>PAR_MIN)
-    for(size_t k=0;k<L;k++) s+=(double)a[k]*(double)b[k];
+    DSUM(L, s, s_+=(double)a[k]*(double)b[k]; );
     return s;
 }
 /* x: the 3 input blocks; g: the 3 image blocks, overwritten by the mixed iterate */
@@ -4363,6 +4417,21 @@ static void net_S(const Dev *d, const double *S, double *Sn){
         Sn[c]=s;
     }
 }
+/* A careful solve (api3_set_careful; the GUI's "Run again from equilibrium" on the red bar of a
+   failed run): another path for a device whose normal solve failed - the normal path is the same
+   every run, so running it again would fail the same way.  When gates and carrier terminals both
+   change, the terminals are ramped first, then the gates (run_continuation); the sub-steps start
+   at half the normal length and grow by at most 2x, without the sweep predictor; twice the Gummel
+   iterations, and the loop waits 150 iterations, not 60, for its best residual to halve; with
+   impact ionisation or band-to-band tunnelling six failed sub-steps in a row, not three, end the
+   path, and any path ends once a failed sub-step would shrink below 1 mV.  (The Tunnel FET
+   template with its gates at 1.5 V: on the normal path the drain's first sub-steps fail - their
+   Gummel loops stop halving the residual within 60 iterations - and the careful path solves in
+   19 s.  A first version with 20 mV steps growing by 1.5x and no floor crawled on for 20 minutes
+   through a device that has no solution - hence the floor.) */
+static int CAREFUL = 0;
+void api3_set_careful(int on){ CAREFUL = on!=0; }
+int api3_get_careful(void){ return CAREFUL; }
 /* last: the step that ends a continuation (or a transient step); a Fermi-Dirac sub-step before it
    is accepted once its potentials converged (see fdq below) */
 static int gummel(Dev *d, const double *Va, int maxit, double gtol, int last, int *iters, double *res){
@@ -4411,8 +4480,7 @@ static int gummel(Dev *d, const double *Va, int maxit, double gtol, int last, in
         int iiok=1;
         if(iion){
             double Gs=0.;
-            #pragma omp parallel for reduction(+:Gs) schedule(static) if(N>PAR_MIN)
-            for(size_t k=0;k<N;k++) Gs+=d->gii[k];
+            DSUM(N, Gs, s_+=d->gii[k]; );
             Gs-=d->gopt_sum;                       /* (light is a fixed source) */
             Gs+=d->btnl_sum;                       /* (non-local tunnelling: its implicit rate) */
             if(Gs>0.){
@@ -4529,7 +4597,7 @@ static int gummel(Dev *d, const double *Va, int maxit, double gtol, int last, in
             if(d->verbose) fprintf(stderr,"semisim: accepted at noise floor (res %.2e)\n",r);
             break;
         }
-        if(it-it_mark>60) break;
+        if(it-it_mark>(CAREFUL ? 150 : 60)) break;
         if(r<best) best=r;
         else if(r>30.*best) aa_reset(d);          /* AA went astray: restart */
         double t4=wtime();
@@ -4664,6 +4732,7 @@ static int cont_path(Dev *d){
     for(int c=0;c<nc;c++){ Vf[c]=d->cons[c].Vprev; Vt[c]=d->cons[c].V;
                            if(fabs(Vt[c]-Vf[c])>span) span=fabs(Vt[c]-Vf[c]); }
     int maxg = d->max_gummel>0 ? d->max_gummel : 100;
+    if(CAREFUL) maxg*=2;
     double gtol=gummel_tol(d);
     size_t N=NN(d);
     mob0_init(d); upd_mob(d);
@@ -4705,7 +4774,7 @@ static int cont_path(Dev *d){
        before the previous solve (error O(dV^2) instead of O(dV)), not from
        the neutral-region shift.  A failed first step falls back to the shift. */
     double rx=0.;
-    if(PRED_ON && d->e_n>=1 && span>0.){
+    if(PRED_ON && !CAREFUL && d->e_n>=1 && span>0.){
         double num=0.,den=0.,err=0.; int same=1;
         for(int c=0;c<nc;c++){
             double a=Vt[c]-Vf[c], b=Vf[c]-d->Ve2[c]; num+=a*b; den+=b*b;
@@ -4724,11 +4793,13 @@ static int cont_path(Dev *d){
        takes 0.3 V, the whole step after a sweep predictor */
     const int nwdc = span>0. && nw_dc_on(d);
     double t=0., tp=-1., dt = span>0. ? (nwdc ? (rx!=0. ? 1. : fmin(1.,0.3/span)) : fmin(1.,0.1/span)) : 1.;
+    if(CAREFUL && span>0.) dt=fmin(1.,(nwdc ? 0.15 : 0.05)/span);   /* (careful: half, growing by <= 2x) */
     int ok_all=0, its=0, steps=0, fails=0, cfail=0, slow=0; double res=0.;
     /* With impact ionisation a failure near breakdown is physical (the
        multiplication diverges whatever the step): give up after three
-       failed sub-steps in a row instead of shrinking the step to 2e-5. */
-    int max_cfail = (d->models&(256|1024|8192)) ? 3 : 1<<30;
+       failed sub-steps in a row instead of shrinking the step to 2e-5
+       (a careful solve: six; and it ends below 1 mV). */
+    int max_cfail = (d->models&(256|1024|8192)) ? (CAREFUL ? 6 : 3) : 1<<30;
     g_prog[0]=0.; g_prog[3]=0.;
     for(int guard=0;guard<5000;guard++){
         if(g_stop) break;
@@ -4815,11 +4886,12 @@ static int cont_path(Dev *d){
                 if(d->dc_nwits>12) g=fmin(g,1.2);
                 dt*=g;
             } else dt*= its<=8 ? 2.0 : (its<=25 ? 1.5 : GROW_SLOW);
+            if(CAREFUL){ double dmax=2.*(t-tp); if(dt>dmax) dt=dmax; }
             if(slow>0) slow--;
             cfail=0;
         } else {
             fails++; cfail++; rx=0.; slow=3;
-            if(span==0. || dt*span<2e-5 || cfail>=max_cfail){ break; }
+            if(span==0. || dt*span<(CAREFUL ? 1e-3 : 2e-5) || cfail>=max_cfail){ break; }
             dt*=0.3;
         }
     }
@@ -4864,13 +4936,15 @@ static int run_continuation(Dev *d){
         if(d->cons[c].bc==2) gch=1; else cch=1;
     }
     if(gch && cch){
+        /* (a careful solve: the other order - the terminals first, then the gates) */
+        const int gfirst=!CAREFUL;
         double Vt[NC_MAX];
-        for(int c=0;c<nc;c++){ Vt[c]=d->cons[c].V; if(d->cons[c].bc!=2) d->cons[c].V=d->cons[c].Vprev; }
-        if(d->verbose) fprintf(stderr,"semisim: gate ramp first\n");
-        g_prog[4]=2.;
+        for(int c=0;c<nc;c++){ Vt[c]=d->cons[c].V; if((d->cons[c].bc!=2)==gfirst) d->cons[c].V=d->cons[c].Vprev; }
+        if(d->verbose) fprintf(stderr,"semisim: %s ramp first\n",gfirst?"gate":"terminal");
+        g_prog[4]=gfirst ? 2. : 3.;
         ok_all=cont_path(d);
         for(int c=0;c<nc;c++) d->cons[c].V=Vt[c];
-        g_prog[4]=3.;
+        g_prog[4]=gfirst ? 3. : 2.;
         if(ok_all) ok_all=cont_path(d);
     } else { g_prog[4]= gch ? 2. : 3.; ok_all=cont_path(d); }
     report_currents(d,ok_all);
@@ -5694,11 +5768,9 @@ static void ii_update(Dev *d){
     const double gs = d->gopt_on ? d->gopt_s : 0.;
     if(gs!=0.){                                        /* light: a fixed source, not lagged */
         double S=0.;
-        #pragma omp parallel for reduction(+:S) schedule(static) if(N>PAR_MIN)
-        for(size_t k=0;k<N;k++){
+        DSUM(N, S,
             d->gii[k] = (d->kind[k]==K_SEMI && !car_fix(d,k)) ? gs*d->gopt[k] : 0.;
-            S+=d->gii[k];
-        }
+            s_+=d->gii[k]; );
         d->gopt_sum=S;
     } else { memset(d->gii,0,N*sizeof(double)); d->gopt_sum=0.; }
     d->btnl_sum=0.;
@@ -5713,9 +5785,12 @@ static void ii_update(Dev *d){
             d->btev[k]=-d->phi[k]+d->Cref-m->chi-m->Eg+m->VT*(d->bgn[k]+d->qcp[k]);
         }
     }
-    double Sbt=0.;
-    #pragma omp parallel for reduction(+:Sbt) schedule(static) if(N>PAR_MIN)
-    for(size_t k=0;k<N;k++){
+    double Sbt=0., Sbp[DSUM_NB];                       /* (fixed blocks, as DSUM) */
+    const int nbt = N>(size_t)PAR_MIN ? DSUM_NB : 1;
+    #pragma omp parallel for schedule(static) if(nbt>1)
+    for(int qb=0;qb<nbt;qb++){
+    const size_t kb0=N*(size_t)qb/(size_t)nbt, kb1=N*(size_t)(qb+1)/(size_t)nbt; double Sq=0.;
+    for(size_t k=kb0;k<kb1;k++){
         if(d->kind[k]!=K_SEMI || car_fix(d,k)) continue;
         const Mat *m=MK(d,k); if(!(av && m->ii_on) && !((bt||btnl) && m->bt_A>0.)) continue;
         double Jn[3],Jp[3],E[3],vol;
@@ -5807,11 +5882,14 @@ static void ii_update(Dev *d){
                     dp = dp>120. ? 120. : dp<-120. ? -120. : dp;
                     d->btg[k]=G0; d->btn1[k]=ni*exp(dn); d->btp1[k]=ni*exp(-dp); d->btw[k]=(hi-lo)/VT;
                     double R=0.,a=0.,b=0.; btnl_rec(d,k,d->n[k],d->p[k],&R,&a,&b);
-                    Sbt+=fabs(R)*vol;
+                    Sq+=fabs(R)*vol;
                 }
             }
         }
     }
+    Sbp[qb]=Sq;
+    }
+    for(int qb=0;qb<nbt;qb++) Sbt+=Sbp[qb];
     if(nl){                                            /* relax, then alpha at the relaxed fields */
         ii_relax(d,0); ii_relax(d,1);
         #pragma omp parallel for schedule(static) if(N>PAR_MIN)

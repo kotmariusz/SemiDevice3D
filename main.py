@@ -7690,6 +7690,7 @@ api_trmethod= _opt("api3_tr_method",V,I,D)                                  # 0 
 # steady state: the coupled Newton (2-D devices too, own sparse direct solver) or the Gummel loop
 api_method  = _opt("api3_set_method",V,I)                                    # 0 auto (Newton, Gummel where it fails), 1 Newton, 2 Gummel
 api_getmeth = _opt("api3_get_method",I,default=2)
+api_careful = _opt("api3_set_careful",V,I)                                   # 1: the careful path of "Run again from equilibrium" (see core)
 api_dcused  = _opt("api3_get_dc_used",I,default=2)                           # last step: 1 Newton, 2 Gummel, 4 Gummel after Newton failed
 api_nwinfo  = _opt("api3_nw_info",I,DP,default=0)                            # out[10]: path, z-invariant, flops, bytes, tiny pivots, 4 timers, factorisations
 api_nwset   = _opt("api3_nw_set",D,I,D,default=0.)                           # tuning knob (see core), returns the old value
@@ -13125,7 +13126,9 @@ Compensation of n-Si by a deep acceptor against charge neutrality (exact); the f
 ## Run (F5)
 Solves the device at the contact voltages. If only voltages changed since the last solve, the solver continues from the previous solution, which is much faster. Turn this off in the `Solver` page to always start from equilibrium.
 If a run that continued from the previous solution fails, it is solved once more from equilibrium by itself (as Run → Forget solution would), and the status bar says `from equilibrium (continuing failed)`. A sweep or an AC run that continues checks its start the same way. A run goes on from the previous solution only while the solver still holds this device's mesh and contacts.
-The bias is ramped adaptively from the previous state. MOS gates are ramped first, then the other terminals, like a real measurement. If a step fails, the step shrinks. If it still fails, the last converged bias point is kept and the status says NOT CONVERGED.
+A new device starts from equilibrium: after start-up, a template (also the same one loaded again), a variant or a device file. A blue strip above the plots says so until the next run.
+The same run gives the same result every time, with any number of threads. So a run that failed from equilibrium would fail the same way again: the red strip of a failed run has a `Run again from equilibrium` button, which solves it once more from equilibrium on another, careful path: the other terminals before the gates, bias steps half as long that grow more slowly, and more Gummel iterations and patience. The status bar then ends in `from equilibrium in small steps`.
+The bias is ramped adaptively from the previous state. MOS gates are ramped first, then the other terminals, like a real measurement (the careful path: the other way round). If a step fails, the step shrinks. If it still fails, the last converged bias point is kept and the status says NOT CONVERGED.
 ## Sweep (F6)
 - `Swept terminal`: a contact or a whole net.
 - `Start / End / Points`: the voltage range.
@@ -16187,7 +16190,7 @@ class App(tk.Tk):
         self._init_curr_tab(); self._init_fi_tab(); self._init_iv_tab(); self._init_tr_tab(); self._init_ac_tab(); self._init_results_tab()
 
     # ─── FAILED RUNS: status bar, banner, plot badge (0.3.0) ────
-    ST_BG={"fail":"#b91c1c","warn":"#b45309"}
+    ST_BG={"fail":"#b91c1c","warn":"#b45309","info":"#1d4ed8"}
     def _status_state(self,kind=None):
         """Colour the status bar: None (normal), 'warn' (amber: stopped,
         some sweep points failed) or 'fail' (red: not converged).  The colour
@@ -16219,7 +16222,8 @@ class App(tk.Tk):
         self.banner.bind("<Configure>",wrap,add="+"); self._ban_wrap=wrap
     def _banner_show(self,text,kind="fail",action=None):
         """The strip above the plot tabs: a failed or stopped run - what was
-        reached, why, what to try.  action: (label, callback) for a button."""
+        reached, why, what to try (kind fail/warn) - or a note (info).
+        action: (label, callback) for a button."""
         bg=self.ST_BG.get(kind,self.ST_BG["fail"])
         for w in (self.banner,self.ban_lbl): w.configure(bg=bg)
         self.ban_x.configure(bg=bg,activebackground=bg)
@@ -16272,9 +16276,17 @@ class App(tk.Tk):
             I0=float(Ia[k]) if k<len(Ia) else 0.; A0=float(Aa[k]) if k<len(Aa) else 0.
             act=("Trace breakdown",lambda:self._trace_breakdown(k,va,I0,A0))
         else:
-            if r.get("retry") is not None:
-                txt+=(" It failed going on from the previous solution and again from equilibrium, so it is not a "
-                      "left-over state.")
+            if r.get("careful"):
+                txt+=" It failed from equilibrium in small steps too."
+            else:
+                if r.get("retry") is not None:
+                    txt+=(" It failed going on from the previous solution and again from equilibrium, so it is not a "
+                          "left-over state.")
+                # 0.3.3: the normal path is the same every run (the core's sums no longer depend on the threads'
+                # timing), so the button takes another one
+                txt+=(" Run again from equilibrium (the button) solves it once more on another path: the other "
+                      "terminals before the gates, shorter bias steps and more patience.")
+                act=("Run again from equilibrium",self._run_careful)
             txt+=(" Try: reach this bias with a sweep in smaller steps (Sweep page), switch models off one at a time "
                   "(Solver page), refine the mesh at junctions and channels, or run the agent's diagnose on the "
                   "saved device (python3 semiagent.py diagnose device.json).")
@@ -17635,6 +17647,7 @@ class App(tk.Tk):
         self._mesh_update()
         self.sv.set(f"{name}: {t.get('desc','')}")
         self._log(f"Loaded template '{name}'")
+        self._new_device_note()
 
     def _show_sheets(self):
         if not self.sheets: self.sheet_lbl.config(text="none"); return
@@ -18163,6 +18176,20 @@ class App(tk.Tk):
                 (M_TRD if self.m_trd.get() else 0)|(M_FD if self.m_fd.get() else 0))
     def _forget(self):
         self._c_sig=None; self._c_ok=False; self._log("Solution forgotten - next run starts from equilibrium")
+    def _run_careful(self):
+        """Red-bar button of a failed run: the bias point once more from equilibrium on the core's careful
+        path (api_careful: the other terminals before the gates, shorter bias steps, more patience).  The
+        normal path is the same every run, so running it again would fail the same way."""
+        if self.busy: return
+        self._forget(); self._careful_next=True; self._run()
+    def _new_device_note(self):
+        """A device just put into the editor - a template (also the one restored at start-up), a variant
+        or a device file - starts from equilibrium, also when the solver holds it already; a blue strip
+        says so until the next run starts."""
+        self._c_sig=None; self._c_ok=False
+        self._banner_show("New device: the next run starts from equilibrium. Later runs go on from the last solution, "
+                          "and one that fails is solved again from equilibrium by itself (Run → Forget solution starts "
+                          "from equilibrium at any time).","info")
 
     # ─── ANALYSIS MENU ─────────────────────────────────────────
     def _solved_here(self,what):
@@ -18818,6 +18845,8 @@ class App(tk.Tk):
         fkey=self._gmap.get(self.iv_flt.get(),"(none)")
         flt=group_of(cons,fkey) if fkey!="(none)" else []
         job=Job("run",1); reuse=bool(self.reuse_sol.get()); job.nthreads=self._nthreads()
+        careful=bool(getattr(self,"_careful_next",False)); self._careful_next=False   # (the red bar's button)
+        if careful: reuse=False
         nn=self._node_count()
         amr=None
         if self.amr_on.get() and t.get("mesh")!="tri":
@@ -18835,8 +18864,13 @@ class App(tk.Tk):
                                          "turn one of them off."); return
             if t.get("mesh")=="tri": messagebox.showerror("Cannot run","Self-heating works on the rectangular mesh only."); return
         self.sv.set(f"Solving {self.tname} ({nn:,} nodes{', prisms' if t.get('mesh')=='tri' else ''}"
-                    f"{', adaptive mesh' if amr else ''}{', self-heating' if sh else ''})…")
+                    f"{', adaptive mesh' if amr else ''}{', self-heating' if sh else ''}"
+                    f"{', from equilibrium in small steps' if careful else ''})…")
         def work(job):
+            api_careful(1 if careful else 0)
+            try: return solve(job)
+            finally: api_careful(0)
+        def solve(job):
             fresh=self._prepare(job,t,solver,models,T,graded,sig,reuse)
             info=[]; shi=None; retry=None
             for attempt in (0,1):
@@ -18869,7 +18903,7 @@ class App(tk.Tk):
                 s["dev"]=dict(regs=t["regs"],cons=cons,sheets=t.get("sheets",[]),L=(t["Lx"],t["Ly"],t["Lz"]),
                               defects=t.get("defects") or [])
                 s["models"]=models
-            return dict(ok=ok,Vx=Vx,s=s,fresh=fresh,retry=retry,dt=time.time()-job.t0,flt=flt,cons=cons,vapp=vapp,
+            return dict(ok=ok,Vx=Vx,s=s,fresh=fresh,retry=retry,careful=careful,dt=time.time()-job.t0,flt=flt,cons=cons,vapp=vapp,
                         its=api_stat(3),stopped=job.stop,notes=list(_DEFECT_NOTES) if t.get("defects") else [],
                         amr=copy.deepcopy(t.get("amr")) if amr else None,amr_info=info,amr_on=bool(amr),sh=shi,Tamb=T)
         self._start(job,work,self._run_done)
@@ -18896,7 +18930,8 @@ class App(tk.Tk):
         extra=""
         if r["flt"] and r["Vx"] is not None:
             extra=f" · floating {r['cons'][r['flt'][0]].net or r['cons'][r['flt'][0]].label} = {r['Vx']:.4f} V"
-        how=(" · from equilibrium (continuing failed)" if r.get("retry") is not None else
+        how=(" · from equilibrium in small steps" if r.get("careful") else
+             " · from equilibrium (continuing failed)" if r.get("retry") is not None else
              " · from equilibrium" if r["fresh"] else " · continued")
         self.cv2.set(f"{'✓' if ok else '✗'} {dt:.1f} s · Gummel {r['its']}"+how)
         self.sv.set(f"{self.tname}: {state} in {dt:.1f} s{extra}"
@@ -18905,7 +18940,8 @@ class App(tk.Tk):
         if r.get("retry") is not None:
             self._log(f"Run {self.tname}: continuing from the previous solution failed after {r['retry']:.1f} s "
                       "- solved again from equilibrium (as Run → Forget solution)")
-        self._log(f"Run {self.tname}: {state}, {dt:.1f} s, Gummel its {r['its']}"+extra)
+        self._log(f"Run {self.tname}: {state}, {dt:.1f} s, Gummel its {r['its']}"+extra
+                  +(" - from equilibrium in small steps (Run again from equilibrium)" if r.get("careful") else ""))
         self._nc_text=""
         if r["stopped"] or not ok:
             self._status_state("warn" if r["stopped"] else "fail")
@@ -24155,6 +24191,7 @@ class App(tk.Tk):
         else: self._sec_range(None)
         self._mesh_update()
         if label is None: self.sv.set(f"Opened {p}"); self._log(f"Device opened from {p}")
+        self._new_device_note()
 
     # ─── HELP / ABOUT / TEMPLATE BROWSER ───────────────────────
     def _text_window(self,title,w=900,h=640):

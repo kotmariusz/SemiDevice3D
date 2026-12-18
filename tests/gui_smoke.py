@@ -297,8 +297,8 @@ try:
         app._load("Self-heating: NPN at fixed V_BE, thermal runaway"); pump(0.4)
         app._run(); wait()
         assert app.banner.winfo_ismapped() and "runaway" in app.ban_lbl.cget("text").lower(), app.ban_lbl.cget("text")
-        app._load("PN Diode"); pump(0.4)                          # another device: the strip goes
-        assert not app.banner.winfo_ismapped() and app._st_kind is None, app._st_kind
+        app._load("PN Diode"); pump(0.4)                          # another device: the red strip goes
+        assert app._st_kind is None and app.banner.cget("bg") == app.ST_BG["info"], (app._st_kind, app.ban_lbl.cget("text"))
     step("failed run: the red strip and status bar, Trace breakdown through avalanche, a thermal runaway", failed_run)
 
     def panels():
@@ -862,6 +862,37 @@ try:
         assert app.cv2.get().endswith("· from equilibrium"), app.cv2.get()  # set up again, not run on the PIN diode
     step("0.3.3 a run going on from a state that does not fit: solved again from equilibrium; a sweep's start; "
          "another device left in the core", stale033)
+
+    def fresh033():                      # 0.3.3: a new device starts from equilibrium; Run again from equilibrium
+        app._load("PN Diode"); pump(0.4)
+        txt = app.ban_lbl.cget("text")
+        assert app.banner.winfo_ismapped() and app.banner.cget("bg") == app.ST_BG["info"], txt
+        assert "next run starts from equilibrium" in txt and not app.ban_act.winfo_ismapped(), txt
+        app._run(); wait()
+        assert not app.banner.winfo_ismapped(), app.ban_lbl.cget("text")         # the run took the strip away
+        assert app.cv2.get().endswith("· from equilibrium"), app.cv2.get()
+        app._run(); wait()
+        assert app.cv2.get().endswith("· continued"), app.cv2.get()
+        app._load("PN Diode"); pump(0.4); app._run(); wait()                     # the same template again: afresh
+        assert app.cv2.get().endswith("· from equilibrium"), app.cv2.get()
+        app.dc_method.set("gummel")
+        for mg, solves in ((1, False), (2, True)):     # 1 (careful: 2) Gummel iterations never do; 2 (careful: 4) do
+            app.max_g.set(mg); app._run(); wait()
+            txt = app.ban_lbl.cget("text")
+            assert app._st_kind == "fail" and app.banner.winfo_ismapped() and app.ban_act.winfo_ismapped(), txt
+            assert app.ban_act.cget("text") == "Run again from equilibrium" and "another path" in txt, txt
+            app.ban_act.invoke(); wait()
+            assert app.cv2.get().endswith("· from equilibrium in small steps"), app.cv2.get()
+            assert M._lib.api3_get_careful() == 0, "the careful path is for that run only"
+            txt = app.ban_lbl.cget("text")
+            if solves:
+                assert "NOT" not in app.sv.get() and app._st_kind is None and not app.banner.winfo_ismapped(), app.sv.get()
+            else:
+                assert app._st_kind == "fail" and app.banner.winfo_ismapped() and "small steps too" in txt, txt
+                assert not app.ban_act.winfo_ismapped(), app.ban_act.cget("text")
+        app.dc_method.set("auto"); app.max_g.set(500)
+    step("0.3.3 a new device starts from equilibrium (the blue strip); Run again from equilibrium on the red bar",
+         fresh033)
 
     def buttons():
         b = app.b_run   # a toolbar button: disabled while busy, invokable when idle

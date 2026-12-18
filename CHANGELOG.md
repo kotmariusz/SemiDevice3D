@@ -12,6 +12,34 @@
   norm's fmax passed over NaN): such a sub-step fails. Before, a run going
   on from a state that did not fit showed NOT CONVERGED in 0.0 s until
   Forget solution. `tests/gui_smoke.py` checks all three.
+- The same run gives the same result every time. The core's parallel
+  sums (dot products, norms, the Anderson acceleration of the Gummel
+  loop, the generation totals) used OpenMP `reduction(+)`, which adds the
+  threads' partial sums in the order the threads finish: the last bits
+  changed from run to run, and a solve not far from failing took another
+  path each time - the Tunnel FET template from equilibrium took 117 to
+  343 Gummel iterations on 4 threads, and the same run could fail once and
+  pass the next time (after Forget solution). The sums now add fixed blocks
+  in a fixed order: the same bits on every run and with any number of
+  threads (the Tunnel FET: 112 iterations each time on 1, 2 and 4 threads).
+  A device above 16 384 nodes still depends on the thread count through its
+  ILU blocks, the same for every run on one machine.
+- A new device starts from equilibrium, and a blue strip above the plots
+  says so until the next run: after start-up, a template (also the one
+  loaded again), a variant or a device file.
+- The red strip of a failed Run (not avalanche) has a **Run again from
+  equilibrium** button: the bias point once more from equilibrium on
+  another, careful path - running the normal path again would fail the
+  same way. When gates and other terminals both change, the terminals go
+  first, then the gates; the sub-steps start at half the normal length
+  (50 mV, 150 mV with Newton) and grow by at most 2x, without the sweep
+  predictor; twice the Gummel iterations, and the loop waits 150
+  iterations, not 60, for its residual to halve; with impact ionisation or
+  band-to-band tunnelling six failed sub-steps in a row, not three, end
+  it, and a failed sub-step below 1 mV ends any path. The Tunnel FET
+  template with its gates at 1.5 V: the normal path fails (the Gummel
+  loops of the drain's first sub-steps stop gaining within 60 iterations),
+  the careful one solves in 19 s. Core `api3_set_careful`.
 
 ## 0.3.3 (2026-12-17) - CMOS accuracy (poly-gate depletion, boron penetration, 45 nm high-k/metal gates, non-local impact ionisation); SiGe relaxation and stress at the device's width; hot-carrier ageing fitted to measurements; field plates; the thyristor's gate swept through latching
 

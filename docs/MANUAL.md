@@ -164,6 +164,20 @@ View → `WSL: turn maximise into fill screen` switches this off.
   A sweep or an AC run that continues checks its start the same way, and a
   run goes on only while the solver still holds this device's mesh and
   contacts.
+* A new device starts from equilibrium: after start-up, after loading a
+  template (also the same one again), a variant or a device file. A blue
+  strip above the plots says so until the next run starts.
+* The same run gives the same result every time, with any number of
+  threads (a device above 16 384 nodes: with the same thread count). A run
+  that failed from equilibrium fails the same way when run again, so the
+  red strip of a failed Run has a **Run again from equilibrium** button: it
+  solves the bias point once more from equilibrium on another, careful
+  path - the other terminals before the gates (the normal path ramps the
+  gates first), bias steps half as long that grow more slowly, twice the
+  Gummel iterations and more patience before a step counts as failed. The
+  status bar then ends in `from equilibrium in small steps`. (The Tunnel
+  FET template with its gates at 1.5 V fails on the normal path and
+  solves on the careful one in about 20 s.)
 * A run that fails is hard to miss: the status bar turns red and a red strip
   above the plots says which voltage was asked for, which was reached (the
   last solved state - what every tab then shows), the likely reason and
