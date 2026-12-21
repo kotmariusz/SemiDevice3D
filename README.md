@@ -1,4 +1,4 @@
-# SemiSim 3D — semiconductor device simulator (v0.3.3)
+# SemiSim 3D — semiconductor device simulator (v0.3.4)
 
 [![CI](https://github.com/kotmariusz/Semiconductor_devices_simulator/actions/workflows/ci.yml/badge.svg)](https://github.com/kotmariusz/Semiconductor_devices_simulator/actions/workflows/ci.yml)
 
@@ -8,32 +8,38 @@ look at its bands, fields, current flow (flowlines, particles animated in
 the map and in 3-D)
 and I-V curves, extract MOSFET on-resistance and capacitances - and compare
 designs side by side, curves and a table of their parameters. A C core (OpenMP) does the numerics; the interface is
-Python/Tk. 116 ready-made devices are included: diodes, BJTs (among them
+Python/Tk. 126 ready-made devices are included: diodes, BJTs (among them
 comb-emitter power transistors, the lateral PNP of an LDO regulator, and
 small sections that show the Kirk effect, emitter current crowding, the
 Early effect, avalanche breakdown and snapback), MOSFETs, FinFETs, stacked nanosheet and nanowire GAA FETs, a CMOS inverter,
 JFETs, GaN HEMTs, Si and SiC power devices, solar cells, LEDs and
-photodiodes, flash and SRAM memory cells, a tunnel diode and a tunnel FET. It runs on Windows, Linux and macOS.
+photodiodes, flash and SRAM memory cells, a tunnel diode and a tunnel FET. It runs on Windows, Linux and macOS
+(0.3.4 is checked on Linux and WSL only; Windows and macOS again from 0.4).
 
-**New in 0.3.3**
+**New in 0.3.4**
 
-- CMOS accuracy: poly-silicon gates that deplete (solved in the gate
-  condition), boron penetration from a p+ poly gate through a thin oxide, a
-  45 nm high-k/metal-gate NMOS, PMOS and inverter with their SiON-and-poly
-  twins, Pearson IV implant profiles.
-- Non-local impact ionisation: carriers heat up over a distance, so thin
-  avalanche regions break down later (the dead-space effect).
-- Stress: SiGe that has partly relaxed (a fraction or the Matthews-Blakeslee
-  limit), and a 3-D stress solve across the device's width between trench
-  isolation.
-- Hot-carrier ageing fitted to your measured ΔV_th(t): K and n of the
-  ageing law from the device's own damage-to-ΔV_th relation.
-- Field plates: a planar junction's edge (BV 39.9 to 44.8 V) and an LDMOS
-  whose gate plate lets its drift carry twice the RESURF dose (56 to 131 V).
-- The thyristor's gate swept through latching (arc-length sweeps for any
-  S-shaped curve); avalanche knees within a time budget.
+- The heat in time: the lattice temperature map stepped with the device in
+  a transient, every node at its own temperature in the models; layers
+  below a heat sink (die, solder, copper); the thermal impedance Z_th with
+  a Foster network. Five electro-thermal templates: a MOSFET short circuit,
+  a PiN surge current, an NPN that runs away in time and its stable twin,
+  the Z_th of a power MOSFET die.
+- Grains: a metal gate or contact cut into grains, each with the work
+  function of its orientation (TiN, TaN, MoN) or a spread of Schottky
+  barriers; poly-silicon whose grain boundaries trap carriers (Seto).
+- Variability, from a seed: random discrete dopants, rough gate edges and a
+  rough gate oxide - and a Monte-Carlo over seeds that shows the spread of
+  V_th, SS, I_on and I_off (a 45 nm NMOS: σV_th 25 mV from its TiN grains,
+  18 mV from its dopants and edges).
+- Process defects: epitaxial spikes, doping spikes, diffusion pipes, seams
+  and keyhole voids, and cone and ellipsoid shapes.
+- The core keeps a MOS capacitor's inversion layer right with any compiler
+  (gcc 13 and gcc 15 now agree).
 
-Earlier versions brought memory cells, band-to-band tunnelling along paths,
+0.3.3 brought CMOS accuracy (depleting poly gates, boron penetration, 45 nm
+high-k/metal gates, Pearson IV implants), non-local impact ionisation,
+relaxed SiGe and 3-D stress, an ageing fit, field plates and the
+thyristor's gate swept through latching. Earlier versions brought memory cells, band-to-band tunnelling along paths,
 stacked GAA FETs, a soft-recovery diode and sweeps through an avalanche knee
 (0.3.2); zoomable maps with contour lines, fields on planes
 and along drawn paths, process implants, strain and hot carriers (0.3.1);
@@ -43,7 +49,7 @@ solver (0.2.8); transient simulation and the agent toolkit (0.2.7);
 comparison grids (0.2.6); and native Windows (0.2.5). Everything, version by
 version: [CHANGELOG.md](CHANGELOG.md).
 
-> **v0.3.3 is an early public version and still a test version.** Its results
+> **v0.3.4 is an early public version and still a test version.** Its results
 > can be wrong - see [Status](#status).
 
 ![FinFET with a tapered, rounded fin on the triangular-prism mesh](docs/screenshots/finfet_structure.png)
@@ -223,8 +229,15 @@ maximise button). On a Mac, ⌘R runs and ⌘. stops.
 
 ## Status
 
-- The physics is checked against textbook theory (`validate.py`, 522
+- The physics is checked against textbook theory (`validate.py`, 552
   checks), not yet against measurements of real devices.
+- 0.3.4 is checked on Linux (Ubuntu, WSL) only; the Windows and macOS
+  builds are checked again in 0.4. Grains in a metal are a pattern of work
+  functions on its surface nodes; grain boundaries are sheets of states in
+  drift-diffusion (no emission across their barriers beyond it, no dopant
+  segregation); random dopants are smoothed charges; rough edges and oxides
+  need a face gate on the rectangular mesh; a Monte-Carlo of 16 seeds gives
+  σ to about ±18 %.
 - 0.3.2's memory cells tunnel through ideal oxides only (no trap-assisted
   or stress-induced leakage: a floating gate keeps its charge), in a 2-D
   section without neighbouring cells; the charge-trap layer's parameters
@@ -246,9 +259,12 @@ maximise button). On a Mac, ⌘R runs and ⌘. stops.
   ionisation a thin layer's knee is not traced by a current drive (the
   BV is where the sweep stops); field plates on GaN HEMTs do not converge
   yet above ~20 V off-state.
-- Results can be wrong; self-heating is a lumped estimate (a heat map and
-  one device temperature fed back, not a temperature that varies across
-  the device in the electrical models), band-to-band
+- Results can be wrong; the heat (self-heating, and since 0.3.4 the heat
+  in time) takes every cell of the die as hot as the simulated one (no
+  current crowding between cells, no filaments), the layers below a heat
+  sink are 1-D (no spreading in the solder and the copper), and without
+  its temperature-map check box the self-heated bias point is a lumped
+  estimate (one device temperature fed back), band-to-band
   tunnelling along non-local paths is a two-band WKB model on the
   rectangular mesh (no phonon assistance or trap-assisted tunnelling), light is absorbed in one pass (no
   reflections inside the device or light trapping), transients put the

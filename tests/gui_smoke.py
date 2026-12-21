@@ -894,6 +894,63 @@ try:
     step("0.3.3 a new device starts from equilibrium (the blue strip); Run again from equilibrium on the red bar",
          fresh033)
 
+    def heat034():                       # 0.3.4: the heat in time, layers below a heat sink, Z_th
+        app._load("Electro-thermal: PiN diode surge current (10 ms)"); pump(0.4)
+        assert app.run_mode.get() == "transient" and app.tr_heat.get(), (app.run_mode.get(), app.tr_heat.get())
+        assert "130um Si + 50um solder" in app.sh_sinks.get(), app.sh_sinks.get()
+        app._sweep(); wait(600)
+        assert "Transient done" in app.sv.get(), app.sv.get()
+        R = app.trd["R"]; mt = R["metrics"]
+        assert abs(mt.get("Tpk", 0.) - 422.) < 2. and len(R["Tmax"]) == len(R["t"]), mt.get("Tpk")
+        assert len(R["Tsnap"]) and len(R["Tsnap"]) == len(R["snaps"]), "temperature maps for the time slider"
+        app._load("Self-heating: Si PiN diode at high forward current"); pump(0.4)
+        app.sh_on.set(False); app.sh_sinks.set("Cathode=130um Si + 50um solder + 1.5mm Cu + 0.05")
+        app._run(); wait()
+        app._zth_here(); wait(300); pump(0.5)
+        assert app._zth_top.winfo_exists() and app._zth_fig.axes, "the Z_th window"
+        assert "Foster network" in app.res_log.get("1.0", "end") or "Thermal impedance" in app.res_log.get("1.0", "end")
+        app._zth_top.destroy(); pump(0.2); app.sh_sinks.set("")
+    step("0.3.4 the heat in time: a PiN surge with layers below its sink (422 K), the temperature maps; Z_th "
+         "through the layers", heat034)
+
+    def grains034():                     # 0.3.4: grains, variability, a Monte-Carlo over seeds, process defects
+        import json
+        app._load("Variability: 45nm NMOS, TiN gate grains"); pump(0.4)
+        g = (app.tmeta.get("grains") or [None])[0]
+        assert g and g["kind"] == "metal" and g["target"].startswith("Gate") and g["seed"] == 1, app.tmeta.get("grains")
+        app._run(); wait()
+        assert "CONVERGED" in app.sv.get() and "NOT" not in app.sv.get(), app.sv.get()
+        log = app.res_log.get("1.0", "end")
+        assert "Random: Gate (TiN, 4.15 eV): 24 grains (seed 1)" in log, log[-600:]
+        app.vr_rdf.set(True); app._var_changed(); pump(0.2)
+        assert (app.tmeta.get("variability") or {}).get("rdf", {}).get("on") and "random dopants" in app.var_sum.cget("text"), \
+            (app.tmeta.get("variability"), app.var_sum.cget("text"))
+        js = json.loads(json.dumps(app._device_json()))
+        t2 = M.device_from_json(js)[0]
+        assert M.grains_of(t2)[0].seed == 1 and M.var_on(t2, "rdf") and M.random_parts(t2) == \
+            ["grains of Gate (TiN, 4.15 eV)", "random dopants"], M.random_parts(t2)
+        app.mc_n.set("2"); app._mc_open(); pump(0.5)
+        cmp = app._cmp
+        assert cmp.get("kind") == "mc" and sorted(cmp["cells"]) == ["0,0", "0,1"], (cmp.get("kind"), sorted(cmp["cells"]))
+        seeds = [(c["device"]["meta"]["variability"]["seed"], c["device"]["meta"]["grains"][0]["seed"])
+                 for _, c in sorted(cmp["cells"].items())]
+        assert seeds == [(1, 1), (2, 2)], seeds
+        p = os.path.join(TMP, "cmp", "mc.json"); os.makedirs(os.path.dirname(p), exist_ok=True)
+        M.filedialog.asksaveasfilename = lambda *a, **k: p
+        app._cmp_run("missing"); wait(900)
+        assert os.path.isfile(p) and len(app._cmp_data) == 2, app._cmp_status.cget("text")
+        vt = [d["metrics"].get("Vth") for _, d in sorted(app._cmp_data.items())]
+        assert all(v is not None and 0.15 < v < 0.5 for v in vt) and vt[0] != vt[1], vt
+        app.cmp_view.set("spread"); app._cmp_draw(); pump(0.4)
+        assert "V_th" in app._cmp_status.cget("text") and app._cmp_fig.axes, app._cmp_status.cget("text")
+        app.cmp_view.set("maps"); app._cmp_top.destroy(); pump(0.3)
+        app._load("Process defects: p+n diode with an epitaxial spike"); pump(0.4)
+        d = app.defects[0]
+        assert d.shape == "cone" and d.b < 0 and d.axis == "y", (d.shape, d.b, d.axis)
+        app.nb.select(0); pump(0.6)                  # the structure with the spike's outline
+    step("0.3.4 grains and variability: TiN gate grains in the run log, random dopants, the device file, a "
+         "Monte-Carlo over 2 seeds and its spread view; an epitaxial spike (cone)", grains034)
+
     def buttons():
         b = app.b_run   # a toolbar button: disabled while busy, invokable when idle
         assert str(b.cget("state")) in ("normal", "active"), b.cget("state")

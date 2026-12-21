@@ -2,8 +2,8 @@ cff-version: 1.2.0
 message: "If you use SemiSim 3D in your work, please cite it as below."
 title: "SemiSim 3D: a 3-D drift-diffusion semiconductor device simulator"
 type: software
-version: "0.3.3"
-date-released: "2026-12-17"
+version: "0.3.4"
+date-released: "2026-12-21"
 authors:
   - family-names: "Kot"
     given-names: "Mariusz"
@@ -20,17 +20,20 @@ abstract: >-
   with trap dynamics, process implants (Gaussian and Pearson IV), poly-silicon
   gate depletion and boron penetration, strain (plane strain or 3-D across the
   width, SiGe relaxation) and hot carriers with an ageing law fitted to
-  measurements. It does
+  measurements, polycrystalline grains (work functions per grain, trapping
+  grain boundaries) and statistical variability (random dopants, rough
+  edges and oxides, Monte-Carlo over seeds). It does
   transient (BDF) simulation with SPICE-like circuit netlists, small-signal
-  AC (Y(f), f_T, f_max, high-frequency C-V), self-heating of the bias point,
+  AC (Y(f), f_T, f_max, high-frequency C-V), self-heating of the bias point
+  and the electro-thermal transient (the temperature map in time),
   sweeps driven by a voltage, a current, a load line or along the curve
   (snapback, avalanche knees), memory-cell analysis (NAND floating-gate and
   charge-trap program, erase and retention; 6T SRAM noise margins) and
-  comparison grids of device variants. 116 device templates range from
+  comparison grids of device variants. 126 device templates range from
   textbook diodes to FinFETs, 45 nm high-k/metal-gate CMOS, stacked GAA
   nanosheets, SiC and GaN power devices, field-plate terminations and memory
   cells; a command-line agent toolkit designs, checks,
-  runs and judges devices; a validation suite of 522 checks compares the
+  runs and judges devices; a validation suite of 552 checks compares the
   core with closed-form theory.
 keywords:
   - semiconductor device simulation
@@ -47,3 +50,5 @@ keywords:
   - impact ionisation
   - flash memory
   - high-k metal gate
+  - statistical variability
+  - polycrystalline silicon

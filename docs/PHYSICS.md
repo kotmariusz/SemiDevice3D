@@ -502,6 +502,129 @@ which sums exactly to $`\sum V_c I_c`$ (Wachutka 1990, without the Peltier
 and Thomson terms). The device is then solved again at the ambient plus the
 power-weighted mean rise until that temperature settles.
 
+### The temperature map in the models and the heat in time (0.3.4)
+
+Each semiconductor node takes a copy of its material at its own
+temperature, rounded to 0.05 K (*thermal bins*: band gap, effective
+densities of states, $`n_i`$, mobility, saturation velocity, impact
+ionisation, lifetimes all at that $`T`$; at most 16 384 copies). An edge
+between nodes at $`T_a \ne T_b`$ is a Scharfetter-Gummel edge with the
+mean inverse thermal voltage and a term that keeps the flux zero when the
+quasi-Fermi level is flat (the drift of $`\ln n`$ along the edge):
+
+```math
+\frac1{V_{T,e}} = \tfrac12\left(\frac1{V_{T,a}} + \frac1{V_{T,b}}\right),\qquad
+u_a = \frac{\psi_a}{V_{T,e}} - \tfrac12\Delta\!\left(\frac{1}{V_T}\right)\left(\psi - V_T\ln\frac{n}{N_c}\right)_{\!a}
+```
+
+so $`J_n = -q\mu n\,\nabla\varphi_n`$ holds and a device in equilibrium
+carries no current however its temperature varies (checked to $`10^{-24}`$ A).
+The term enters the Newton Jacobian through the densities.
+
+In time, the heat equation with $`\rho c(T)`$:
+
+```math
+\rho c(T)\,\frac{\partial T}{\partial t} - \nabla\cdot(\kappa(T)\nabla T) = H ,\qquad
+c(T) = c_{300} + c_1\,\frac{(T/300)^\beta - 1}{(T/300)^\beta + c_1/c_{300}}
+```
+
+(Palankovski 2000, sec. 3.2.4), backward Euler with the time level's heat
+$`H(t+\Delta t)`$ from the last accepted map - a staggered coupling, first
+order in the step; the step is cut when a node would move by more than
+$`\Delta T_\text{max}`$ (default 2 K), and the new map goes into the models
+for the next level. Per step the box method's heat made equals the heat
+stored, $`\sum C_k (T_k - T_k^0)`$, plus the heat into the sinks, exactly.
+The linear systems: CG preconditioned by an incomplete Cholesky with a
+modified diagonal (DIC), Picard iterations for $`\kappa(T)`$ and $`c(T)`$.
+
+**Layers below a heat sink**: a 1-D chain of sub-layers under the contact's
+whole area $`A`$ (thicknesses $`h_j`$ from 0.1 µm, each next 1.25x), coupled
+to every contact node $`k`$ by $`A_k\,2\kappa_0/h_0`$, to each other by
+$`A/(h_j/2\kappa_j + h_{j+1}/2\kappa_{j+1})`$ and to the ambient by
+$`A/(h_\text{last}/2\kappa_\text{last} + R_\text{th})`$, with capacities
+$`\rho c_j A h_j`$; solved in the same system (the chain's nodes after the
+device's in the DIC ordering). A heated start sets them to the steady chain
+under the contact's mean temperature.
+
+**Z_th**: the bias point's heat held from $`t = 0`$, BDF2 steps of at most a
+quarter of the time reached; $`Z_\text{th}(t) = (T_\text{max}(t) - T_\text{amb})/P`$.
+A Foster network $`\sum_i R_i(1 - e^{-t/\tau_i})`$ on fixed $`\tau_i`$ (two
+per decade) with $`R_i \ge 0`$ by non-negative least squares (Lawson and
+Hanson 1974).
+
+### Grains and variability (0.3.4)
+
+**Grains** are a Poisson-Voronoi tessellation: seed points of intensity
+$`1/d`$, $`4/\pi d^2`$ or $`6/\pi d^3`$ (one, two or three resolved axes;
+$`d`$ the mean grain diameter, so a grain has the measure of a ball of
+diameter $`d`$) over the film's box grown by one grain on every side, and a
+node belongs to its nearest seed. A grain of a contact metal takes a work
+function $`\phi_g`$ - drawn from the orientations' probabilities, or
+$`\phi_m + \sigma\xi`$ with $`\xi`$ normal - and the core holds the shift
+$`\Delta\phi_k = \phi_g - \phi_m`$ for each of the contact's nodes
+(`api3_set_dwf`); every place that uses the contact's work function uses
+$`\phi_m + \Delta\phi_k`$ instead (the gate condition, the Schottky
+barrier, thermionic emission and tunnelling at that node).
+
+A grain boundary in a semiconductor is a sheet of gap states. Node $`k`$
+holds the boundary area
+
+```math
+A_k = \sum_{f} \tfrac12\,A_f\,\left|\hat n_{ab}\cdot\hat e_f\right| ,\qquad
+\hat n_{ab} = \frac{\mathbf s_b - \mathbf s_a}{\lVert\mathbf s_b - \mathbf s_a\rVert}
+```
+
+over the mesh faces $`f`$ (area $`A_f`$, edge direction $`\hat e_f`$) to a
+node of another grain: the staircase of faces between two grains, each
+projected on the boundary's normal (the bisector of the seeds
+$`\mathbf s_a`$, $`\mathbf s_b`$), adds up to the boundary's true area (a
+tilted plane on a 2.5 nm mesh: within 0.08 %). Its states are $`N_t A_k/V_k`$
+per level. With $`N_t`$ at midgap in a p-type grain the donor level empties
+(an acceptor level in n-type fills): the boundary holds $`qN_t`$ and the
+holes are pushed out on both sides. In the depletion approximation the
+barrier is Seto's $`qN_t^2/8\varepsilon N`$; with the holes' Debye tail the
+first integral of Poisson's equation gives
+
+```math
+u - 1 + e^{-u} = \frac{q N_t^2}{8\varepsilon N V_T},\qquad V_B = u V_T
+```
+
+(p 1e18, $`N_t`$ 2e12 cm⁻²: 0.1027 V against Seto's 0.0773 V; the simulated
+barriers are within 0.16 %).
+
+**Random dopants**: the number in each control volume is Poisson,
+$`n_k \sim \mathrm{Poisson}(N_k V_k)`$, and $`\rho_k = n_k/V_k`$ is spread
+by diffusion on the graph of neighbouring nodes of the same material,
+$`\sigma^2 = 2Dt`$, in explicit conservative steps ($`\sum_k V_k\rho_k`$
+exact) up to the cloud width $`\sigma = \tfrac12\bar N^{-1/3}`$ (0.5-20 nm).
+A dopant's charge then acts by the long-range part of its Coulomb
+potential only; point charges would make wells that trap the carriers of a
+drift-diffusion model (Sano et al. 2002).
+
+**Rough edges and oxides**: a profile with zero mean, standard deviation
+$`\Delta`$ and the Gaussian autocorrelation $`e^{-d^2/\Lambda^2}`$ is white
+noise on a grid of step $`\le\Lambda/4`$ convolved with
+$`e^{-2u^2/\Lambda^2}`$ and scaled (in two dimensions the separable
+kernel). The two edges of a gate, $`a(w) = B_\text{lo} + \delta_\text{lo}(w)`$
+and $`b(w) = B_\text{hi} + \delta_\text{hi}(w)`$ along its width $`w`$, give
+each surface node the gate area
+
+```math
+A_k = \left|[a(w_k), b(w_k)] \cap [x_k^-, x_k^+]\right|\,\Delta w_k ,
+```
+
+the part of its control area the moved gate covers (an edge between two
+nodes counts); a rough oxide scales it by $`t_0/(t_0 + \Delta t_k)`$ (the
+node's gate capacitance), with $`t_0 + \Delta t_k \ge t_0/4`$.
+
+**Monte-Carlo**: seed $`i`$ of a run moves every seed on by $`i`$; the
+spread is the sample standard deviation over the seeds (currents in
+decades), which over $`n`$ seeds has a relative uncertainty of about
+$`1/\sqrt{2(n-1)}`$ (18 % for 16 seeds). Dadgour's estimate for a gate of
+$`N_g`$ grains with work functions $`\phi_i`$ of probabilities $`p_i`$,
+$`\sigma_{\phi} = \sqrt{\sum p_i(\phi_i - \bar\phi)^2/N_g}`$, gives 24.5 mV for
+the 45 nm TiN gate (16 grains); its Monte-Carlo gives 25 mV.
+
 ### Fields, critical fields and breakdown from one solution (0.3.1)
 
 The field $`\mathbf E = -\nabla\psi`$ is differenced only between nodes of
@@ -760,9 +883,9 @@ parameter table and the Transient tab.
 ## 7. How it is checked
 
 `python3 validate.py` runs the core against closed-form theory and exact
-solutions: 522 checks in 48 sections (about 60 minutes on two cores);
-`--templates` adds section 9, every one of the 116 templates at its default
-bias: 638 checks. Each check prints its value, the reference and the
+solutions: 552 checks in 50 sections (about 60 minutes on two cores);
+`--templates` adds section 9, every one of the 126 templates at its default
+bias: 678 checks. Each check prints its value, the reference and the
 tolerance. Some of them:
 
 | Check | Agreement |
@@ -783,6 +906,8 @@ tolerance. Some of them:
 | Tsu-Esaki/WKB tunnelling through 7 nm SiO2 against Fowler-Nordheim, 8-12 MV/cm | within 4.3 % |
 | Floating-gate V_th from transfer curves against the coupling relation | within 12 mV |
 | Ge Esaki diode: forward peak, peak voltage ≈ a third of the band overlap; Si TFET swing | 160 A/cm² at 0.08 V; 38 mV/dec |
+| Grain-boundary barrier (p 1e18, $`N_t`$ 2e12 cm⁻²) against the sheet-charge solution | within 0.16 % |
+| A grain's work-function shift against the same shift of the gate voltage | 6e-14 V |
 
 The full table with every section and its result is in the manual
 ([Validation](MANUAL.md#validation)), the references in

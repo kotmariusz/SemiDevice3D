@@ -1,4 +1,4 @@
-# 9. Process, strain and hot carriers
+# 9. Process, strain, hot carriers and variability
 
 [Theory guide](README.md) · previous: [8. Light and heat](08-light-and-heat.md) · next: [10. Memory and tunnel devices](10-memory-and-tunnel-devices.md)
 
@@ -7,10 +7,11 @@ and annealed doping profiles, mechanical stress built in on purpose, and
 the damage that hot carriers do over years of use. This chapter covers the
 three models added in 0.3.1 and what 0.3.3 added to them: skewed implant
 profiles, boron that crosses the gate oxide, relaxed SiGe, stress at the
-device's real width and an ageing law fitted to measurements. They feed the
-core through quantities the earlier chapters already have: the doping
-$`N_D`$, $`N_A`$ of every node, the mobility and band edges, and interface
-traps.
+device's real width and an ageing law fitted to measurements; and the
+randomness of 0.3.4 - grains, random dopants, rough edges and process
+defects (9.4). They feed the core through quantities the earlier chapters
+already have: the doping $`N_D`$, $`N_A`$ of every node, the mobility and
+band edges, a contact's work function, and interface traps.
 
 ## 9.1 Ion implantation
 
@@ -412,6 +413,150 @@ so its effect on $`V_{th}`$ is small for a narrow damaged region:
 calibrate $`K`$ and $`n`$ against a measured device before trusting a
 lifetime.
 
+## 9.4 Grains and variability
+
+The models above make every device the same. At tens of nanometres it is
+not: a metal gate is a few grains, each with its own work function, a
+poly-silicon film traps carriers at its grain boundaries, and every
+transistor has its own number of dopants and its own edges. 0.3.4 draws
+these from a seed, so a device is one sample of a statistical population,
+and runs the population as a Monte-Carlo.
+
+**Grains.** The grains are cells of a Poisson-Voronoi tessellation: seed
+points scattered at random with intensity $`\lambda`$ over the film (and
+one grain beyond it on every side, so the edge is not special), each
+point of the film belonging to its nearest seed. The intensity sets the
+mean grain: with $`d`$ the mean diameter,
+
+```math
+\lambda_1 = \frac{1}{d},\qquad \lambda_2 = \frac{4}{\pi d^2},\qquad \lambda_3 = \frac{6}{\pi d^3}
+```
+
+in one, two or three dimensions (one grain per line segment, disc or ball
+of diameter $`d`$). A film resolves the axes it is wider than a tenth of a
+grain along; a columnar film is not cut along its column axis.
+
+**A grain's work function.** Each metal grain draws an orientation, and
+with it a work function $`\phi_i`$ of probability $`p_i`$ (TiN: 4.6 eV
+for ⟨200⟩, 60 %, and 4.4 eV for ⟨111⟩, 40 %, Dadgour et al. 2010). The
+gate of $`N_g`$ grains has the mean work function
+$`\bar\phi_g = \sum_j a_j\phi_j`$ (area shares $`a_j`$) and, as the
+shares of $`N_g`$ independent grains are multinomial,
+
+```math
+\sigma_{\bar\phi} = \frac{1}{\sqrt{N_g}}\sqrt{\sum_i p_i\,(\phi_i - \bar\phi)^2}
+= \frac{|\phi_1 - \phi_2|\sqrt{p(1-p)}}{\sqrt{N_g}}\ \ \text{(two orientations)} .
+```
+
+For the 45 nm template's gate, 35 × 35 nm under 10 nm grains
+($`N_g = 1225/78.5 \approx 16`$): $`0.2\,\text{eV}\cdot\sqrt{0.24/16} = 24.5`$ mV.
+To first order $`V_{th}`$ moves with the gate's work function, so this is
+also the spread of $`V_{th}`$; the Monte-Carlo over 16 seeds gives 25 mV.
+It does more than average: where the grains of low work function form a
+path from source to drain the channel opens there first, and where the
+high ones sit across the channel they block it. With 60 % of the area at
+the high work function, the current has to cross high grains, and the
+mean $`V_{th}`$ is 18 mV above the uniform gate's at the same mean work
+function. In the core, each node of the contact carries the shift
+$`\Delta\phi_k = \phi_{g(k)} - \phi_m`$, and the gate condition of
+[4.4](04-contacts-and-interfaces.md#44-mos-gates) uses $`\phi_m + \Delta\phi_k`$ node by node.
+
+**Trapping grain boundaries (Seto 1975).** A boundary between two grains
+of a semiconductor is a sheet of $`N_t`$ gap states per area. In a p-type
+grain of doping $`N`$, donor-like states at midgap give up their electrons
+to the valence band: the boundary takes the charge $`qN_t`$ and pushes the
+holes away on both sides, over a depletion width $`W = N_t/2N`$ each,
+while $`W`$ is less than half a grain. Gauss's law gives the field at the
+sheet, $`E_0 = qN_t/2\varepsilon`$ to each side, and the depletion
+approximation the barrier
+
+```math
+V_B^\text{Seto} = \frac{qNW^2}{2\varepsilon} = \frac{qN_t^2}{8\varepsilon N} .
+```
+
+The holes do not stop at $`W`$: their Boltzmann tail lifts the barrier by
+about $`V_T`$. The first integral of Poisson's equation from the neutral
+grain ($`\psi = 0`$, $`E = 0`$) to the sheet, with $`p = Ne^{-u}`$ and
+$`u = \psi/V_T`$,
+
+```math
+\tfrac12\varepsilon E^2 = qNV_T\left(u - 1 + e^{-u}\right)
+\quad\Longrightarrow\quad
+u_B - 1 + e^{-u_B} = \frac{qN_t^2}{8\varepsilon NV_T} = \frac{V_B^\text{Seto}}{V_T} ,
+```
+
+is exact for this sheet. *Worked example*: p 1e18 cm⁻³, $`N_t = 2\times10^{12}`$
+cm⁻², $`\varepsilon = 11.7\varepsilon_0`$: $`V_B^\text{Seto} = 0.0773`$ V, so
+$`u_B - 1 + e^{-u_B} = 2.991`$, $`u_B = 3.972`$ and $`V_B = 0.1027`$ V. The
+simulated barriers of a 600 nm bar of 150 nm grains are 0.10253 V
+(−0.16 %, section 51). On the mesh the boundary's states sit on the two
+nodes beside it, each with half of every face between them: the faces of
+a staircase boundary, each projected on the boundary's normal
+$`\hat n`$ (weight $`|\hat n\cdot\hat e|`$), add up to its true area.
+The barrier that the majority carriers must cross is what makes
+poly-silicon resistive: the 1 µm n 1e18 line of the template has 3.7 MΩ at
+50 mV against 22 kΩ for the same line of single-crystal silicon.
+
+**Random discrete dopants.** A volume $`V`$ of doping $`N`$ holds a
+Poisson number of dopants, mean and variance $`NV`$. Drawn per control
+volume, $`n_k \sim \text{Poisson}(N_kV_k)`$, this is the shot noise of the
+doping: a 35 nm channel's depletion region holds a few hundred acceptors,
+and their count and places move $`V_{th}`$. A dopant cannot be a point
+charge in drift-diffusion: on a fine mesh its Coulomb well, $`q/4\pi\varepsilon r`$,
+traps carriers as no real electron is trapped (it would be a bound
+state, a quantum effect). Sano et al. (2002) split the potential into a
+long-range part, which belongs to the drift-diffusion potential, and a
+short-range part, which belongs to the scattering. The long-range part
+is the potential of a smoothed charge; here each dopant's charge is
+spread by diffusion on the mesh to a cloud of $`\sigma = \tfrac12\bar N^{-1/3}`$
+(half the mean spacing of the dopants, 0.5-20 nm), a step that keeps
+$`\sum_k V_k\rho_k`$ - the number of dopants - exactly.
+
+**Rough edges and oxide.** Lithography leaves a gate's edges ragged: an
+edge position $`\delta(w)`$ along the width, of standard deviation
+$`\Delta`$ and correlation length $`\Lambda`$, with the Gaussian
+autocorrelation
+
+```math
+\langle\delta(w)\,\delta(w + s)\rangle = \Delta^2\,e^{-s^2/\Lambda^2}
+```
+
+(Asenov et al. 2003). Such a profile is white noise convolved with a
+Gaussian kernel: the convolution of the kernel $`e^{-2u^2/\Lambda^2}`$ with
+itself is $`\propto e^{-s^2/\Lambda^2}`$, the autocorrelation asked for;
+the profile is then scaled to the rms (section 51: rms within 0.2 %, the
+autocorrelation at $`s = \Lambda`$ 0.369 against $`e^{-1} = 0.368`$). The two
+edges are independent profiles, so the local gate length
+$`L(w) = L + \delta_\text{hi}(w) - \delta_\text{lo}(w)`$ has the standard
+deviation $`\sqrt2\,\Delta`$. A rough oxide is the same in two dimensions:
+the thickness $`t_0 + \Delta t(x, z)`$ changes each node's gate capacitance
+as $`t_0/(t_0 + \Delta t)`$.
+
+**How many seeds.** The sample standard deviation $`s`$ of $`n`$ samples of
+a normal population has the relative standard error
+
+```math
+\frac{\sigma_s}{\sigma} \approx \frac{1}{\sqrt{2(n-1)}}
+```
+
+(18 % for 16 seeds, 7 % for 100). A Monte-Carlo of 16 seeds tells a spread
+of 25 mV from one of 18 mV, not 25 from 23. Pelgrom's law, $`\sigma \propto
+1/\sqrt{WL}`$, says how the spread falls with the gate's area: the 35 nm
+wide section of the templates is a narrow device; a 1 µm wide one averages
+29 times the grains and dopants, $`\sqrt{29} = 5.4`$ times less spread.
+
+**Process defects.** A doped defect replaces the host's doping in its
+shape: an epitaxial spike is the substrate's n⁺ carried up into the drift
+layer of a diode, a cone whose tip thins the layer and crowds the field
+(the junction breaks down early there, Baliga 2019, ch. 3: in the
+template a spike 3 µm up into a 4 µm, $`10^{16}`$ cm⁻³ layer lowers BV
+from 51.9 to 36.0 V, and the ionisation integral of a whole layer 1 µm
+thin gives 33 V); a diffusion
+pipe is the emitter's dopant down a dislocation through a transistor's
+base. A seam is a sheet of gap states, as a grain boundary; a keyhole
+void an inclusion ([3.4](03-generation-and-recombination.md#34-deep-levels-defects-and-traps)) with
+surface states.
+
 ## Where it is
 
 | | |
@@ -422,6 +567,8 @@ lifetime.
 | elasticity, piezoresistance, deformation potentials | `semistrain.py` |
 | SiGe relaxation, Matthews-Blakeslee, 3-D stress | `sige_relaxed`, `mb_strain`, `mb_critical`, `device_stress` (`semistrain.py`) |
 | lucky-electron gate current, substrate current, ageing, the fit | `semihot.py` (`calibrate`); agent command `hot` (`--fit`) |
+| grains, Voronoi cells, work-function sets, boundary areas, rough profiles, dopant counts | `Grains`, `WF_SETS`, `grain_map`, `grain_work_functions`, `gb_area`, `rough_profile`, `rough_field`, `rdf_counts` (`semidefects.py`) |
+| grains and variability in a device, the Monte-Carlo | `_apply_grains`, `_rdf_apply`, `_rough_gate`, `var_settings`, `with_seed`, `mc_comparison`, `mc_stats` (`main.py`); core `api3_set_dwf`; agent command `mc` |
 
 ## Checked by
 
@@ -429,5 +576,7 @@ Sections 23 (doping profiles), 42 (implant dose, tilt, shadow, active
 limit, mask edge), 43 (SiGe stress, piezoresistance, the damage law and
 the 65 nm numbers: halo +0.32 V on $`V_{th}`$, liner +4.7 %, eSiGe +18 %),
 48 (the Pearson IV moments, the boron series and the 65 nm PMOS's boron
-shift) and 49 (relaxed SiGe, Matthews-Blakeslee, the 3-D stress, the
-ageing fit).
+shift), 49 (relaxed SiGe, Matthews-Blakeslee, the 3-D stress, the
+ageing fit) and 51 (a grain's work function against the gate voltage, the
+grain-boundary barrier against the sheet-charge solution, boundary areas,
+random dopants, seeds, the TiN share, rough edges and oxide).

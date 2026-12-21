@@ -44,7 +44,9 @@ without solving).
 | `grid-run FILE [--force] [--method M]` | solve a grid's missing cells (overnight runs) | `_results/cell_*.npz` |
 | `tune DEVICE --vary PATH=LO:HI[:log] --target "METRIC=V" [--target "M>=V"] [--minimize M] [--set PATH=V] [--budget N] [-o DIR]` | search device parameters for targets: a root search (one parameter, one `=` target), golden section or Nelder-Mead otherwise; every run kept; best.json |
 | `calibrate DEVICE --data v_i.csv --fit PATH=LO:HI[:log] [--terminal T] [--scale log|lin]` | fit parameters to a measured I-V (Levenberg-Marquardt on log|I|): values, standard errors, fitted.json |
-| `transient DEVICE [--shape … --freq … --R … --L … --C … --Rload … --stabilize --netlist FILE --light-pulse "td,tr,tw,tf" --tau … --area …] [-o DIR] [--assess]` | time-domain run (the core's transient solver): reverse recovery, switching, rectification, stabilized cycles, the device in a circuit netlist, a photodiode's response to a light pulse | `results.npz`, `transient.csv`, `transient.png`, `device.json`, `params.json` |
+| `transient DEVICE [--shape … --freq … --R … --L … --C … --Rload … --stabilize --netlist FILE --light-pulse "td,tr,tw,tf" --tau … --area … --heat SINKS --heat-dt K --heat-start steady --heat-stop K] [-o DIR] [--assess]` | time-domain run (the core's transient solver): reverse recovery, switching, rectification, stabilized cycles, the device in a circuit netlist, a photodiode's response to a light pulse; `--heat`: the temperature map in time (0.3.4) | `results.npz`, `transient.csv`, `transient.png`, `device.json`, `params.json` |
+| `zth DEVICE --sinks SINKS [--bias …] [--t0 S] [--t1 S] [--points N] [-o DIR]` | the thermal impedance Z_th(t) of the bias point (0.3.4), a Foster network fitted to it | `zth.csv`, `zth.png`, `device.json`, `params.json` |
+| `mc DEVICE [--seeds N] [--start S] [-o DIR] [--threads N] [--no-plot]` | Monte-Carlo over seeds (0.3.4): the device's sweep once per seed, every random seed (grains, random dopants, rough edges, oxide) moved on by S, S + 1, …; the mean, σ and range of V_th, SS, I_on, I_off (decades), BV, R_on | `mc.csv`, `mc.json`, `mc.png`; up to 36 seeds also `mc_grid.json` (+ `_results/`), a grid the window opens |
 | `waveform DEVICE --terminal T --shape sine …` | quasi-static response to V(t) (a quick sketch) | `waveform.csv`, `.png`, `.json` |
 | `cut DEVICE [--path 'x,y,z; x,y,z; …'] [--name P] [--straight] [--bias T=V,…] [--out FILE.csv]` | the bias point sampled along a path (a smooth curve through the points, or straight segments; default: the device's saved path): the bands, densities, net doping, \|E\|, the field along the path and the critical field, per sample's region; the field-line breakdown estimate | `*_cut.csv` |
 | `memory DEVICE [--analysis window\|ispp\|retention\|sram] [--program V,t] [--erase V,t] [--ispp V0,dV,tp,n] [--bake T_C,years] [--points N] [--out FILE.csv]` | a memory template (0.3.2): a floating-gate or charge-trap cell's program and erase transients and threshold window, ISPP, retention at a bake; the 6T SRAM half-cell's hold and read static noise margins, trip point and write margin | `FILE.csv` (transients or curves) |
@@ -384,6 +386,73 @@ their theory comparison and caveats, and never changes the program's source.
   plate costing voltage there, 153 against 136 V). `RW: Si thyristor 800V (BT151)` now sweeps its gate by arc length.
 - Sweeps into an avalanche knee spend at most 12 failed solves on it (`main.KNEE_FAILS`) and climb
   it by current after two failed retries: the NPN BV_CES sweep went from ~11 to ~4 minutes.
+
+## New in 0.3.4: the heat in time, layers below a heat sink, Z_th
+
+- `transient DEVICE --heat "Drain=0.2"` steps the lattice temperature map with the device (each
+  semiconductor node at its own temperature in the models); `--heat` alone takes the device's
+  `solver.selfheat.sinks`; `--heat-dt K` the largest change of a node in one step (default 2),
+  `--heat-start steady` a heated start (the t = 0 bias point's own steady map), `--heat-stop K`
+  an earlier stop than 1500 K. Device files: `transient.heat = {"on": true, "sinks": {...},
+  "dTmax": 2, "start": "ambient", "Tstop": 1500}`. `transient.csv` gets `T_max (K)`, the
+  heat-weighted mean rise, the heat made, the heat into the sinks and the stored heat;
+  `params.json` the metrics `Tpk`, `t_Tpk`, `dTpk`, `Tend`, `Eheat`, `Estored` (die values) and
+  `transient.heat` (`E_in` = `E_stored` + `E_out` per cell, `runaway`, `picard`, `cg`,
+  `copies_full`). `--assess` adds `heat.energy` (the balance), `heat.runaway` (an error: the run
+  stopped), `heat.peak` or `heat.hot` (above ~600 K for Si, Ge, GaAs, InP, else 900 K: the models leave their fitted range) and `heat.copies` (nodes left at
+  the nearest material copy).
+- A heat sink's value can list layers below the contact, then the R_th below them:
+  `--heat "Drain=248um Si + 50um solder + 1.27mm Cu + 0.14"` (also `--selfheat`, `--sinks`,
+  `solver.selfheat.sinks`): the rest of the die, the die attach, the package's copper - heat
+  capacity and conduction, no current; materials `Si SiC GaN GaAs Ge InP Cu Al Mo Ag solder SnPb
+  AuSn sinter AlN Al2O3 Si3N4 grease FR4`. `check`'s `selfheat.Rth` counts them at 300 K.
+- `zth DEVICE --sinks "Drain=..." [--bias ...] [--t0 1e-9] [--t1 S] [--points 61]`: the thermal
+  impedance of the bias point - its heat switched on at t = 0 in the device at the ambient -
+  `zth.csv` (t, Z_th of the hottest node, the heat-weighted mean rise over P, the heat out over
+  P; die values with a power device area), `zth.png`, and in `params.json` `zth.Rth`, `zth.P`,
+  `zth.foster` (R_i, τ_i, err: a Foster network, R_i ≥ 0). The default end time is past the
+  slowest time constant, the layers' included.
+- `run --selfheat` with `solver.selfheat.local = true`: the self-heated bias point with the map
+  in the models node by node (not one device temperature).
+- Templates `Electro-thermal: MOSFET short circuit (25 V, 10 µs)` (386 K, the current 16 % down),
+  `Electro-thermal: PiN diode surge current (10 ms)` (300 A: 422 K at 6.5 ms), `Electro-thermal:
+  NPN thermal runaway in time` (runs away at 31.0 ms, stops at 900 K) and `... on a good heat
+  sink, in time` (304 K), `Electro-thermal: Z_th of a power MOSFET die (TO-220)` (`zth`: 4.15 K/W
+  steady, 0.46 K/W at 1 ms).
+
+## New in 0.3.4: grains, process defects, variability, Monte-Carlo
+
+- Device files carry the random parts in `meta`: `meta.grains` is a list of films,
+  `{"kind": "metal", "target": "Gate", "size": 10, "seed": 1, "columnar": "", "wf": [[4.6, 0.6],
+  [4.4, 0.4]], "sigma": 0}` (a contact's metal: a work function per grain, or `sigma` in eV
+  around the contact's own) or `{"kind": "semi", "target": "<region label>", "size": 100,
+  "nt": 3e12, "dit": 0}` (a region's grain boundaries as sheets of gap states, cm⁻²);
+  `meta.variability = {"seed": 1, "rdf": {"on": true, "regions": [], "smooth": 0}, "ler": {"on":
+  true, "contact": "", "rms": 1.5, "corr": 20, "axis": "", "follow": true}, "tox": {"on": false,
+  "contact": "", "rms": 0.1, "corr": 10}}` (nm; `"contact": ""` = every face gate, `smooth` 0 = half
+  the mean dopant spacing). The same seeds give the same device.
+- `run` lists what was drawn as `random:` lines (`params.json` `random`): the grains of each
+  film with their work-function shares or the boundary area and its states, the dopants drawn
+  against the mean, the gate length the rough edges left, the oxide's mean and σ.
+- `mc DEVICE --seeds 16` runs the device's sweep once per seed (seed + 0 is the device
+  itself); `mc.csv` has a row per seed (`kind`, `Vth`, `SS`, `Ion`, `Ioff`, `BV`, `Ron`,
+  `Ilast`, converged points, time), `mc.json` the statistics (`n`, `mean`, `sd` - the sample
+  σ -, `min`, `max`; currents also `lmean`, `lsd` in decades), `mc.png` the histograms. Up to 36
+  seeds run as a comparison grid, `mc_grid.json` (`kind: "mc"`): Analysis → Compare devices
+  opens it with its results, Show → Spread over seeds. A device with nothing random is refused.
+  16 seeds give σ to about ±18 %.
+- Defects: `shape` `cone` (`a` base diameter, `b` height along `axis` - negative: the tip towards
+  −axis -, `c` tip diameter) and `ellipsoid` (`a`, `b`, `c` diameters); presets `Epitaxial spike
+  (n+ substrate into the epi)`, `Doping spike (p+)`, `Diffusion pipe (emitter dopant down a
+  dislocation)` (doped shapes: their doping in place of the host's, `density` cm⁻³), `Seam
+  (merged growth fronts)`, `Keyhole void (trench fill)`.
+- Templates `Variability: 45nm NMOS, TiN gate grains` (16 seeds: V_th 0.326 V, σ 25 mV),
+  `Variability: 45nm NMOS, random dopants + rough edges` (σ 18 mV), `Grains: poly-Si resistor
+  (grain-boundary barriers)` (3.7 MΩ at 50 mV against 22 kΩ single-crystal), `Grains: Schottky
+  diode on a patchy metal` (J0 ×200, ideality 1.61) and `Process defects: p+n diode with an
+  epitaxial spike` (BV 36.0 V against 51.9 V without the spike, with a `snapback` line).
+- An I-V summary no longer finds an Esaki peak in currents below the resolution floor, nor a
+  diode ideality on an avalanche knee (both came from noise or the reverse branch).
 
 ## For developers
 

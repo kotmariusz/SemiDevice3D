@@ -102,6 +102,7 @@ static inline int omp_in_parallel(void){ return 0; }   /* single-threaded build 
 #define HPLANCK 6.62607015e-34
 
 #define NM_MAX  16
+#define NB_MAX  16384    /* 0.3.4: material copies at the nodes' own temperatures (thermal bins) */
 #define NC_MAX  32
 /* Carrier exponent clamp: n,p in [1e-100, 1e65] m^-3. The floor is far below
    any physically relevant density (ni of AlGaN is ~1e-8 m^-3) and keeps every
@@ -291,7 +292,7 @@ typedef struct {
     unsigned char *kind;          /* K_SEMI / K_INS / K_METAL                  */
     int           *con_mask;      /* Dirichlet terminal id+1 (ohmic/Schottky/metal) */
     int           *gate_mask;     /* Robin gate id+1 (face gate on semiconductor) */
-    Mat    mats[NM_MAX]; int n_mats;
+    Mat    mats[NM_MAX+NB_MAX]; int n_mats;   /* (copies at other temperatures from NM_MAX on: tb_apply) */
     double *Nd,*Na,*Nf,*eps;      /* Nf: fixed charge density (m^-3, signed)  */
     double *bgn;                  /* band-gap narrowing, half gap / VT         */
     /* quantum confinement: ln of the MLDA density factor (<= 0), electrons /
@@ -467,9 +468,26 @@ typedef struct {
        tensor meshes only) */
     double *stn, *stp;
     float  *smu;
+    /* 0.3.4 electro-thermal (thermal bins, tb_apply): tb_on - the nodes carry
+       their own lattice temperature, mat_idx then points at a copy of the
+       node's material at that temperature (mats[NM_MAX ...], n_tb made) and
+       mat_base holds the material it has at the device's temperature; bgn0,
+       stn0, stp0: the base values of the node data held in units of V_T */
+    int    tb_on, n_tb;
+    int   *mat_base;
+    double *bgn0, *stn0, *stp0;
 } Dev;
 
 static Dev gdev;
+
+/* 0.3.4: a work-function shift per node (V) - the grains of a polycrystalline
+   gate or contact metal, each with its own work function: g_dwf[k] = the
+   grain's work function - the contact's phi_m (NULL: none; api3_set_dwf) */
+static double *g_dwf = NULL; static size_t g_dwfN = 0;
+static inline double con_pm(const Dev *d, const Con *cn, size_t k){
+    double pm = cn->phi_m>0. ? cn->phi_m : d->Cref;
+    return (g_dwf && k<g_dwfN) ? pm+g_dwf[k] : pm;
+}
 
 /* Shockley-Read-Hall statistics of the trap entries of node k at densities
    n, p: recombination R (m^-3 s^-1) with dR/dn, dR/dp, and the trapped
@@ -993,6 +1011,37 @@ static inline double pK(const Dev *d, size_t k, double psi, double qp){
    D = dpsi/VT + d(ln Nc_eff), holes D = dpsi/VT - d(ln Nv_eff) */
 static inline double dlnc(const Dev *d, size_t a, size_t b){ return lncK(d,b)-lncK(d,a); }
 static inline double dlnv(const Dev *d, size_t a, size_t b){ return lnvK(d,b)-lnvK(d,a); }
+/* 0.3.4 electro-thermal: an edge whose nodes hold different temperatures
+   (thermal bins, tb_apply).  Each node keeps n = N_c exp(-(E_c - E_Fn)/kT)
+   at its own T; the SG flux takes the edge's mean inverse thermal voltage
+   u_e = (1/V_T,a + 1/V_T,b)/2 (tb_VTe = 1/u_e) and the driving force
+       D_n = (psi_b - psi_a) u_e + d ln N_c,eff + du (psi - phi_n)_e,
+       D_p = (psi_b - psi_a) u_e - d ln N_v,eff + du (psi - phi_p)_e,
+   du = 1/V_T,b - 1/V_T,a and (psi - phi)_e the mean of the two nodes (from
+   their densities): no current wherever the quasi-Fermi potential is flat,
+   whatever the temperatures - the current is -q mu n grad phi_n, the one the
+   Joule heat I d(phi_n) of the heat equation assumes (no thermopower: the
+   Seebeck, Peltier and Thomson terms are left out).  The du term comes from
+   the present iterate (lagged; it is ~ dT/T of the edge).  At one
+   temperature both are the isothermal (psi_b - psi_a)/V_T +- d ln N_eff. */
+static inline double tb_VTe(const Dev *d, size_t a, size_t b){
+    return 2./(1./MK(d,a)->VT+1./MK(d,b)->VT);
+}
+static inline double tb_xd(const Dev *d, size_t a, size_t b, int hole){
+    const Mat *ma=MK(d,a), *mb=MK(d,b);
+    double du=1./mb->VT-1./ma->VT; if(du==0.) return 0.;
+    double sa, sb;                     /* psi - phi of the two nodes (Boltzmann) */
+    if(hole){ sa=-ma->VT*(log(fmax(d->p[a],1e-300))-lnvK(d,a)); sb=-mb->VT*(log(fmax(d->p[b],1e-300))-lnvK(d,b)); }
+    else    { sa= ma->VT*(log(fmax(d->n[a],1e-300))-lncK(d,a)); sb= mb->VT*(log(fmax(d->n[b],1e-300))-lncK(d,b)); }
+    return 0.5*du*(sa+sb);
+}
+/* the material index a node has at the device's own temperature (the heat
+   equation's per-material data) */
+static inline int MB(const Dev *d, size_t k){ return d->mat_base ? d->mat_base[k] : d->mat_idx[k]; }
+static void tb_drop(Dev *d);
+static int  tb_reapply(Dev *d);
+static double *g_thT = NULL;        /* the temperature map in the models (K), g_thN nodes; g_th_ok: valid */
+static size_t g_thN = 0; static int g_th_ok = 0;
 /* Incomplete ionisation: the ionised donor and acceptor densities of node k
    at carrier densities n, p (m^-3), and their derivatives with respect to
    psi at fixed quasi-Fermi potentials (dn/dpsi = n/VT, dp/dpsi = -p/VT):
@@ -1319,6 +1368,8 @@ static void free_dev(Dev *d){
     free(d->fdd); d->fdd=NULL;
     for(int q=0;q<6;q++){ free(d->fmu[q]); d->fmu[q]=NULL; }
     free(d->stn); free(d->stp); free(d->smu); d->stn=d->stp=NULL; d->smu=NULL;
+    free(d->mat_base); free(d->bgn0); free(d->stn0); free(d->stp0);
+    d->mat_base=NULL; d->bgn0=d->stn0=d->stp0=NULL; d->tb_on=0; d->n_tb=0;
     d->xs=d->ys=d->zs=d->Lx=d->Ly=d->Lz=NULL;
     d->mat_idx=d->con_mask=d->gate_mask=NULL; d->kind=NULL;
     d->rob_k=NULL; d->rob_A=NULL; d->rob_c=NULL; d->n_rob=0;
@@ -2026,6 +2077,8 @@ static void coul_update(Dev *d, const double *qn_, const double *qp_){
 static int prepare(Dev *d){
     if(!d->allocated||d->n_mats<1) return 0;
     size_t N=NN(d);
+    const int tbk=d->tb_on;               /* (a temperature map in the models: off for the rebuild, back after) */
+    if(d->mat_base) tb_drop(d);
     mat_prepare(d);
     if(!(d->models&4096) || !fd_init()){ memset(d->fdn,0,N*sizeof(double)); memset(d->fdp,0,N*sizeof(double)); }
     for(size_t k=0;k<N;k++){
@@ -2160,6 +2213,7 @@ static int prepare(Dev *d){
     if(!coul_build(d)) return 0;
     if(!ion_build(d)) return 0;
     d->dirty=0;
+    if(tbk) tb_reapply(d);
     return 1;
 }
 
@@ -2214,12 +2268,12 @@ static void apply_bc(Dev *d, const double *Vapp){
         int c=d->con_mask[k]; if(!c) continue;
         const Con *cn=&d->cons[c-1]; double V=Vapp[c-1];
         if(d->kind[k]==K_METAL){
-            double pm = cn->phi_m>0. ? cn->phi_m : d->Cref;
+            double pm = con_pm(d,cn,k);
             d->phi[k]=V+d->Cref-pm; d->phi_n[k]=d->phi_p[k]=V; d->n[k]=d->p[k]=0.;
             continue;
         }
         if(cn->bc==1){
-            double pm = cn->phi_m>0. ? cn->phi_m : d->Cref;
+            double pm = con_pm(d,cn,k);
             d->phi[k]=V+d->Cref-pm;
             if(cn->te && d->have_solution){          /* carriers are unknowns: keep them */
                 d->n[k]=nK(d,k,d->phi[k],d->phi_n[k]); d->p[k]=pK(d,k,d->phi[k],d->phi_p[k]);
@@ -3253,7 +3307,7 @@ static double poisson_eval(Dev *d, const double *phi, const double *Vapp,
     for(int r=0;r<d->n_rob;r++){
         size_t k=d->rob_k[r]; int c=d->rob_c[r]; const Con *cn=&d->cons[c];
         double Cox=EPS_OX/(cn->tox>0.?cn->tox:10e-9);
-        double pm = cn->phi_m>0. ? cn->phi_m : d->Cref;
+        double pm = con_pm(d,cn,k);
         double VG = Vapp[c]+d->Cref-pm, dq;
         double qg = cn->npoly>0. ? rob_q(cn,Cox,VG-phi[k],MK(d,k)->VT,&dq,NULL) : Cox*(VG-phi[k]);
         if(!(cn->npoly>0.)) dq=Cox;
@@ -3335,8 +3389,10 @@ static inline int face_axis(const Dev *d, size_t ka, size_t kb){
 static inline void face_flux(const Dev *d, size_t ka, size_t kb, double h, double ar,
                              double *Jn, double *Jp, double *Sn, double *Sp){
     const Mat *ma=&d->mats[d->mat_idx[ka]], *mb=&d->mats[d->mat_idx[kb]];
-    double VT=ma->VT, dps=(d->phi[kb]-d->phi[ka])/VT; (void)mb;
-    double Dn=dps+dlnc(d,ka,kb), Dp=dps-dlnv(d,ka,kb);
+    double VT=ma->VT, xn=0., xp=0.;
+    if(d->tb_on && mb!=ma){ VT=tb_VTe(d,ka,kb); xn=tb_xd(d,ka,kb,0); xp=tb_xd(d,ka,kb,1); }   /* (0.3.4: two temperatures) */
+    double dps=(d->phi[kb]-d->phi[ka])/VT;
+    double Dn=dps+dlnc(d,ka,kb)+xn, Dp=dps-dlnv(d,ka,kb)+xp;
     int ax=face_axis(d,ka,kb); size_t kl= ka<kb ? ka : kb;
     double gn=Q*ar*(double)d->fmu[ax][kl]*VT/h;
     double gp=Q*ar*(double)d->fmu[3+ax][kl]*VT/h;
@@ -3697,9 +3753,11 @@ static void cont_assemble(Dev *d, int hole){
         for(int dir=0;dir<6;dir++){
             size_t kb; double h,ar; off[dir]=0.;
             if(!nbr(d,i,j,l,dir,&kb,&h,&ar) || d->kind[kb]!=K_SEMI) continue;
-            double D=(d->phi[kb]-d->phi[k])/VT + (hole ? -dlnv(d,k,kb) : dlnc(d,k,kb));
+            double VTe=VT, xd=0.;
+            if(d->tb_on && MK(d,kb)!=ma){ VTe=tb_VTe(d,k,kb); xd=tb_xd(d,k,kb,hole); }
+            double D=(d->phi[kb]-d->phi[k])/VTe + (hole ? -dlnv(d,k,kb) : dlnc(d,k,kb)) + xd;
             size_t kl= k<kb ? k : kb;
-            double g=ar*(double)d->fmu[(hole?3:0)+dir/2][kl]*VT/h;
+            double g=ar*(double)d->fmu[(hole?3:0)+dir/2][kl]*VTe/h;
             double self = hole ? g*B(D)  : g*B(-D);
             double nb   = hole ? g*B(-D) : g*B(D);
             dg+=self;
@@ -3807,9 +3865,11 @@ static int float_fix(Dev *d, int hole){
             for(int dir=0;dir<6;dir++){
                 size_t kb; double h,ar;
                 if(!nbr(d,i,j,l,dir,&kb,&h,&ar) || d->kind[kb]!=K_SEMI || lab[kb]==blk) continue;
-                double D=(d->phi[kb]-d->phi[k])/VT + (hole ? -dlnv(d,k,kb) : dlnc(d,k,kb));
+                double VTe=VT, xd=0.;
+                if(d->tb_on && MK(d,kb)!=ma){ VTe=tb_VTe(d,k,kb); xd=tb_xd(d,k,kb,hole); }
+                double D=(d->phi[kb]-d->phi[k])/VTe + (hole ? -dlnv(d,k,kb) : dlnc(d,k,kb)) + xd;
                 size_t kl= k<kb ? k : kb;
-                double g=ar*(double)d->fmu[(hole?3:0)+dir/2][kl]*VT/h;
+                double g=ar*(double)d->fmu[(hole?3:0)+dir/2][kl]*VTe/h;
                 double self = hole ? g*B(D) : g*B(-D), nb = hole ? g*B(-D) : g*B(D);
                 double cb = d->con_mask[kb] ? (hole?d->p[kb]:d->n[kb]) : s[kb]*u[kb];
                 Aout+=self*s[k]*u[k]; Bin+=nb*cb;
@@ -3945,10 +4005,10 @@ static void tun_path(Dev *d, int p, const double *Va){
     const Mat *ms=MK(d,k); double VT=ms->VT, A=d->tp_A[p];
     double dps=0.; const Con *cg=&d->cons[c];
     if(cg->npoly>0. && cg->bc==2 && cg->face<6 && d->kind[k]==K_SEMI){
-        double pm=cg->phi_m>0.?cg->phi_m:d->Cref, dq;
+        double pm=con_pm(d,cg,k), dq;
         (void)rob_q(cg,EPS_OX/(cg->tox>0.?cg->tox:10e-9),(Va[c]+d->Cref-pm)-d->phi[k],VT,&dq,&dps);
     }
-    TPath P; tun_stack(d,&P,d->tp_nl[p],d->tp_m+p*TUN_MAXL,d->tp_t+p*TUN_MAXL,d->phi[k],Va[c],d->cons[c].phi_m,dps);
+    TPath P; tun_stack(d,&P,d->tp_nl[p],d->tp_m+p*TUN_MAXL,d->tp_t+p*TUN_MAXL,d->phi[k],Va[c],con_pm(d,cg,k),dps);
     int q0=d->tp_c0[p], nq=d->tp_cn[p];
     double Fs=P.D/(ms->eps_r*EPS0);                  /* surface field, + = pushes electrons to the wall */
     double neff[2], wsum[2];
@@ -5500,8 +5560,9 @@ static double ii_node_d(const Dev *d, int i, int j, int l, double *dG){
             if(!nbr(d,i,j,l,dir,&kb,&h,&ar) || d->kind[kb]!=K_SEMI) continue;
             const size_t ka_ = side ? k : kb, kb_ = side ? kb : k;      /* (the face as ii_update takes it) */
             const int sa = side ? 0 : 1+dir, sb = side ? 1+dir : 0;
-            const double VT=MK(d,ka_)->VT, dps=(d->phi[kb_]-d->phi[ka_])/VT;
-            const double Dn=dps+dlnc(d,ka_,kb_), Dp=dps-dlnv(d,ka_,kb_);
+            const int tbe=d->tb_on && MK(d,ka_)!=MK(d,kb_);
+            const double VT=tbe ? tb_VTe(d,ka_,kb_) : MK(d,ka_)->VT, dps=(d->phi[kb_]-d->phi[ka_])/VT;
+            const double Dn=dps+dlnc(d,ka_,kb_)+(tbe?tb_xd(d,ka_,kb_,0):0.), Dp=dps-dlnv(d,ka_,kb_)+(tbe?tb_xd(d,ka_,kb_,1):0.);
             const size_t kl= ka_<kb_ ? ka_ : kb_;
             const double gn=Q*(double)d->fmu[ax][kl]*VT/h, gp=Q*(double)d->fmu[3+ax][kl]*VT/h;
             const double na=d->n[ka_], nb=d->n[kb_], pa=d->p[ka_], pb=d->p[kb_];
@@ -5950,10 +6011,11 @@ static double Emax_g(Dev *d){
 }
 
 /* ======================================================= public API */
-static void mark_changed(Dev *d){ d->dirty=1; d->have_solution=0; }
+static void mark_changed(Dev *d){ d->dirty=1; d->have_solution=0; if(d->mat_base) tb_drop(d); g_th_ok=0; }
 
 void api3_init(void){
     free_dev(&gdev);
+    free(g_dwf); g_dwf=NULL; g_dwfN=0;
     gdev.n_mats=0; gdev.n_cons=0; gdev.Nx=gdev.Ny=gdev.Nz=0;
     gdev.gopt_on=0; gdev.gopt_s=1.; gdev.gopt_sum=0.;
     gdev.converged=0; gdev.conv_iter=0; gdev.conv_res=0.;
@@ -6276,6 +6338,19 @@ void api3_set_node_data(const int *mat,const double *Nd,const double *Na,const d
         d->Nd[k]= ins ? 0. : Nd[k]; d->Na[k]= ins ? 0. : Na[k]; d->Nf[k]= Nf ? Nf[k] : 0.;
     }
     mark_changed(d);
+}
+/* 0.3.4: work-function shifts (V) of the nodes of grained contact metals - n
+   nodes and their shifts; n = 0 clears them.  Returns the nodes set (-1: no
+   memory).  api3_init clears them too. */
+int api3_set_dwf(int n, const int *nodes, const double *dv){
+    Dev *d=&gdev; size_t N=NN(d);
+    if(n<=0 || !nodes || !dv || N==0){ free(g_dwf); g_dwf=NULL; g_dwfN=0; mark_changed(d); return 0; }
+    if(!g_dwf || g_dwfN!=N){ free(g_dwf); g_dwf=calloc(N,sizeof(double)); g_dwfN = g_dwf ? N : 0; }
+    if(!g_dwf) return -1;
+    memset(g_dwf,0,N*sizeof(double));
+    int m=0;
+    for(int q=0;q<n;q++) if(nodes[q]>=0 && (size_t)nodes[q]<N && isfinite(dv[q])){ g_dwf[nodes[q]]=dv[q]; m++; }
+    mark_changed(d); return m;
 }
 /* nodes of contact cid on a graph device; areas = boundary face area of each
    node for a face contact (m^2), ignored for a box contact */
@@ -6750,7 +6825,7 @@ int api3_terminal_charges(int nt, double *Qt){
     for(int r=0;r<d->n_rob;r++){              /* face gates: D through the oxide */
         size_t k=d->rob_k[r]; int c=d->rob_c[r]; const Con *cn=&d->cons[c];
         double Cox=EPS_OX/(cn->tox>0.?cn->tox:10e-9);
-        double pm = cn->phi_m>0. ? cn->phi_m : d->Cref;
+        double pm = con_pm(d,cn,k);
         double f=d->rob_A[r]*Cox*(d->phi[k]-(cn->V+d->Cref-pm));   /* out of the semiconductor */
         if(cn->npoly>0.){ double dq; f=-d->rob_A[r]*rob_q(cn,Cox,(cn->V+d->Cref-pm)-d->phi[k],MK(d,k)->VT,&dq,NULL); }
         int t=g_qown[k], tg=(c>=0 && c<NC_MAX)? g_qct[c] : -1;
@@ -6809,7 +6884,7 @@ static void contact_charges(Dev *d, double *Qc, double *Cab){
         size_t k=d->rob_k[r]; int c=d->rob_c[r]; if(c<0 || c>=nc) continue;
         const Con *cn=&d->cons[c];
         double Cox=EPS_OX/(cn->tox>0.?cn->tox:10e-9);
-        double pm = cn->phi_m>0. ? cn->phi_m : d->Cref;
+        double pm = con_pm(d,cn,k);
         if(cn->npoly>0.){
             double dq, qg=rob_q(cn,Cox,(cn->V+d->Cref-pm)-d->phi[k],MK(d,k)->VT,&dq,NULL);
             Qc[c]+=d->rob_A[r]*qg; Cab[c]+=d->rob_A[r]*dq;
@@ -7742,14 +7817,16 @@ static void nw_assemble_p(Dev *d, const double *Va, int np, const unsigned *pm, 
             size_t kb; double h,ar;
             if(!nbr(d,i,j,l,dir,&kb,&h,&ar) || d->kind[kb]!=K_SEMI) continue;
             size_t kl= k<kb ? k : kb;
-            double dps=(d->phi[kb]-d->phi[k])/VT;
-            double Dn=dps+dlnc(d,k,kb), Dp=dps-dlnv(d,k,kb);
-            double gn=ar*(double)d->fmu[dir/2][kl]*VT/h, gp=ar*(double)d->fmu[3+dir/2][kl]*VT/h;
+            double VTe=VT, xn=0., xp=0.;                    /* (0.3.4: an edge between two temperatures) */
+            if(d->tb_on && MK(d,kb)!=MK(d,k)){ VTe=tb_VTe(d,k,kb); xn=tb_xd(d,k,kb,0); xp=tb_xd(d,k,kb,1); }
+            double dps=(d->phi[kb]-d->phi[k])/VTe;
+            double Dn=dps+dlnc(d,k,kb)+xn, Dp=dps-dlnv(d,k,kb)+xp;
+            double gn=ar*(double)d->fmu[dir/2][kl]*VTe/h, gp=ar*(double)d->fmu[3+dir/2][kl]*VTe/h;
             double Bmn=B(-Dn), Bpn=B(Dn), Bmp=B(-Dp), Bpp=B(Dp), nb_=d->n[kb], pb=d->p[kb];
             fn+=gn*(Bmn*n-Bpn*nb_); fp+=gp*(Bpp*p-Bmp*pb);
-            double sn=gn*(-dB(-Dn)*n-dB(Dn)*nb_)/VT;       /* d(flux)/d psi_b; d/d psi_k = -that */
-            double sp=gp*( dB(Dp)*p+dB(-Dp)*pb)/VT;
-            const double an=sn*VT, ap=sp*VT;                /* d(flux)/dD (Fermi-Dirac below) */
+            double sn=gn*(-dB(-Dn)*n-dB(Dn)*nb_)/VTe;      /* d(flux)/d psi_b; d/d psi_k = -that */
+            double sp=gp*( dB(Dp)*p+dB(-Dp)*pb)/VTe;
+            const double an=sn*VTe, ap=sp*VTe;              /* d(flux)/dD (Fermi-Dirac below) */
             /* velocity saturation: the edge mobility's dependence on the
                iterate (otherwise lagged - a saturated channel then converges
                only linearly, ~0.75 per iteration in a GaN HEMT) */
@@ -7757,7 +7834,7 @@ static void nw_assemble_p(Dev *d, const double *Va, int np, const unsigned *pm, 
                 const int ax=dir/2; const double sg = kb>k ? 1. : -1.;   /* +1: kb is the edge's upper node */
                 double mqn=dmu[(4*ax)*N+kl], msn=dmu[(4*ax+1)*N+kl], mqp=dmu[(4*ax+2)*N+kl], msp=dmu[(4*ax+3)*N+kl];
                 if(mqn!=0. || msn!=0. || mqp!=0. || msp!=0.){
-                    double c0=ar*VT/h, Pn=c0*(Bmn*n-Bpn*nb_), Pp=c0*(Bpp*p-Bmp*pb), VTb=MK(d,kb)->VT;
+                    double c0=ar*VTe/h, Pn=c0*(Bmn*n-Bpn*nb_), Pp=c0*(Bpp*p-Bmp*pb), VTb=MK(d,kb)->VT;
                     double an=sg*(mqn+msn), ap=sg*(mqp+msp);
                     sn+=Pn*an; sp+=Pp*ap;                    /* (the psi_b column, -it the psi_k one) */
                     /* (d phi_n / dn = -V_T (1/n - d ln gamma_n/dn): Fermi-Dirac's factor) */
@@ -7771,6 +7848,12 @@ static void nw_assemble_p(Dev *d, const double *Va, int np, const unsigned *pm, 
             if(d->fdd){                                     /* Fermi-Dirac: D depends on the densities */
                 JB(k,0,1,1)-=an*d->fdd[2*k]; JB(k,0,2,2)+=ap*d->fdd[2*k+1];
                 if(!car_fix(d,kb)){ JB(k,1+dir,1,1)+=an*d->fdd[2*kb]; JB(k,1+dir,2,2)-=ap*d->fdd[2*kb+1]; }
+            }
+            if(xn!=0. || xp!=0.){                           /* (0.3.4) the du term of two temperatures: through
+                                                               the densities (lagged it cost ~7 iterations a step) */
+                const double VTb=MK(d,kb)->VT, hu=0.5*(1./VTb-1./VT);
+                JB(k,0,1,1)+=an*hu*VT/n; JB(k,0,2,2)-=ap*hu*VT/p;
+                if(!car_fix(d,kb)){ JB(k,1+dir,1,1)+=an*hu*VTb/nb_; JB(k,1+dir,2,2)-=ap*hu*VTb/pb; }
             }
             JB(k,0,1,1)+=gn*Bmn; JB(k,0,2,2)+=gp*Bpp;
             JB(k,0,1,0)-=sn;     JB(k,0,2,0)-=sp;
@@ -7820,7 +7903,7 @@ static void nw_assemble_p(Dev *d, const double *Va, int np, const unsigned *pm, 
     for(int r=0;r<d->n_rob;r++){
         size_t k=d->rob_k[r]; int c=d->rob_c[r]; const Con *cn=&d->cons[c];
         double Cox=EPS_OX/(cn->tox>0.?cn->tox:10e-9), A=d->rob_A[r];
-        double pm = cn->phi_m>0. ? cn->phi_m : d->Cref, VG=Va[c]+d->Cref-pm;
+        double pm = con_pm(d,cn,k), VG=Va[c]+d->Cref-pm;
         double Ce=Cox, qg;
         if(cn->npoly>0.) qg=rob_q(cn,Cox,VG-d->phi[k],MK(d,k)->VT,&Ce,NULL); else qg=Cox*(VG-d->phi[k]);
         F[3*k]-=A*(qg+cn->qox); JB(k,0,0,0)+=A*Ce;
@@ -7846,9 +7929,10 @@ static void nw_assemble_p(Dev *d, const double *Va, int np, const unsigned *pm, 
             if(!bfix) cv[3*kb]-=cf*a0*idt;
             if(bj!=jk){ G[jk*np+jk]+=cf*a0*idt; if(bj>=0) G[jk*np+bj]-=cf*a0*idt; }
             if(d->kind[k]!=K_SEMI || d->kind[kb]!=K_SEMI || cn->te) continue;
-            const Mat *ma=MK(d,k); double VT=ma->VT;
+            const Mat *ma=MK(d,k); double VT=ma->VT, xn=0., xp=0.;
+            if(d->tb_on && MK(d,kb)!=ma){ VT=tb_VTe(d,k,kb); xn=tb_xd(d,k,kb,0); xp=tb_xd(d,k,kb,1); }
             size_t kl= k<kb ? k : kb;
-            double dps=(d->phi[kb]-d->phi[k])/VT, Dn=dps+dlnc(d,k,kb), Dp=dps-dlnv(d,k,kb);
+            double dps=(d->phi[kb]-d->phi[k])/VT, Dn=dps+dlnc(d,k,kb)+xn, Dp=dps-dlnv(d,k,kb)+xp;
             double gn=Q*ar*(double)d->fmu[dir/2][kl]*VT/h, gp=Q*ar*(double)d->fmu[3+dir/2][kl]*VT/h;
             double nk=d->n[k], pk=d->p[k], nb_=d->n[kb], pb=d->p[kb];
             double sD=(gn*(nb_*dB(Dn)+nk*dB(-Dn))+gp*(pk*dB(Dp)+pb*dB(-Dp)))/VT;   /* dI/d psi_b */
@@ -7859,6 +7943,11 @@ static void nw_assemble_p(Dev *d, const double *Va, int np, const unsigned *pm, 
                 if(d->fdd){                                 /* Fermi-Dirac: through D */
                     cv[3*kb+1]+=gn*(nb_*dB(Dn)+nk*dB(-Dn))*d->fdd[2*kb];
                     cv[3*kb+2]-=gp*(pk*dB(Dp)+pb*dB(-Dp))*d->fdd[2*kb+1];
+                }
+                if(xn!=0. || xp!=0.){                       /* (0.3.4) two temperatures: through D */
+                    const double VTb=MK(d,kb)->VT, hu=0.5*(1./VTb-1./ma->VT);
+                    cv[3*kb+1]+=gn*(nb_*dB(Dn)+nk*dB(-Dn))*hu*VTb/nb_;
+                    cv[3*kb+2]-=gp*(pk*dB(Dp)+pb*dB(-Dp))*hu*VTb/pb;
                 }
             }
         }
@@ -8182,7 +8271,10 @@ static int nw_solve_p(Dev *d, double *Va, int np, const unsigned *pm, const doub
                (a saturated channel; elsewhere the lagged iteration converges
                fast enough and is the more robust one) */
             double th = it>1 && errp>0. ? err/errp : 0.;
-            if(!full && g_nw.dc && lam>=1. && lamp>=1. && err<NW_DMU_TOL && th>0.4) full=1;
+            /* (DC; and the time levels of the heat in time, 0.3.4: each new
+               temperature map starts a level further off, ~8 lagged
+               iterations a level instead of ~2) */
+            if(!full && (g_nw.dc || d->tb_on) && lam>=1. && lamp>=1. && err<NW_DMU_TOL && th>0.4) full=1;
             else if(full && lam<0.25) full=0;
         }
         lamp=lam;
@@ -8229,8 +8321,16 @@ static int nw_solve_p(Dev *d, double *Va, int np, const unsigned *pm, const doub
             conv=1; break;
         }
         /* round-off floor: the update has stopped shrinking (the scaled system
-           resolves ~1e-9 V); accept within 100 tol once it stalls twice */
-        flat = (lam>=1. && err<fmax(100.*fmin(tol,gummel_tol(d)),1e-8) && err>0.25*errp && icv) ? flat+1 : 0;
+           resolves ~1e-9 V); accept within 100 tol once it stalls twice - with
+           fresh factors only: steps with reused factors can stall far from the
+           solution (0.3.4: a MOS capacitor in weak inversion had its inversion
+           electrons stuck 100x low, the residual at 1e-5, the updates at 1e-9),
+           so a stall there takes a fresh Newton step first */
+        {
+            int fl = lam>=1. && err<fmax(100.*fmin(tol,gummel_tol(d)),1e-8) && err>0.25*errp && icv;
+            if(fl && !fresh){ refac=1; flat=0; }
+            else flat = fl ? flat+1 : 0;
+        }
         if(flat>=2){ conv=1; if(d->verbose) fprintf(stderr,"semisim: Newton accepted at the round-off floor (%.2e)\n",err); break; }
     }
     nw_qf(d);
@@ -8287,6 +8387,30 @@ static int state_finite(const Dev *d){
         ok = ok && fabs(d->phi[k])<=1e300 && fabs(d->phi_n[k])<=1e300 && fabs(d->phi_p[k])<=1e300;
     return ok;
 }
+/* 0.3.4: the maximum principle of clamp_qf holds for this steady state -
+   no external generation (light, impact ionisation, band-to-band
+   tunnelling) and one temperature (no thermal map, every material at the
+   same T: a temperature gradient drives thermoelectric currents) */
+static int qf_bounded(const Dev *d){
+    if(d->tr_on || d->tb_on || (d->models&(256|1024|8192))) return 0;
+    if(d->gopt_on && d->gopt_s>0.) return 0;
+    for(int m=1;m<d->n_mats;m++) if(fabs(d->mats[m].VT-d->mats[0].VT)>1e-12*d->mats[0].VT) return 0;
+    return 1;
+}
+/* how far (V) a quasi-Fermi level lies outside the terminals' span, over the
+   nodes where its carrier counts (1e-12 of the local doping and densities:
+   the minority carriers of a wide-gap bulk are round-off) */
+static double qf_excess(const Dev *d){
+    size_t N=NN(d); double lo=d->vlo, hi=d->vhi, e=0.;
+    for(size_t k=0;k<N;k++){
+        if(d->kind[k]!=K_SEMI || car_fix(d,k)) continue;
+        double S=1e-12*(d->n[k]+d->p[k]+fabs(d->Nd[k]-d->Na[k]));
+        if(d->n[k]>S){ double a=fmax(d->phi_n[k]-hi,lo-d->phi_n[k]); if(a>e) e=a; }
+        if(d->p[k]>S){ double a=fmax(d->phi_p[k]-hi,lo-d->phi_p[k]); if(a>e) e=a; }
+    }
+    return e;
+}
+static double QF_XTOL = 1e-6;      /* (V) the excess that a converged Newton state may keep */
 static int dc_step(Dev *d, const double *Va, int maxg, double gtol, int last, int retry, int *its, double *res){
     int tried=0, failed=0;
     d->dc_used=2; d->dc_nwits=0;
@@ -8298,6 +8422,35 @@ static int dc_step(Dev *d, const double *Va, int maxg, double gtol, int last, in
         int itn=0; double rn=0.;
         int nok=dc_newton(d,Va,last,&itn,&rn);
         if(nok && !state_finite(d)){ nok=0; if(d->verbose) fprintf(stderr,"semisim: Newton: NaN in the state\n"); }
+        /* 0.3.4: a state with a quasi-Fermi level outside the terminals'
+           span holds round-off in a nearly singular block, where the
+           update norm and the scaled residual cannot see it: the
+           inversion layer of a MOS capacitor, fed only by thermal
+           generation, ended 0.18 V (a factor 1000 in density) off its
+           equilibrium on one build and right on another.  Clamped to the
+           span, Poisson solved again with the levels held, then Newton;
+           a failure keeps the first state, as before. */
+        if(nok && qf_bounded(d)){
+            double *keep=NULL;
+            for(int r=0;r<3;r++){
+                double v=qf_excess(d);
+                if(!(v>QF_XTOL)) break;
+                if(!keep){ keep=(double*)malloc(3*NN(d)*sizeof(double)); if(!keep) break; nw_keep(d,keep); }
+                if(d->verbose) fprintf(stderr,"semisim: Newton: a quasi-Fermi level %.2e V outside the terminals' span - clamped, solved again\n",v);
+                clamp_qf(d); rebuild_np(d);
+                poisson_newton(d,Va,newton_tol(d,Va),100);
+                rebuild_np(d); upd_mob(d);
+                int it2=0; double r2=0.;
+                int ok2=dc_newton(d,Va,last,&it2,&r2);
+                if(ok2 && !state_finite(d)) ok2=0;
+                itn+=it2;
+                if(!ok2){ nw_back(d,keep); upd_mob(d);
+                          if(d->verbose) fprintf(stderr,"semisim: Newton: the clamped state did not solve - the first one kept\n");
+                          break; }
+                rn=r2;
+            }
+            free(keep);
+        }
         if(nok){ d->dc_used=1; d->nw_fails=0; *its=itn; *res=rn; d->ii_err=0.; return 1; }
         if(d->verbose) fprintf(stderr,"semisim: Newton step failed (%d its)%s\n",itn,retry&&NW_DC==0?" - the Gummel loop":"");
         nw_back(d,g_nw.bk);
@@ -9110,7 +9263,7 @@ int api3_ac(int np, const int *pmask, int nf, const double *f, double *Y, double
             for(int r=0;r<d->n_rob;r++){                  /* face gates: Q -= A C_ox (psi_k - V_G') */
                 size_t k=d->rob_k[r]; int c=d->rob_c[r], jk=pc[c+1]; if(jk<0) continue;
                 const Con *cn=&d->cons[c]; double Cox=EPS_OX/(cn->tox>0.?cn->tox:10e-9), A=d->rob_A[r];
-                if(cn->npoly>0.){ double pm=cn->phi_m>0.?cn->phi_m:d->Cref;
+                if(cn->npoly>0.){ double pm=con_pm(d,cn,k);
                     (void)rob_q(cn,Cox,(cn->V+d->Cref-pm)-d->phi[k],MK(d,k)->VT,&Cox,NULL); }
                 g_ac.qv[(size_t)jk*nu+3*k]-=A*Cox; g_ac.Gq[jk*np+jk]+=A*Cox;
             }
@@ -9641,7 +9794,7 @@ double api3_ins_field_max(double *pos){
     for(int r=0;r<d->n_rob;r++){
         size_t k=d->rob_k[r]; const Con *cn=&d->cons[d->rob_c[r]];
         double tox = cn->tox>0. ? cn->tox : 10e-9;
-        double pm = cn->phi_m>0. ? cn->phi_m : d->Cref;
+        double pm = con_pm(d,cn,k);
         double F=fabs(d->phi[k]-(cn->V+d->Cref-pm))/tox;
         if(cn->npoly>0.){ double dq, Cox=EPS_OX/tox;
             F=fabs(rob_q(cn,Cox,(cn->V+d->Cref-pm)-d->phi[k],MK(d,k)->VT,&dq,NULL))/EPS_OX; }
@@ -9668,6 +9821,137 @@ double api3_get_mun(int k){ return node_val(&gdev,10,(size_t)k); }
 double api3_get_mup(int k){ return node_val(&gdev,11,(size_t)k); }
 double api3_get_R(int k)  { return node_val(&gdev,12,(size_t)k); }
 
+/* ================================================ thermal bins (0.3.4)
+   The lattice temperature inside the models.  Every semiconductor node of
+   an electro-thermal run takes a copy of its material evaluated at its own
+   temperature, rounded to TB_DT about the device's temperature, so that
+   every temperature law of the material follows the local temperature: the
+   band gap, the densities of states and n_i, the low-field mobility's
+   lattice and doping terms, the saturation velocity, the impact
+   ionisation's phonon factor, band-to-band tunnelling, the trap levels and
+   their thermal velocities, thermionic emission at metal contacts.  The
+   copies live at mats[NM_MAX ...] - the device's materials keep their
+   indices, mat_base holds them.  The copy of material b at T: Eg shifted by
+   the default law's change Eg(T) - Eg(T_b), N_c, N_v, v_sat, beta and the
+   tunnelling field B scaled by their default laws' ratio, so that edited
+   parameters (lifetimes, surface mobility) carry over; n_i and ln N_eff (the
+   same gauge, Cref) from those.  Node data held in units of V_T (band-gap
+   narrowing, strain shifts) follow; the quantum-confinement and image-force
+   corrections keep the values of the device's temperature.  Insulators and
+   metals keep their (temperature-free) data.  Tensor meshes. */
+#define TB_DT  0.05                /* K: a step of 0.25 K moved n_i^2 by ~4 % at once - the time steps shrank 5x */
+#define TB_NT  40960               /* bin o: T = T_b + (o - TB_OFF) TB_DT */
+#define TB_OFF 5120                /* (down to T_b - 256 K, up to T_b + 1792 K) */
+static int g_tb_of[NM_MAX][TB_NT];  /* mats index of (material, bin); 0: not made */
+static int g_tb_full = 0;           /* nodes left at the nearest bin made: the copies ran out */
+static void mat_retemp(Mat *m, const Mat *b, double T, double Cref){
+    Mat t0, t1; mat_init(&t0,b->id,b->T); mat_init(&t1,b->id,T);
+    *m=*b; m->T=T; m->VT=KB*T/Q;
+    m->Eg=b->Eg+(t1.Eg-t0.Eg);
+#define TB_RT(f) if(t0.f!=0. && t1.f!=0.) m->f=b->f*(t1.f/t0.f)
+    TB_RT(Nc); TB_RT(Nv); TB_RT(vsat_n); TB_RT(vsat_p); TB_RT(beta_n); TB_RT(beta_p); TB_RT(bt_B);
+#undef TB_RT
+    m->ni=sqrt(m->Nc*m->Nv)*exp(-m->Eg/(2.*m->VT));
+    m->ii_g = m->ii_hw>0. ? tanh(m->ii_hw/(2.*KB*300./Q))/tanh(m->ii_hw/(2.*m->VT)) : 1.;
+    m->lnc=log(m->Nc)+(m->chi-Cref)/m->VT;
+    m->lnv=log(m->Nv)+(Cref-m->chi-m->Eg)/m->VT;
+}
+/* the material copy of base material mi at temperature T (made on first use) */
+static int tb_get(Dev *d, int mi, double T){
+    if(mi<0 || mi>=NM_MAX || mi>=d->n_mats) return mi;
+    const Mat *b=&d->mats[mi];
+    if(b->insulator) return mi;
+    double Tc=fmax(T,1.);
+    int o=(int)lrint((Tc-b->T)/TB_DT)+TB_OFF;
+    if(o<1) o=1;
+    if(o>=TB_NT) o=TB_NT-1;
+    if(o==TB_OFF) return mi;                          /* the device's own temperature: the material itself */
+    int x=g_tb_of[mi][o]; if(x>0) return x;
+    if(d->n_tb>=NB_MAX){                              /* full: the nearest copy made (or the material) */
+        g_tb_full++;
+        for(int s=1;s<TB_NT;s++){
+            if(o-s>=1 && (o-s==TB_OFF || g_tb_of[mi][o-s]>0)) return o-s==TB_OFF ? mi : g_tb_of[mi][o-s];
+            if(o+s<TB_NT && (o+s==TB_OFF || g_tb_of[mi][o+s]>0)) return o+s==TB_OFF ? mi : g_tb_of[mi][o+s];
+        }
+        return mi;
+    }
+    x=NM_MAX+d->n_tb++;
+    double Tb=b->T+(o-TB_OFF)*TB_DT; if(Tb<1.) Tb=1.;
+    mat_retemp(&d->mats[x],b,Tb,d->Cref);
+    g_tb_of[mi][o]=x;
+    return x;
+}
+/* node k onto material x (a copy of its base material, or the base itself) */
+static void tb_node(Dev *d, size_t k, int x){
+    const int mb=d->mat_base[k]; const Mat *m=&d->mats[x], *b=&d->mats[mb];
+    d->mat_idx[k]=x;
+    d->bgn[k] = x==mb ? d->bgn0[k] : ((!m->insulator && (d->models&1)) ? bgn_half(m,d->Nd[k]+d->Na[k]) : 0.);
+    if(d->stn && d->stn0){ double v = x==mb ? d->stn0[k] : d->stn0[k]*b->VT/m->VT; d->qcn[k]+=v-d->stn[k]; d->stn[k]=v; }
+    if(d->stp && d->stp0){ double v = x==mb ? d->stp0[k] : d->stp0[k]*b->VT/m->VT; d->qcp[k]+=v-d->stp[k]; d->stp[k]=v; }
+    if(d->ion && m->ion_on && d->kind[k]==K_SEMI){    /* incomplete ionisation: the level factors at T */
+        double *xi=d->ion+ION_W*k, VT=m->VT;
+        if(d->Nd[k]>0.){
+            double c=cbrt(d->Nd[k]);
+            for(int s_=0;s_<2;s_++){ double E=fmax(m->ion_Ed[s_]-m->ion_ad[s_]*c,0.); xi[s_]=m->Nc/m->ion_gd*exp(-E/VT); }
+        }
+        if(d->Na[k]>0.){ double E=fmax(m->ion_Ea-m->ion_aa*cbrt(d->Na[k]),0.); xi[2]=m->Nv/m->ion_ga*exp(-E/VT); }
+        if(ion_node(d,k)){ double psi=neutral_psi(d,k,0.), n=nK(d,k,psi,0.), p=pK(d,k,psi,0.); xi[3]=fabs(n-p); }
+    }
+    if(d->tr_rp && d->tr_rp[k]<d->tr_rp[k+1]){       /* traps: the thermal velocities at T */
+        double me=m->mt_e>0.?m->mt_e:0.3, mh=m->mt_h>0.?m->mt_h:0.5;
+        double vn=sqrt(3.*KB*m->T/(me*M0)), vp=sqrt(3.*KB*m->T/(mh*M0));
+        for(int e=d->tr_rp[k];e<d->tr_rp[k+1];e++){
+            const TrapSp *s=&d->tsp[d->tr_s[e]];
+            d->tr_cn[e]=s->sn*vn; d->tr_cp[e]=s->sp*vp;
+        }
+    }
+}
+/* Put the temperature map T (K per node) into the models.  Returns the
+   number of nodes whose material changed + 1, 0 when it cannot. */
+static int tb_apply(Dev *d, const double *T){
+    if(!d->allocated || d->unstr || !T || d->n_mats<1) return 0;
+    size_t N=NN(d);
+    if(!d->mat_base){
+        d->mat_base=malloc(N*sizeof(int)); d->bgn0=malloc(N*sizeof(double));
+        if(d->stn) d->stn0=malloc(N*sizeof(double));
+        if(d->stp) d->stp0=malloc(N*sizeof(double));
+        if(!d->mat_base || !d->bgn0 || (d->stn && !d->stn0) || (d->stp && !d->stp0)){
+            free(d->mat_base); free(d->bgn0); free(d->stn0); free(d->stp0);
+            d->mat_base=NULL; d->bgn0=d->stn0=d->stp0=NULL; return 0;
+        }
+        memcpy(d->mat_base,d->mat_idx,N*sizeof(int)); memcpy(d->bgn0,d->bgn,N*sizeof(double));
+        if(d->stn0) memcpy(d->stn0,d->stn,N*sizeof(double));
+        if(d->stp0) memcpy(d->stp0,d->stp,N*sizeof(double));
+        d->n_tb=0; memset(g_tb_of,0,sizeof(g_tb_of));
+    }
+    int ch=0;
+    for(size_t k=0;k<N;k++){
+        if(d->kind[k]!=K_SEMI) continue;
+        int x=tb_get(d,d->mat_base[k],T[k]);
+        if(x!=d->mat_idx[k]){ tb_node(d,k,x); ch++; }
+    }
+    d->tb_on=1;
+    if(ch && d->have_solution){ mob0_init(d); upd_mob(d); }
+    return ch+1;
+}
+/* Back to the device's own temperature everywhere (a node that a setter
+   gave another material since keeps it); frees the copies. */
+static void tb_drop(Dev *d){
+    if(!d->mat_base){ d->tb_on=0; return; }
+    size_t N=NN(d);
+    for(size_t k=0;k<N;k++){
+        int x=d->mat_idx[k];
+        if(x>=NM_MAX) tb_node(d,k,d->mat_base[k]);
+    }
+    free(d->mat_base); free(d->bgn0); free(d->stn0); free(d->stp0);
+    d->mat_base=NULL; d->bgn0=d->stn0=d->stp0=NULL;
+    d->tb_on=0; d->n_tb=0; memset(g_tb_of,0,sizeof(g_tb_of));
+}
+/* after a rebuild (prepare): the map back into the models */
+static int tb_reapply(Dev *d){
+    if(!g_thT || !g_th_ok || g_thN!=NN(d)) return 0;
+    return tb_apply(d,g_thT);
+}
 /* ================================================ self-heating (0.3.0)
    The lattice heat equation of a DC solution, -div(kappa(T) grad T) = H, on
    the device's mesh (box method, tensor meshes): the heat of each node is
@@ -9711,7 +9995,51 @@ double api3_heat_kappa_get(int mi, int which){
     if(TH_SET[mi]){ k=TH_K300[mi]; a=TH_ALPHA[mi]; }
     return which ? a : k;
 }
-static double *g_heatH = NULL, *g_heatT = NULL; static size_t g_heatN = 0;
+/* volumetric heat capacity rho c(T) (J/m^3/K): Palankovski's law
+       c(T) = c300 + c1 ((T/300)^b - 1) / ((T/300)^b + c1/c300)   (J/kg/K)
+   times the density (Palankovski 2000, sec. 3.2.4: Si, Ge, GaAs, AlAs, InP,
+   SiO2, Si3N4); 4H-SiC and GaN fitted here to c_p(300 K), c_p(600 K) and the
+   Dulong-Petit limit (estimates), Al0.3Ga0.7As and Al0.25Ga0.75N
+   interpolated; the ALD/high-k films and the metal (Al) constant. */
+static double TC_RHO[NM_MAX], TC_C300[NM_MAX], TC_C1[NM_MAX], TC_B[NM_MAX]; static int TC_SET[NM_MAX];
+static void cv_default(int id, double *rho, double *c3, double *c1, double *b){
+    switch(id){
+    case 0:  *rho=2329.; *c3=711.;  *c1=255.; *b=1.85; break;   /* Si */
+    case 1:  *rho=5326.; *c3=360.;  *c1=130.; *b=1.3;  break;   /* Ge */
+    case 2:  *rho=5317.; *c3=322.;  *c1=50.;  *b=1.6;  break;   /* GaAs */
+    case 3:  *rho=4810.; *c3=410.;  *c1=50.;  *b=2.05; break;   /* InP */
+    case 4:  *rho=3210.; *c3=690.;  *c1=560.; *b=1.6;  break;   /* 4H-SiC (estimate) */
+    case 5:  *rho=6150.; *c3=490.;  *c1=110.; *b=1.6;  break;   /* GaN (estimate) */
+    case 6:  *rho=4850.; *c3=358.;  *c1=50.;  *b=1.48; break;   /* Al0.3Ga0.7As: GaAs and AlAs */
+    case 7:  *rho=5420.; *c3=518.;  *c1=110.; *b=1.6;  break;   /* Al0.25Ga0.75N (estimate) */
+    case 8:  *rho=2200.; *c3=709.;  *c1=696.; *b=1.5;  break;   /* SiO2 */
+    case 9:  *rho=3100.; *c3=780.;  *c1=0.;   *b=1.;   break;   /* Al2O3, ALD film */
+    case 10: *rho=9680.; *c3=290.;  *c1=0.;   *b=1.;   break;   /* HfO2 */
+    case 11: *rho=3100.; *c3=709.;  *c1=820.; *b=1.5;  break;   /* Si3N4 */
+    case 12: *rho=1.2;   *c3=1005.; *c1=0.;   *b=1.;   break;   /* void (air) */
+    default: *rho=2700.; *c3=897.;  *c1=0.;   *b=1.;   break;   /* metal (Al) */
+    }
+}
+static inline double cv_law(const double *p, double T){
+    if(!(p[2]!=0.)) return p[0]*p[1];
+    double x=pow(fmax(T,1.)/300.,p[3]); return p[0]*(p[1]+p[2]*(x-1.)/(x+p[2]/p[1]));
+}
+/* override a material's heat capacity: density (kg/m^3), c300, c1 (J/kg/K),
+   beta; rho <= 0: back to the default */
+int api3_heat_cv(int mi, double rho, double c300, double c1, double beta){
+    if(mi<0 || mi>=NM_MAX) return 0;
+    if(!(rho>0.) || !(c300>0.)){ TC_SET[mi]=0; return 1; }
+    TC_SET[mi]=1; TC_RHO[mi]=rho; TC_C300[mi]=c300; TC_C1[mi]=c1; TC_B[mi]=beta>0.?beta:1.; return 1;
+}
+/* which: 0 rho, 1 c300, 2 c1, 3 beta, 4 rho c at 300 K (J/m^3/K) */
+double api3_heat_cv_get(int mi, int which){
+    if(mi<0 || mi>=gdev.n_mats) return 0.;
+    double p[4]; cv_default(gdev.mats[mi].id,&p[0],&p[1],&p[2],&p[3]);
+    if(TC_SET[mi]){ p[0]=TC_RHO[mi]; p[1]=TC_C300[mi]; p[2]=TC_C1[mi]; p[3]=TC_B[mi]; }
+    return which>=0 && which<4 ? p[which] : (which==4 ? cv_law(p,300.) : 0.);
+}
+static double *g_heatH = NULL, *g_heatT = NULL; static size_t g_heatN = 0, g_heatNT = 0;   /* heat (N), map (NT: the sinks' sub-layers after) */
+static double g_heatR[NC_MAX];   /* the sinks of the last map */
 /* the heat of every node (W) of the present solution into H; out[0] Joule,
    out[1] recombination, out[2] sum V I of the contacts */
 static void heat_sources(Dev *d, double *H, double *out){
@@ -9737,6 +10065,344 @@ static void heat_sources(Dev *d, double *H, double *out){
     double VI=0.; for(int c=0;c<d->n_cons;c++) VI+=d->cons[c].V*d->cons[c].I;
     out[0]=PJ; out[1]=PR; out[2]=VI;
 }
+/* ------------------------------------------- the heat path below a sink (0.3.4)
+   Layers under a heat-sink contact - the rest of the die's substrate, the
+   die attach, the copper of the package or the board - that carry and
+   store heat but no current: a 1-D chain of sub-layers below the contact
+   (laterally uniform over the contact's whole area), solved with the
+   device's heat equation.  The cell is a slice of the die cut a few um
+   below the junction; without them a pulse heats it as if an ideal sink
+   sat right there. */
+#define TL_MAX   8          /* layers under one contact */
+#define TLV_MAX  192        /* their sub-layers */
+#define TL_GROW  1.25       /* a sub-layer to the next, from the contact down */
+typedef struct { int nl, nv; double t[TL_MAX], k3[TL_MAX], al[TL_MAX], cv[TL_MAX][4];
+                 double hv[TLV_MAX]; unsigned char li[TLV_MAX]; } TLay;
+static TLay g_tl[NC_MAX];
+typedef struct { int c, nv; size_t v0; double A; } TChain;   /* contact, sub-layers, first (after the N nodes), area */
+/* api3_heat_layers(c, nl, p, h0): the layers of contact c from the contact
+   down (nl = 0: none), 7 numbers each in p: thickness (m), kappa_300
+   (W/m/K), alpha (kappa = kappa_300 (T/300)^-alpha), density (kg/m^3),
+   c300, c1 (J/kg/K), beta (c(T) by the materials' law; c1 = 0: constant).
+   h0: the first sub-layer (m; <= 0: 0.1 um), each next 1.25x the one
+   above, fitted to every layer (at least two in a layer thicker than
+   2 h0).  The contact's R_th then sits below the last layer (0: its bottom
+   at T_amb).  Returns the sub-layers, 0 cleared, -1 bad input. */
+int api3_heat_layers(int c, int nl, const double *p, double h0){
+    if(c<0 || c>=NC_MAX) return -1;
+    if(nl<=0 || !p){ g_tl[c].nl=g_tl[c].nv=0; return 0; }
+    if(nl>TL_MAX) return -1;
+    if(!(h0>0.)) h0=1e-7;
+    TLay W; memset(&W,0,sizeof W); W.nl=nl;
+    double s=h0;
+    for(int i=0;i<nl;i++){
+        const double *q=p+7*i;
+        if(!(q[0]>0.) || !(q[1]>0.) || !(q[3]>0.) || !(q[4]>0.) || !(q[5]>=0.)) return -1;
+        W.t[i]=q[0]; W.k3[i]=q[1]; W.al[i]=q[2];
+        W.cv[i][0]=q[3]; W.cv[i][1]=q[4]; W.cv[i][2]=q[5]; W.cv[i][3]=q[6]>0.?q[6]:1.;
+        const double t=q[0], a=fmin(s, t>=2.*h0 ? 0.5*t : t);
+        int n=1; double sum=a, h=a;
+        while(sum<t*(1.-1e-9)){ h*=TL_GROW; sum+=h; n++; }
+        if(W.nv+n>TLV_MAX) return -1;
+        h=a*t/sum;                                        /* (scaled to fill the layer exactly) */
+        for(int m=0;m<n;m++){ W.hv[W.nv]=h; W.li[W.nv]=(unsigned char)i; W.nv++; h*=TL_GROW; }
+        s=W.hv[W.nv-1]*TL_GROW;
+    }
+    g_tl[c]=W; return W.nv;
+}
+static size_t con_nodes(const Dev *d, int c){
+    size_t n=0, N=NN(d); for(size_t k=0;k<N;k++) if(d->con_mask[k]==c+1) n++; return n;
+}
+/* the heat-sink area of contact c's node (i, j, l) (m^2); cnt: its nodes */
+static double con_area(const Dev *d, int c, int i, int j, int l, size_t cnt){
+    const Con *cn=&d->cons[c];
+    return cn->face<=1 ? d->Ly[j]*d->Lz[l] : cn->face<=3 ? d->Lx[i]*d->Lz[l] :
+           cn->face<=5 ? d->Lx[i]*d->Ly[j] : (cnt ? cn->A/(double)cnt : 0.);
+}
+/* the chains of the sinks Rth (the sink contacts with layers); nv: their sub-layers */
+static int tl_chains(const Dev *d, const double *Rth, TChain *ch, size_t *nv){
+    int n=0; size_t v=0; const int Nx=d->Nx,Ny=d->Ny,Nz=d->Nz;
+    for(int c=0;c<d->n_cons && c<NC_MAX;c++){
+        if(!(Rth && Rth[c]>=0.) || g_tl[c].nv<=0) continue;
+        size_t cnt=con_nodes(d,c); double A=0.;
+        if(cnt) for(int l=0;l<Nz;l++) for(int j=0;j<Ny;j++) for(int i=0;i<Nx;i++)
+            if(d->con_mask[IDX(i,j,l,Nx,Ny)]==c+1) A+=con_area(d,c,i,j,l,cnt);
+        if(!(A>0.)) continue;
+        ch[n].c=c; ch[n].nv=g_tl[c].nv; ch[n].v0=v; ch[n].A=A; v+=(size_t)g_tl[c].nv; n++;
+    }
+    *nv=v; return n;
+}
+/* the heat equation's nodes: the device's and the sub-layers of the sinks Rth */
+static size_t th_NT(const Dev *d, const double *Rth){ TChain ch[NC_MAX]; size_t nv=0; tl_chains(d,Rth,ch,&nv); return NN(d)+nv; }
+static inline double tl_kap(const TLay *L, int u, double T){
+    const int i=L->li[u]; return L->k3[i]*(L->al[i]!=0. ? pow(fmax(T,1.)/300.,-L->al[i]) : 1.);
+}
+/* a chain's steady temperatures below a contact at Tc (the discrete chain of heat_core, kappa(T)):
+   the heat flux f (W/m^2) that brings its bottom, through Rx, to Tamb - by bisection */
+static double tl_walk(const TLay *L, double f, double Tc, double Rx, double *Tv){
+    double T=Tc, rp=0.;
+    for(int u=0;u<L->nv;u++){
+        double Tn=T-f*rp, x=Tn;
+        for(int it=0;it<4;it++) x=Tn-f*0.5*L->hv[u]/tl_kap(L,u,x);
+        Tv[u]=x; T=x; rp=0.5*L->hv[u]/tl_kap(L,u,x);
+    }
+    return T-f*(rp+Rx);                                  /* (the ambient this flux needs) */
+}
+static void tl_profile(const TLay *L, double Rx, double Tc, double Tamb, double *Tv){
+    if(L->nv<=0) return;
+    double R3=Rx; for(int u=0;u<L->nv;u++) R3+=L->hv[u]/tl_kap(L,u,300.);
+    double lo=0., hi=(Tc-Tamb)/fmax(R3,1e-30);
+    if(hi==0.){ for(int u=0;u<L->nv;u++) Tv[u]=Tamb; return; }
+    for(int it=0;it<60 && (tl_walk(L,hi,Tc,Rx,Tv)-Tamb)*(Tc-Tamb)>0.;it++) hi*=2.;
+    for(int it=0;it<80;it++){
+        double f=0.5*(lo+hi);
+        if((tl_walk(L,f,Tc,Rx,Tv)-Tamb)*(Tc-Tamb)>0.) lo=f; else hi=f;
+    }
+    tl_walk(L,0.5*(lo+hi),Tc,Rx,Tv);
+}
+/* the sub-layers of a map T (the device's N nodes set): steady below each sink contact's mean temperature */
+static void tl_init(const Dev *d, const double *Rth, double Tamb, double *T){
+    TChain ch[NC_MAX]; size_t nv=0; const int n=tl_chains(d,Rth,ch,&nv);
+    const int Nx=d->Nx,Ny=d->Ny,Nz=d->Nz; const size_t N=NN(d);
+    for(int m=0;m<n;m++){
+        const int c=ch[m].c; const size_t cnt=con_nodes(d,c); double sa=0., st=0.;
+        for(int l=0;l<Nz;l++) for(int j=0;j<Ny;j++) for(int i=0;i<Nx;i++){
+            size_t k=IDX(i,j,l,Nx,Ny); if(d->con_mask[k]!=c+1) continue;
+            double a=con_area(d,c,i,j,l,cnt); sa+=a; st+=a*T[k];
+        }
+        tl_profile(&g_tl[c],Rth[c],sa>0.?st/sa:Tamb,Tamb,T+N+ch[m].v0);
+    }
+}
+/* One solve of the lattice heat equation (box method, tensor meshes):
+       (C/dt)(a0 T + a1 T0 + a2 T00) - div(kappa(T) grad T) = H
+   per node, C = rho c(T) of the node's material times its volume (dt <= 0:
+   steady, -div(kappa grad T) = H - the 0.3.0 heat map), kappa(T) per edge
+   (harmonic mean of its nodes).  Heat sinks: Rth[c] per contact, < 0 not a
+   sink, 0 held at Tamb, else a thermal resistance per area (K m^2/W) to
+   Tamb; a sink with layers (api3_heat_layers) has its chain of sub-layers
+   between the contact and that R_th (0: the chain's bottom at Tamb) - the
+   chains' nodes follow the device's N in T (T0, T00); every other
+   boundary is adiabatic.  kappa(T) and c(T) at the solution by Picard
+   iterations from the map in T, each a CG solve (preconditioned by an
+   incomplete Cholesky of the diagonal, DIC); T holds the solution.  out:
+   [0] Picard its, [1] CG its, [2] heat into the sinks (W: out of the held
+   nodes, through the R_th, out of the chains' bottoms), [3] stored heat
+   change over the step sum C (a0 T + a1 T0 + a2 T00) (J, chains included;
+   0 steady).  Returns 1, 0 when it cannot (no sink in a steady solve, no
+   memory), -1 not converged. */
+static int heat_core(Dev *d, const double *Rth, double Tamb, double dt, double a0, double a1, double a2,
+                     const double *T0, const double *T00, const double *H, double *T, double *out){
+    const int Nx=d->Nx,Ny=d->Ny,Nz=d->Nz; size_t N=NN(d);
+    const int tr = dt>0. && T0;
+    TChain ch[NC_MAX]; size_t NV=0; const int nch=tl_chains(d,Rth,ch,&NV); const size_t NT=N+NV;
+    size_t nlk=0; for(int m=0;m<nch;m++) nlk+=con_nodes(d,ch[m].c);
+    double *Gs=calloc(N,sizeof(double)), *kap=malloc(N*sizeof(double)), *C=malloc(7*N*sizeof(double));
+    double *r=malloc(NT*sizeof(double)), *z=malloc(NT*sizeof(double)), *p=malloc(NT*sizeof(double)), *q=malloc(NT*sizeof(double)), *x=malloc(NT*sizeof(double));
+    double *cm = tr ? malloc(N*sizeof(double)) : NULL, *bb = malloc(NT*sizeof(double));
+    double *gf=malloc(6*N*sizeof(double)), *dic=malloc(NT*sizeof(double));   /* face area / spacing; the preconditioner */
+    long *nb=malloc(6*N*sizeof(long));                                     /* neighbour per direction (-1: none) */
+    unsigned char *fix=calloc(N,1);
+    /* the chains: per sub-layer kappa, C/dt, the link to the next one (the last: to Tamb through R_th), the
+       diagonal; the sink nodes' links to their chain's first sub-layer (node, chain, area, conductance) */
+    double *kv = NV ? malloc(NV*sizeof(double)) : NULL, *cmv = NV ? calloc(NV,sizeof(double)) : NULL,
+           *ev = NV ? malloc(NV*sizeof(double)) : NULL, *dv = NV ? malloc(NV*sizeof(double)) : NULL;
+    long *lk = nlk ? malloc(nlk*sizeof(long)) : NULL; int *lc = nlk ? malloc(nlk*sizeof(int)) : NULL;
+    double *la = nlk ? malloc(nlk*sizeof(double)) : NULL, *lg = nlk ? malloc(nlk*sizeof(double)) : NULL, g0[NC_MAX];
+    int ok = Gs&&kap&&C&&r&&z&&p&&q&&x&&fix&&gf&&dic&&nb&&bb&&(!tr||cm)&&(!NV||(kv&&cmv&&ev&&dv))&&(!nlk||(lk&&lc&&la&&lg)), nsink=0;
+    double k3[NM_MAX], al[NM_MAX], cp[NM_MAX][4];
+    for(int mi=0;mi<d->n_mats && mi<NM_MAX && ok;mi++){
+        th_default(d->mats[mi].id,&k3[mi],&al[mi]); if(TH_SET[mi]){ k3[mi]=TH_K300[mi]; al[mi]=TH_ALPHA[mi]; }
+        cv_default(d->mats[mi].id,&cp[mi][0],&cp[mi][1],&cp[mi][2],&cp[mi][3]);
+        if(TC_SET[mi]){ cp[mi][0]=TC_RHO[mi]; cp[mi][1]=TC_C300[mi]; cp[mi][2]=TC_C1[mi]; cp[mi][3]=TC_B[mi]; }
+    }
+    static const double cp_metal[4]={2700.,897.,0.,1.};
+    size_t il=0;
+    for(int c=0;c<d->n_cons && ok;c++){
+        if(!(Rth && Rth[c]>=0.)) continue;
+        nsink++;
+        int m=-1; for(int u=0;u<nch;u++) if(ch[u].c==c) m=u;
+        size_t cnt=con_nodes(d,c);
+        for(int l=0;l<Nz;l++) for(int j=0;j<Ny;j++) for(int i=0;i<Nx;i++){
+            size_t k=IDX(i,j,l,Nx,Ny); if(d->con_mask[k]!=c+1) continue;
+            double area=con_area(d,c,i,j,l,cnt);
+            if(m>=0){ lk[il]=(long)k; lc[il]=m; la[il]=area; il++; continue; }
+            if(Rth[c]==0.){ fix[k]=1; continue; }
+            Gs[k]+=area/Rth[c];
+        }
+    }
+    if(ok) for(int l=0;l<Nz;l++) for(int j=0;j<Ny;j++) for(int i=0;i<Nx;i++){
+        size_t k=IDX(i,j,l,Nx,Ny);
+        for(int dir=0;dir<6;dir++){
+            size_t kb; double h,ar;
+            if(nbr(d,i,j,l,dir,&kb,&h,&ar)){ nb[6*k+dir]=(long)kb; gf[6*k+dir]=ar/h; }
+            else { nb[6*k+dir]=-1; gf[6*k+dir]=0.; }
+        }
+    }
+    int pic=0, cgt=0, conv=1;
+    double Po=0., dE=0.;
+    /* CG tolerance (relative to |b|) and the Picard end: tight for the steady map (the checks against
+       exact solutions), looser in time - a step's error then sits far below its own change */
+    const double cgtol = tr ? 1e-11 : 1e-13, pictol = tr ? 1e-6 : 1e-7;
+    if(ok && (nsink || tr)){
+        if(!tr) for(size_t k=0;k<NT;k++) T[k]=Tamb;
+        for(pic=1;pic<=60;pic++){
+            for(size_t k=0;k<N;k++){
+                int mi=MB(d,k); double kk=k3[mi], a=al[mi];
+                const int metal = d->kind[k]==K_METAL && !d->mats[mi].insulator;
+                if(metal) { kk=237.; a=0.; }
+                kap[k]=kk*(a!=0. ? pow(fmax(T[k],1.)/300.,-a) : 1.);
+                if(tr){
+                    int i,j,l; unidx(d,k,&i,&j,&l);
+                    cm[k]=cv_law(metal?cp_metal:cp[mi],T[k])*volume(d,i,j,l)/dt;    /* C/dt (W/K) */
+                }
+            }
+            for(int m=0;m<nch;m++){
+                const TLay *L=&g_tl[ch[m].c]; const double A=ch[m].A; const size_t o=ch[m].v0; const int nv=ch[m].nv;
+                for(int u=0;u<nv;u++){
+                    kv[o+u]=tl_kap(L,u,T[N+o+u]);
+                    if(tr) cmv[o+u]=cv_law(L->cv[L->li[u]],T[N+o+u])*A*L->hv[u]/dt;
+                }
+                for(int u=0;u<nv;u++){
+                    const double ru=0.5*L->hv[u]/kv[o+u];
+                    ev[o+u] = u+1<nv ? A/(ru+0.5*L->hv[u+1]/kv[o+u+1]) : A/(ru+Rth[ch[m].c]);
+                }
+                g0[m]=2.*kv[o]/L->hv[0];                /* (a sink node to the first sub-layer, per area) */
+                for(int u=0;u<nv;u++)
+                    dv[o+u]=(u ? ev[o+u-1] : g0[m]*A)+ev[o+u]+(tr ? a0*cmv[o+u] : 0.);
+            }
+            for(size_t i=0;i<nlk;i++) lg[i]=la[i]*g0[lc[i]];
+            /* the matrix: C[7k] diagonal, C[7k+1+dir] the off-diagonals (none to a held node) */
+            for(size_t k=0;k<N;k++){
+                double *Ck=C+7*k; Ck[0]=0.;
+                for(int dir=0;dir<6;dir++){
+                    long kb=nb[6*k+dir]; Ck[1+dir]=0.;
+                    if(kb<0) continue;
+                    double g=2.*kap[k]*kap[kb]/(kap[k]+kap[kb]+1e-300)*gf[6*k+dir];
+                    Ck[0]+=g; if(!fix[kb]) Ck[1+dir]=-g;
+                }
+                Ck[0]+=Gs[k];
+                if(tr) Ck[0]+=a0*cm[k];
+            }
+            for(size_t i=0;i<nlk;i++) C[7*lk[i]]+=lg[i];
+            /* the preconditioner: incomplete Cholesky with the diagonal modified only (DIC), node order (the
+               chains after the device, each from the top) - on the strongly graded meshes of devices it
+               needs a fraction of the iterations of Jacobi */
+            for(size_t k=0;k<N;k++){
+                if(fix[k]){ dic[k]=1.; continue; }
+                const double *Ck=C+7*k; double s=Ck[0];
+                for(int dir=0;dir<6;dir+=2){ long kb=nb[6*k+dir]; if(kb>=0 && Ck[1+dir]!=0.) s-=Ck[1+dir]*Ck[1+dir]/dic[kb]; }
+                dic[k] = s>1e-12*Ck[0] ? s : Ck[0];
+            }
+            for(int m=0;m<nch;m++) dic[N+ch[m].v0]=dv[ch[m].v0];
+            for(size_t i=0;i<nlk;i++) dic[N+ch[lc[i]].v0]-=lg[i]*lg[i]/dic[lk[i]];
+            for(int m=0;m<nch;m++){
+                const size_t o=ch[m].v0;
+                for(int u=0;u<ch[m].nv;u++){
+                    double s = u ? dv[o+u]-ev[o+u-1]*ev[o+u-1]/dic[N+o+u-1] : dic[N+o];
+                    dic[N+o+u] = s>1e-12*dv[o+u] ? s : dv[o+u];
+                }
+            }
+            /* A x = b in the deviation x = T - T_amb (fixed nodes: x = 0); a
+               step's history: b = H - (C/dt)(a1 x0 + a2 x00) (a0 + a1 + a2 = 0) */
+            for(size_t k=0;k<N;k++)
+                bb[k]= tr ? H[k]-cm[k]*(a1*(T0[k]-Tamb)+(a2!=0. && T00 ? a2*(T00[k]-Tamb) : 0.)) : H[k];
+            for(size_t j=0;j<NV;j++)
+                bb[N+j]= tr ? -cmv[j]*(a1*(T0[N+j]-Tamb)+(a2!=0. && T00 ? a2*(T00[N+j]-Tamb) : 0.)) : 0.;
+            const double *b=bb;
+            for(size_t k=0;k<NT;k++){ x[k]=(k<N && fix[k])?0.:T[k]-Tamb; }
+            double bn=0.;
+            for(size_t k=0;k<NT;k++) bn+=b[k]*b[k];
+            bn=sqrt(bn); if(!(bn>0.)) { for(size_t k=0;k<NT;k++) T[k]=Tamb; break; }
+            #define TH_MV(v,w) do{ \
+                for(size_t k_=0;k_<N;k_++){ \
+                    if(fix[k_]){ w[k_]=v[k_]; continue; } const double *Ck=C+7*k_; double s_=Ck[0]*v[k_]; \
+                    for(int dir=0;dir<6;dir++) if(Ck[1+dir]!=0.) s_+=Ck[1+dir]*v[nb[6*k_+dir]]; w[k_]=s_; } \
+                for(int m_=0;m_<nch;m_++){ const size_t o_=ch[m_].v0; const int n_=ch[m_].nv; \
+                    for(int u_=0;u_<n_;u_++){ const size_t j_=o_+u_; double s_=dv[j_]*v[N+j_]; \
+                        if(u_>0) s_-=ev[j_-1]*v[N+j_-1]; if(u_+1<n_) s_-=ev[j_]*v[N+j_+1]; w[N+j_]=s_; } } \
+                for(size_t i_=0;i_<nlk;i_++){ const size_t a_=(size_t)lk[i_], b_=N+ch[lc[i_]].v0; \
+                    w[a_]-=lg[i_]*v[b_]; w[b_]-=lg[i_]*v[a_]; } \
+            }while(0)
+            #define TH_PC(rr,zz) do{ \
+                for(size_t k_=0;k_<N;k_++){ if(fix[k_]){ zz[k_]=0.; continue; } const double *Ck=C+7*k_; double s_=rr[k_]; \
+                    for(int dir=0;dir<6;dir+=2) if(Ck[1+dir]!=0.) s_-=Ck[1+dir]*zz[nb[6*k_+dir]]; zz[k_]=s_/dic[k_]; } \
+                for(size_t j_=N;j_<NT;j_++) zz[j_]=rr[j_]; \
+                for(size_t i_=0;i_<nlk;i_++) zz[N+ch[lc[i_]].v0]+=lg[i_]*zz[lk[i_]]; \
+                for(int m_=0;m_<nch;m_++){ const size_t o_=ch[m_].v0; \
+                    for(int u_=0;u_<ch[m_].nv;u_++){ if(u_) zz[N+o_+u_]+=ev[o_+u_-1]*zz[N+o_+u_-1]; zz[N+o_+u_]/=dic[N+o_+u_]; } } \
+                for(int m_=nch;m_-->0;){ const size_t o_=ch[m_].v0; \
+                    for(int u_=ch[m_].nv-1;u_-->0;) zz[N+o_+u_]+=ev[o_+u_]*zz[N+o_+u_+1]/dic[N+o_+u_]; } \
+                for(size_t i_=0;i_<nlk;i_++) zz[lk[i_]]+=lg[i_]*zz[N+ch[lc[i_]].v0]/dic[lk[i_]]; \
+                for(size_t k1_=N;k1_-->0;){ if(fix[k1_]) continue; const double *Ck=C+7*k1_; double s_=0.; \
+                    for(int dir=1;dir<6;dir+=2) if(Ck[1+dir]!=0.) s_+=Ck[1+dir]*zz[nb[6*k1_+dir]]; zz[k1_]-=s_/dic[k1_]; } \
+            }while(0)
+            TH_MV(x,q);
+            for(size_t k=0;k<NT;k++) r[k]= (k<N && fix[k]) ? 0. : b[k]-q[k];
+            TH_PC(r,z);
+            memcpy(p,z,NT*sizeof(double));
+            double rz=0.; for(size_t k=0;k<NT;k++) rz+=r[k]*z[k];
+            int it;
+            for(it=0;it<20000;it++){
+                double rn=0.; for(size_t k=0;k<NT;k++) rn+=r[k]*r[k];
+                if(sqrt(rn)<=cgtol*bn) break;
+                TH_MV(p,q);
+                double pq=0.; for(size_t k=0;k<NT;k++) pq+=p[k]*q[k];
+                if(!(pq>0.)){ conv=0; break; }            /* (a breakdown before the residual is small) */
+                double a=rz/pq;
+                for(size_t k=0;k<NT;k++){ x[k]+=a*p[k]; r[k]-=a*q[k]; }
+                TH_PC(r,z);
+                double rz1=0.; for(size_t k=0;k<NT;k++) rz1+=r[k]*z[k];
+                double bt=rz1/rz; rz=rz1;
+                for(size_t k=0;k<NT;k++) p[k]=z[k]+bt*p[k];
+            }
+            #undef TH_MV
+            #undef TH_PC
+            cgt+=it; if(it>=20000) conv=0;
+            double dT=0.;
+            for(size_t k=0;k<NT;k++){ double t=Tamb+x[k]; dT=fmax(dT,fabs(t-T[k])); T[k]=t; }
+            if(dT<pictol) break;
+        }
+        if(pic>60) conv=0;                            /* kappa(T) did not settle */
+        for(size_t k=0;k<N;k++){
+            if(Gs[k]>0.) Po+=Gs[k]*(T[k]-Tamb);
+            if(tr) dE+=cm[k]*dt*(a0*T[k]+a1*T0[k]+(a2!=0. && T00 ? a2*T00[k] : 0.));
+        }
+        for(int m=0;m<nch;m++){ const size_t jl=ch[m].v0+(size_t)ch[m].nv-1; Po+=ev[jl]*(T[N+jl]-Tamb); }
+        if(tr) for(size_t j=0;j<NV;j++) dE+=cmv[j]*dt*(a0*T[N+j]+a1*T0[N+j]+(a2!=0. && T00 ? a2*T00[N+j] : 0.));
+        /* the heat into the held nodes: their row's balance */
+        for(size_t k=0;k<N;k++){
+            if(!fix[k]) continue;
+            double s=H[k];
+            for(int dir=0;dir<6;dir++){ long kb=nb[6*k+dir]; if(kb<0) continue;
+                double g=2.*kap[k]*kap[kb]/(kap[k]+kap[kb]+1e-300)*gf[6*k+dir]; s+=g*(T[kb]-T[k]); }
+            Po+=s;
+        }
+    }
+    if(out){ out[0]=pic; out[1]=cgt; out[2]=Po; out[3]=dE; }
+    free(Gs); free(kap); free(C); free(r); free(z); free(p); free(q); free(x); free(fix); free(cm); free(bb);
+    free(gf); free(dic); free(nb); free(kv); free(cmv); free(ev); free(dv); free(lk); free(lc); free(la); free(lg);
+    if(!ok || !(nsink || tr)) return 0;
+    return conv ? 1 : -1;
+}
+/* the summary of a heat map: [0] T_max, [1] its node, [2] the heat-weighted
+   mean temperature rise over Tamb */
+static void heat_summary(const Dev *d, const double *T, const double *H, double Tamb, double *o){
+    size_t N=NN(d); double Tm=-1e300, Sh=0., Sw=0.; size_t km=0;
+    for(size_t k=0;k<N;k++){
+        if(T[k]>Tm){ Tm=T[k]; km=k; }
+        if(H[k]>0.){ Sh+=H[k]*(T[k]-Tamb); Sw+=H[k]; }
+    }
+    o[0]=Tm; o[1]=(double)km; o[2]= Sw>0. ? Sh/Sw : 0.;
+}
+static int heat_buf(size_t N, size_t NT){
+    if(g_heatN!=N || g_heatNT!=NT || !g_heatH || !g_heatT){
+        free(g_heatH); free(g_heatT); g_heatH=calloc(N,sizeof(double)); g_heatT=calloc(NT,sizeof(double)); g_heatN=N; g_heatNT=NT;
+        if(!g_heatH || !g_heatT){ free(g_heatH); free(g_heatT); g_heatH=g_heatT=NULL; g_heatN=g_heatNT=0; return 0; } }
+    return 1;
+}
+static void heat_keepR(const Dev *d, const double *Rth){
+    for(int c=0;c<NC_MAX;c++) g_heatR[c] = (Rth && c<d->n_cons) ? Rth[c] : -1.;
+}
 /* Solve the heat equation of the present solution.  Rth[c] per contact:
    < 0 not a heat sink, else K m^2/W (0: at T_amb).  out: [0] T_max, [1] its
    node, [2] Joule W, [3] recombination W, [4] sum V I W, [5] heat out of
@@ -9746,108 +10412,169 @@ static void heat_sources(Dev *d, double *H, double *out){
    The node temperatures stay for api3_heat_T. */
 int api3_heat_solve(const double *Rth, double Tamb, double *out){
     Dev *d=&gdev; if(!d->allocated || !d->have_solution || d->unstr) return 0;
-    const int Nx=d->Nx,Ny=d->Ny,Nz=d->Nz; size_t N=NN(d);
-    if(g_heatN!=N){ free(g_heatH); free(g_heatT); g_heatH=calloc(N,sizeof(double)); g_heatT=calloc(N,sizeof(double)); g_heatN=N;
-                    if(!g_heatH || !g_heatT){ g_heatN=0; return 0; } }
-    double *H=g_heatH, *T=g_heatT, so[3];
+    size_t N=NN(d);
+    if(!heat_buf(N,th_NT(d,Rth))) return 0;
+    heat_keepR(d,Rth);
+    double *H=g_heatH, *T=g_heatT, so[3], ho[4], sm[3];
     heat_sources(d,H,so);
-    double *Gs=calloc(N,sizeof(double)), *kap=malloc(N*sizeof(double)), *C=malloc(7*N*sizeof(double));
-    double *r=malloc(N*sizeof(double)), *z=malloc(N*sizeof(double)), *p=malloc(N*sizeof(double)), *q=malloc(N*sizeof(double)), *x=malloc(N*sizeof(double));
-    unsigned char *fix=calloc(N,1);
-    int ok = Gs&&kap&&C&&r&&z&&p&&q&&x&&fix, nsink=0;
-    double k3[NM_MAX], al[NM_MAX];
-    for(int mi=0;mi<d->n_mats && ok;mi++){ th_default(d->mats[mi].id,&k3[mi],&al[mi]); if(TH_SET[mi]){ k3[mi]=TH_K300[mi]; al[mi]=TH_ALPHA[mi]; } }
-    for(int c=0;c<d->n_cons && ok;c++){
-        if(!(Rth && Rth[c]>=0.)) continue;
-        const Con *cn=&d->cons[c]; nsink++;
-        size_t cnt=0; for(size_t k=0;k<N;k++) if(d->con_mask[k]==c+1) cnt++;
-        for(int l=0;l<Nz;l++) for(int j=0;j<Ny;j++) for(int i=0;i<Nx;i++){
-            size_t k=IDX(i,j,l,Nx,Ny); if(d->con_mask[k]!=c+1) continue;
-            if(Rth[c]==0.){ fix[k]=1; continue; }
-            double area = cn->face<=1 ? d->Ly[j]*d->Lz[l] : cn->face<=3 ? d->Lx[i]*d->Lz[l] :
-                          cn->face<=5 ? d->Lx[i]*d->Ly[j] : (cnt ? cn->A/(double)cnt : 0.);
-            Gs[k]+=area/Rth[c];
-        }
+    int rc=heat_core(d,Rth,Tamb,0.,0.,0.,0.,NULL,NULL,H,T,ho);
+    if(rc!=0 && out){
+        heat_summary(d,T,H,Tamb,sm);
+        out[0]=sm[0]; out[1]=sm[1]; out[2]=so[0]; out[3]=so[1]; out[4]=so[2]; out[5]=ho[2];
+        out[6]=sm[2]; out[7]=ho[0]; out[8]=ho[1];
     }
-    int pic=0, cgt=0, conv=1;
-    if(ok && nsink){
-        for(size_t k=0;k<N;k++) T[k]=Tamb;
-        for(pic=1;pic<=60;pic++){
-            for(size_t k=0;k<N;k++){
-                int mi=d->mat_idx[k]; double kk=k3[mi], a=al[mi];
-                if(d->kind[k]==K_METAL && !d->mats[mi].insulator) { kk=237.; a=0.; }
-                kap[k]=kk*(a!=0. ? pow(fmax(T[k],1.)/300.,-a) : 1.);
-            }
-            /* the matrix: C[7k] diagonal, C[7k+1+dir] the off-diagonals */
-            for(int l=0;l<Nz;l++) for(int j=0;j<Ny;j++) for(int i=0;i<Nx;i++){
-                size_t k=IDX(i,j,l,Nx,Ny); double *Ck=C+7*k; Ck[0]=0.;
-                for(int dir=0;dir<6;dir++){
-                    size_t kb; double h,ar; Ck[1+dir]=0.;
-                    if(!nbr(d,i,j,l,dir,&kb,&h,&ar)) continue;
-                    double g=2.*kap[k]*kap[kb]/(kap[k]+kap[kb]+1e-300)*ar/h;
-                    Ck[0]+=g; if(!fix[kb]) Ck[1+dir]=-g;
-                }
-                Ck[0]+=Gs[k];
-            }
-            /* A x = b in the deviation x = T - T_amb (fixed nodes: x = 0) */
-            for(size_t k=0;k<N;k++){ x[k]=fix[k]?0.:T[k]-Tamb; }
-            double bn=0.;
-            for(size_t k=0;k<N;k++) bn+=H[k]*H[k];
-            bn=sqrt(bn); if(!(bn>0.)) { for(size_t k=0;k<N;k++) T[k]=Tamb; break; }
-            #define TH_MV(v,w) for(int l_=0;l_<Nz;l_++) for(int j_=0;j_<Ny;j_++) for(int i_=0;i_<Nx;i_++){ \
-                size_t k_=IDX(i_,j_,l_,Nx,Ny); if(fix[k_]){ w[k_]=v[k_]; continue; } const double *Ck=C+7*k_; double s_=Ck[0]*v[k_]; \
-                for(int dir=0;dir<6;dir++){ size_t kb; double h,ar; if(Ck[1+dir]!=0. && nbr(d,i_,j_,l_,dir,&kb,&h,&ar)) s_+=Ck[1+dir]*v[kb]; } w[k_]=s_; }
-            TH_MV(x,q);
-            for(size_t k=0;k<N;k++){ r[k]= fix[k] ? 0. : H[k]-q[k]; z[k]= fix[k] ? 0. : r[k]/C[7*k]; }
-            memcpy(p,z,N*sizeof(double));
-            double rz=0.; for(size_t k=0;k<N;k++) rz+=r[k]*z[k];
-            int it;
-            for(it=0;it<20000;it++){
-                double rn=0.; for(size_t k=0;k<N;k++) rn+=r[k]*r[k];
-                if(sqrt(rn)<=1e-13*bn) break;
-                TH_MV(p,q);
-                double pq=0.; for(size_t k=0;k<N;k++) pq+=p[k]*q[k];
-                if(!(pq>0.)){ conv=0; break; }            /* (a breakdown before the residual is small) */
-                double a=rz/pq;
-                for(size_t k=0;k<N;k++){ x[k]+=a*p[k]; r[k]-=a*q[k]; z[k]= fix[k] ? 0. : r[k]/C[7*k]; }
-                double rz1=0.; for(size_t k=0;k<N;k++) rz1+=r[k]*z[k];
-                double bt=rz1/rz; rz=rz1;
-                for(size_t k=0;k<N;k++) p[k]=z[k]+bt*p[k];
-            }
-            #undef TH_MV
-            cgt+=it; if(it>=20000) conv=0;
-            double dT=0.;
-            for(size_t k=0;k<N;k++){ double t=Tamb+x[k]; dT=fmax(dT,fabs(t-T[k])); T[k]=t; }
-            if(dT<1e-7) break;
-        }
-        if(pic>60) conv=0;                            /* kappa(T) did not settle */
-    }
-    if(ok && nsink && out){
-        double Tm=-1e300, Sh=0., Sw=0., Po=0.; size_t km=0;
-        for(size_t k=0;k<N;k++){
-            if(T[k]>Tm){ Tm=T[k]; km=k; }
-            if(H[k]>0.){ Sh+=H[k]*(T[k]-Tamb); Sw+=H[k]; }
-            if(Gs[k]>0.) Po+=Gs[k]*(T[k]-Tamb);
-        }
-        /* the heat into the held nodes: their row's balance */
-        for(int l=0;l<Nz;l++) for(int j=0;j<Ny;j++) for(int i=0;i<Nx;i++){
-            size_t k=IDX(i,j,l,Nx,Ny); if(!fix[k]) continue;
-            double s=H[k];
-            for(int dir=0;dir<6;dir++){ size_t kb; double h,ar; if(!nbr(d,i,j,l,dir,&kb,&h,&ar)) continue;
-                double g=2.*kap[k]*kap[kb]/(kap[k]+kap[kb]+1e-300)*ar/h; s+=g*(T[kb]-T[k]); }
-            Po+=s;
-        }
-        out[0]=Tm; out[1]=(double)km; out[2]=so[0]; out[3]=so[1]; out[4]=so[2]; out[5]=Po;
-        out[6]= Sw>0. ? Sh/Sw : 0.; out[7]=pic; out[8]=cgt;
-    }
-    free(Gs); free(kap); free(C); free(r); free(z); free(p); free(q); free(x); free(fix);
-    if(!ok || !nsink) return 0;
-    return conv ? 1 : -1;
+    return rc;
 }
 /* the node temperatures (K) of the last heat solve, and the heat (W) */
 int api3_heat_T(double *T, double *H){
-    size_t N=NN(&gdev); if(g_heatN!=N || !g_heatT) return 0;
+    size_t N=NN(&gdev); if(g_heatN!=N || !g_heatT || g_heatNT<N) return 0;
     if(T) memcpy(T,g_heatT,N*sizeof(double));
     if(H) memcpy(H,g_heatH,N*sizeof(double));
     return 1;
+}
+/* ------------------------------------------- the electro-thermal transient (0.3.4)
+   The lattice temperature map in time, stepped with the device: after each
+   time level of the device the heat of that level H(t + dt) drives one
+   backward-Euler step of the heat equation from the last accepted map; the
+   new map goes into the models (thermal bins) for the next level - a
+   staggered coupling, first order in the step, kept accurate by bounding
+   the change of temperature per step (the driver, run_transient).
+     api3_th_begin(Rth, Tamb, T0): the heat sinks (as api3_heat_solve), the
+       start map (NULL: Tamb everywhere), into the models.
+     api3_th_step(dt, out): a trial map from the present solution's heat; out
+       [0] T_max, [1] its node, [2] the largest change of a node (K), [3] Joule
+       W, [4] recombination W, [5] sum V I W, [6] heat into the sinks W, [7]
+       the stored heat's change over the step (J), [8] Picard its, [9] CG its,
+       [10] the heat-weighted mean rise over Tamb (K), [11] nodes left at the
+       nearest material copy (copies ran out).  Returns as heat_core.
+     api3_th_accept(): the trial map into the models (returns the nodes whose
+       material changed + 1).
+     api3_th_set(T): a map into the models directly (a steady electro-
+       thermal point, the checks); NULL: Tamb.
+     api3_th_get(T, H): the map in the models and the last heat (W per node).
+     api3_th_end(): the models back at the device's temperature. */
+static double *g_thT1 = NULL, g_thR[NC_MAX], g_thTa = 300.; static size_t g_thNT = 0;
+static int th_alloc(size_t N, size_t NT){
+    if(g_thN!=N || g_thNT!=NT || !g_thT || !g_thT1){
+        free(g_thT); free(g_thT1); g_thT=malloc(NT*sizeof(double)); g_thT1=malloc(NT*sizeof(double)); g_thN=N; g_thNT=NT;
+        if(!g_thT || !g_thT1){ free(g_thT); free(g_thT1); g_thT=g_thT1=NULL; g_thN=g_thNT=0; return 0; }
+    }
+    return heat_buf(N,NT);
+}
+int api3_th_begin(const double *Rth, double Tamb, const double *T0){
+    Dev *d=&gdev; if(!d->allocated || !d->have_solution || d->unstr) return 0;
+    size_t N=NN(d);
+    for(int c=0;c<NC_MAX;c++) g_thR[c] = (Rth && c<d->n_cons) ? Rth[c] : -1.;
+    size_t NT=th_NT(d,g_thR); if(!th_alloc(N,NT)) return 0;
+    g_thTa=Tamb;
+    for(size_t k=0;k<NT;k++) g_thT[k] = T0 && k<N ? T0[k] : Tamb;
+    if(T0) tl_init(d,g_thR,Tamb,g_thT);                  /* (the sinks' layers: steady below the start map) */
+    memcpy(g_thT1,g_thT,NT*sizeof(double));
+    g_th_ok=1; g_tb_full=0;
+    return tb_apply(d,g_thT)>0;
+}
+int api3_th_step(double dt, double *out){
+    Dev *d=&gdev; size_t N=NN(d);
+    if(!g_th_ok || g_thN!=N || g_thNT!=th_NT(d,g_thR) || !d->have_solution || !(dt>0.)) return 0;
+    if(!d->tb_on && !tb_apply(d,g_thT)) return 0;
+    double so[3], ho[4], sm[3];
+    heat_sources(d,g_heatH,so);
+    memcpy(g_thT1,g_thT,g_thNT*sizeof(double));
+    int rc=heat_core(d,g_thR,g_thTa,dt,1.,-1.,0.,g_thT,NULL,g_heatH,g_thT1,ho);
+    if(out){
+        double dm=0.; for(size_t k=0;k<N;k++) dm=fmax(dm,fabs(g_thT1[k]-g_thT[k]));
+        heat_summary(d,g_thT1,g_heatH,g_thTa,sm);
+        out[0]=sm[0]; out[1]=sm[1]; out[2]=dm; out[3]=so[0]; out[4]=so[1]; out[5]=so[2];
+        out[6]=ho[2]; out[7]=ho[3]; out[8]=ho[0]; out[9]=ho[1]; out[10]=sm[2]; out[11]=g_tb_full;
+    }
+    return rc;
+}
+int api3_th_accept(void){
+    Dev *d=&gdev; size_t N=NN(d);
+    if(!g_th_ok || g_thN!=N) return 0;
+    memcpy(g_thT,g_thT1,g_thNT*sizeof(double));
+    return tb_apply(d,g_thT);
+}
+int api3_th_set(const double *T){
+    Dev *d=&gdev; if(!d->allocated || d->unstr) return 0;
+    size_t N=NN(d), NT=th_NT(d,g_thR); if(!th_alloc(N,NT)) return 0;
+    for(size_t k=0;k<NT;k++) g_thT[k] = T && k<N ? T[k] : g_thTa;
+    if(T) tl_init(d,g_thR,g_thTa,g_thT);
+    memcpy(g_thT1,g_thT,NT*sizeof(double));
+    g_th_ok=1;
+    return tb_apply(d,g_thT);
+}
+int api3_th_get(double *T, double *H){
+    size_t N=NN(&gdev); if(!g_th_ok || g_thN!=N || !g_thT) return 0;
+    if(T) memcpy(T,g_thT,N*sizeof(double));
+    if(H && g_heatH && g_heatN==N) memcpy(H,g_heatH,N*sizeof(double));
+    return 1;
+}
+void api3_th_end(void){
+    Dev *d=&gdev; g_th_ok=0;
+    if(d->mat_base){ tb_drop(d); if(d->have_solution){ mob0_init(d); upd_mob(d); } }
+}
+/* the temperatures (K) of contact c's sub-layers and their depths below
+   the contact (m): which 0 the last heat map (api3_heat_solve, the end of
+   api3_heat_zth), 1 the map in time.  Returns the sub-layers (0: none). */
+int api3_heat_layers_T(int c, int which, double *T, double *z){
+    Dev *d=&gdev; if(c<0 || c>=NC_MAX || c>=d->n_cons) return 0;
+    const double *R = which ? g_thR : g_heatR; const double *M = which ? g_thT : g_heatT;
+    size_t NTw = which ? g_thNT : g_heatNT, N=NN(d);
+    if(!M || (which ? g_thN : g_heatN)!=N || NTw!=th_NT(d,R)) return 0;
+    TChain ch[NC_MAX]; size_t nv=0; int n=tl_chains(d,R,ch,&nv);
+    for(int m=0;m<n;m++){
+        if(ch[m].c!=c) continue;
+        const TLay *L=&g_tl[c]; double y=0.;
+        for(int u=0;u<ch[m].nv;u++){ if(T) T[u]=M[N+ch[m].v0+u]; if(z) z[u]=y+0.5*L->hv[u]; y+=L->hv[u]; }
+        return ch[m].nv;
+    }
+    return 0;
+}
+/* nodes on material copies (thermal bins) and the copies made */
+int api3_th_info(int *ncopies){
+    Dev *d=&gdev; if(ncopies) *ncopies=d->n_tb;
+    if(!d->mat_base) return 0;
+    size_t N=NN(d); int n=0; for(size_t k=0;k<N;k++) if(d->mat_idx[k]>=NM_MAX) n++;
+    return n;
+}
+/* The thermal step response of the present solution's heat map, held
+   constant from t = 0: T_max(t), the heat-weighted mean rise and the heat
+   into the sinks at the times t[0..nt) (increasing, > 0) - BDF2 between
+   them (backward Euler for the first step and wherever a step is over 4x
+   the one before), every step cut to at most a quarter of the time
+   reached.  The models are not touched.  Returns 1, -1 (a solve did not
+   converge), 0 (cannot). */
+int api3_heat_zth(const double *Rth, double Tamb, int nt, const double *t, double *Tmax, double *Tw, double *Pout){
+    Dev *d=&gdev; if(!d->allocated || !d->have_solution || d->unstr || nt<1 || !t) return 0;
+    size_t N=NN(d), NT=th_NT(d,Rth); if(!heat_buf(N,NT)) return 0;
+    heat_keepR(d,Rth);
+    double *T=malloc(NT*sizeof(double)), *T0=malloc(NT*sizeof(double)), *T00=malloc(NT*sizeof(double));
+    if(!T||!T0||!T00){ free(T); free(T0); free(T00); return 0; }
+    double so[3], ho[4], sm[3]; heat_sources(d,g_heatH,so);
+    for(size_t k=0;k<NT;k++) T[k]=T0[k]=T00[k]=Tamb;
+    double tn=0., hp=0.; int nh=0, rc=1;
+    for(int i=0;i<nt && rc!=0;i++){
+        double te=t[i]; if(!(te>tn)){ if(Tmax) Tmax[i]=i?Tmax[i-1]:Tamb; if(Tw) Tw[i]=i?Tw[i-1]:0.; if(Pout) Pout[i]=i?Pout[i-1]:0.; continue; }
+        while(tn<te*(1.-1e-12)){
+            double h=te-tn;
+            if(tn>0. && h>0.25*tn) h=0.25*tn;                 /* (steps of at most a quarter of the time reached) */
+            if(te-tn-h<0.2*h) h=te-tn;
+            double a0=1.,a1=-1.,a2=0.;
+            if(nh>=2 && hp>0. && h<=4.*hp){ double w=h/hp; a0=(1.+2.*w)/(1.+w); a1=-(1.+w); a2=w*w/(1.+w); }
+            memcpy(T,T0,NT*sizeof(double));
+            int r1=heat_core(d,Rth,Tamb,h,a0,a1,a2,T0,a2!=0.?T00:NULL,g_heatH,T,ho);
+            if(r1==0){ rc=0; break; }
+            if(r1<0) rc=-1;
+            memcpy(T00,T0,NT*sizeof(double)); memcpy(T0,T,NT*sizeof(double));
+            tn+=h; hp=h; nh++;
+        }
+        heat_summary(d,T0,g_heatH,Tamb,sm);
+        if(Tmax) Tmax[i]=sm[0];
+        if(Tw) Tw[i]=sm[2];
+        if(Pout) Pout[i]=ho[2];
+    }
+    if(rc!=0) memcpy(g_heatT,T0,NT*sizeof(double));      /* (the last map: api3_heat_T) */
+    free(T); free(T0); free(T00);
+    return rc;
 }

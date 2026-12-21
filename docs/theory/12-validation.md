@@ -3,7 +3,7 @@
 [Theory guide](README.md) · previous: [11. Extracting numbers](11-extracting-numbers.md)
 
 A simulator is only as good as the evidence that it solves the equations
-it claims to solve. SemiSim's evidence is `validate.py`: 522 checks in 48
+it claims to solve. SemiSim's evidence is `validate.py`: 552 checks in 50
 sections that build a device on the core, solve it and compare the result
 with a closed-form solution of the same physics. This chapter explains
 the method, derives the main closed forms, and lists every section with
@@ -42,11 +42,11 @@ The tolerance is set by the reference, not by the solver:
 
 | command | what | time (2-4 cores) |
 |---|---|---|
-| `python3 validate.py` | sections 1-8 and 10-49 | about 60 min |
+| `python3 validate.py` | sections 1-8 and 10-51 | about 60 min |
 | `python3 validate.py --quick` | the first two checks of every section (what GitHub's CI runs on every push) | a few min |
 | `python3 validate.py --only 3,33` | chosen sections | |
-| `python3 validate.py --templates` | + section 9: every template solves at its default bias (638 checks, 116 templates) | about 65 min |
-| `python3 tests/check_release.py` | the release checks: sections 27, 40-49, the quick battery, agent and GUI tests, every template in one session | 60-70 min |
+| `python3 validate.py --templates` | + section 9: every template solves at its default bias (678 checks, 126 templates) | about 65 min |
+| `python3 tests/check_release.py` | the release checks: sections 27, 40-51, the quick battery, agent and GUI tests, every template in one session | 60-70 min |
 
 **What it does not do.** The checks compare the program with theory, not
 with measurements of real devices. A few checks touch measured values
@@ -185,11 +185,13 @@ the floating gate's coupling (10.1, 10.2).
 | 47 | halo grid, rectangular against triangular mesh, Light view, photodiode pulse (no failed Newton solves), false-level guard | each other; Beer-Lambert | 6 mV; 1e-3 | 5, 7, 8, 11 |
 | 48 | CMOS accuracy: the poly gate's drop (n⁺ and p⁺ gates), Pearson IV moments and an anneal's added variance, boron penetration through the gate oxide, non-local impact ionisation (wide p⁺n junction, 100 nm PIN), 45 nm high-k/metal-gate NMOS and PMOS, the SiON/poly twin's gate current, the 65 nm poly gate's on-current loss and boron's $`V_{th}`$ shift | $`\psi_\text{poly}(Q)`$; the four moments, $`+2Dt`$; Crank's series; the local model; reference numbers | 1.3e-4 V; 2e-5, $`\beta`$ 3.995; 51.38 against 51.83 V, 7.32 against 6.79 V; 821 and 572 µA/µm; gate ×16; −8.2 %; 34 mV | 3, 4, 9, 11 |
 | 49 | SiGe relaxation (a 40 %-relaxed film, Matthews-Blakeslee), 3-D stress of a finite-width device against plane strain, the ageing fit's round trip, the thyristor's arc-length gate sweep | $`M\varepsilon_0`$; $`\varepsilon_\text{MB}(h_c) = f`$; plane strain; the $`K`$ and $`n`$ the data were made with; every point converged | exact; 13.4 nm; 0.07 %; $`K`$ −2.2 %, $`n`$ 0.497; $`V_{GT}`$ 0.62 V, 69 points | 6, 9 |
+| 50 | electro-thermal in time: a uniform 350 K map against the device built at 350 K, no current at equilibrium across 300 → 400 K, Kirchhoff, $`Z_\text{th}`$ of a bar and of a layered bar, the energy balance, a heated start, a PiN in time to its steady state, runaway against a stable sink, the Foster fit | the device at 350 K; detailed balance; the exact series; $`\sum C\Delta T`$ + the heat out; the steady map | 3e-12; under the resolution floor; 2.2e-3; 1e-10; 0.006 K; 1 % | 8 |
+| 51 | grains and variability: a work-function shift on every gate node against the gate voltage, the barrier of trapping grain boundaries, their area and states, a tilted boundary on a staircase mesh, random dopants (Poisson draw, the dopants kept, the counts' variance), seeds, the TiN share, rough edges and surfaces, a rough gate's area and oxide | $`V_G - \Delta\phi`$; $`u - 1 + e^{-u} = qN_t^2/8\varepsilon NV_T`$; the plane's area; Poisson; 60 %; $`\Delta`$, $`e^{-1}`$ | 6e-14 V; −0.16 %; −0.08 %; 0.8 σ, exact; 60.1 %; 0.1 %, 0.369 | 9 |
 
 ## 12.4 Reading a failure
 
 A failed check prints its value, its reference and its tolerance; the
-comment in `validate.py` above it says what the reference assumes. Three
+comment in `validate.py` above it says what the reference assumes. Four
 kinds of failure have happened:
 
 * **A physics or code change** moves a number past its tolerance: the
@@ -203,10 +205,24 @@ kinds of failure have happened:
   CPU. The fix was to measure the current where it is resolved, inside the
   layer ([5.7](05-discretisation.md#57-terminal-currents)), not to widen
   the tolerance.
+* **The reference is right, the path to it is not unique.** In 0.3.4 a
+  gcc 15 build (GitHub's runners) took other rounding paths than gcc 13:
+  section 50's zero current at equilibrium came out 1.6e-19 A instead of
+  5e-25 A, both under the state's resolution floor, so the check now
+  compares the current with that floor. After a change of the core's code,
+  section 29's netlist and its built-in circuit took 552 and 548 time
+  steps, as the step control retried at other moments (1.6e-4 apart, now
+  within 5e-4). And a MOS capacitor's
+  inversion electrons, a floating population with nothing to fix their
+  quasi-Fermi level but the equations, settled 1000 times too low on gcc
+  15: the core now clamps a quasi-Fermi level that leaves the span of the
+  terminals' levels after a Newton step and solves again (the maximum
+  principle; not with generation - light, impact ionisation,
+  band-to-band tunnelling - or in time).
 
 ## Where it is
 
-`validate.py` (one function per section, `s1_...` to `s49_...`, the
+`validate.py` (one function per section, `s1_...` to `s51_...`, the
 helper `check`), `tests/check_release.py`, `tests/template_cycle.py`, and
 the CI workflow `.github/workflows/ci.yml` (the quick battery on every
 push, on Ubuntu and Windows).

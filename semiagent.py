@@ -2475,16 +2475,21 @@ def _its_text(bp):
     return f"{n} Newton iterations" if n else f"{g} Gummel iterations"
 
 
-def _forward_ideality(V, J, conv, T, floor=None):
-    """Diode n and J0 of the forward branch of a sweep (either polarity)."""
+def _forward_ideality(V, J, conv, T, floor=None, skip=0.):
+    """Diode n and J0 of the forward branch of a sweep (either polarity; skip = the polarity
+    of a branch that broke down, which is no forward branch)."""
     V = np.asarray(V, float); J = np.asarray(J, float); cv = np.asarray(conv, bool)
     best = None
     for sg in (1., -1.):
+        if sg == skip:
+            continue
         m = cv & (sg * V > 0) & (sg * J > 0)
         if m.sum() < 3:
             continue
         fl = (np.abs(np.asarray(floor, float))[m] if floor is not None else None)
         r = M.diode_ideality(sg * V[m], np.abs(J[m]), T, floor=fl)
+        if r and not 0.8 < r["n"] < 4.:                 # (as the I-V tab: e.g. an avalanche knee, n ~ 0.5, is no diode)
+            r = None
         if r and (best is None or r["n"] < best["n"]):
             best = dict(r, polarity=sg)
     return best
@@ -2525,10 +2530,11 @@ def analyse_sweep(t, d, R, info, groups, S=None):
         gates = [k for k, idx in groups if all(cons[c].bc == 2 for c in idx)]
         # diode forward branch: two carrier terminals, no gate, the swept terminal observed
         if len(carriers) == 2 and not gates and tkey == okey and Ar > 0 and not lit:
-            r = _forward_ideality(V, Io / Ar, cv, T, floor=Fo / Ar)
+            bd = float(np.sign(V[np.argmax(np.abs(V))])) if "BV" in m and len(V) else 0.   # (the avalanche branch)
+            r = _forward_ideality(V, Io / Ar, cv, T, floor=Fo / Ar, skip=bd)
             if r:
                 ex["diode"] = dict(n=r["n"], J0_A_cm2=r["J0"], fit_V=[r["V0"], r["V1"]])
-            tp = M.tunnel_peak(V, Io / Ar, cv)
+            tp = M.tunnel_peak(V, Io / Ar, cv, floor=Fo / Ar)
             if tp:
                 ex["tunnel"] = dict(Vp=tp["Vp"], Jp_A_cm2=tp["Jp"], Vv=tp["Vv"], Jv_A_cm2=tp["Jv"], PVCR=tp["PVCR"],
                                     Rneg_ohm_cm2=tp["Rneg"])
@@ -2630,6 +2636,8 @@ def run_device(spec, out=None, sweep=True, point=True, amr=False, threads=None, 
     P = dict(device=name, source=src, family=(d.get("agent") or {}).get("family"), program=M.VERSION,
              toolkit=AGENT_VERSION, models=models_text(models), temperature_K=T, mesh=t.get("mesh", "rect"),
              solver=M.dc_method(solver), created=time.strftime("%Y-%m-%d %H:%M:%S"), out=os.path.abspath(out))
+    if t.get("grains") or t.get("variability"):          # 0.3.4: what the grains and the variability drew
+        P["random"] = M.grains_text()
     states = []
     sh = M.selfheat_settings(d.get("solver"))
     if selfheat is not None:                          # --selfheat SINKS on the command line
@@ -2653,12 +2661,18 @@ def run_device(spec, out=None, sweep=True, point=True, amr=False, threads=None, 
                 d.setdefault("mesh", {})["amr"] = {k: [float(x) for x in v] for k, v in (t.get("amr") or {}).items()}
                 A = [M.api_conA(c) for c in range(nc)]
             P["amr"] = [dict(lines=a, nodes=b, converged=bool(c)) for a, b, c in info_a]
+        elif sh["on"] and sh.get("local") and M.th_available():
+            # (0.3.4: the map in the models node by node; pulled with it, then the models back at T)
+            ok, Vx, shi = M.selfheat_local(t, solver, models, T if sh["Tamb"] is None else sh["Tamb"], graded, cons, flt,
+                                           vapp, sh["sinks"], log=log)
         elif sh["on"]:
             ok, Vx, shi = M.selfheat_point(t, solver, models, T if sh["Tamb"] is None else sh["Tamb"], graded, cons, flt,
                                            vapp, sh["sinks"], feedback=sh["feedback"], log=log)
         else:
             ok, Vx = M.run_point(cons, flt, None, vapp)
         s = M.pull()
+        if shi and shi.get("local"):
+            M.api_thend()
         bp = bias_summary(t, s, A, ok, M.api_stat(3) - it0 if it0 >= 0 else M.api_stat(3), time.time() - t0, vapp, flt, Vx,
                           M.api_stat(4) - nw0 if nw0 >= 0 else 0)
         if shi:
@@ -2666,7 +2680,7 @@ def run_device(spec, out=None, sweep=True, point=True, amr=False, threads=None, 
                                   for k, v in shi.items()
                                   if k in ("P_VI", "P_joule", "P_rec", "P_out", "Tmax", "T_dev", "Tamb", "Rth", "its",
                                            "runaway", "runaway_why", "gain", "P_iso", "sink_Rth", "sinks", "feedback",
-                                           "ok", "why")}
+                                           "ok", "why", "local")}
             for k in ("gain", "P_iso"):                 # (NaN: not estimated - null in params.json)
                 v = bp["self_heating"].get(k)
                 if isinstance(v, float) and v != v:
@@ -2929,6 +2943,7 @@ def _plot_panels(path, t, R, info, groups, met, title, panels, V, I, F, cv, okey
 def run_text(P):
     out = [f"Run of {P['device']} ({P.get('source')}) - SemiSim 3D {P['program']}, toolkit {P['toolkit']}",
            f"models: {P['models']}, T = {P['temperature_K']:g} K, solver {P.get('solver', 'auto')}, folder {P['out']}"]
+    out += [f"random: {x}" for x in (P.get("random") or [])]
     bp = P.get("bias_point")
     if bp:
         out.append(f"\nBias point: {'converged' if bp['converged'] else 'NOT CONVERGED'} in {bp['seconds']:.1f} s "
@@ -3139,9 +3154,10 @@ def _assess_selfheat(R, sh, t):
         A = [_face_area_cm2(t, c) for c in cc]
         if not cc or any(a is None for a in A):
             areas = False; break
-        if float(r) <= 0.:
+        r = M.sink_R300(r)                      # (0.3.4: with its layers, at 300 K)
+        if r <= 0.:
             Gs = float("inf"); break
-        Gs += sum(A) / float(r)
+        Gs += sum(A) / r
     Rth = float(sh.get("Rth") or float("nan"))
     if areas and sk and Gs != float("inf") and Gs > 0 and Rth == Rth:
         Rsk = 1. / Gs
@@ -3307,8 +3323,11 @@ def assess(spec):
     if P.get("transient"):
         _assess_transient(R, P, d, t, models)
         cs = (P["transient"].get("settings") or {}).get("circ") or {}
+        _hot = bool(((P["transient"].get("settings") or {}).get("heat") or {}).get("on"))
         R.add("info", "next.reality", "These are simulations checked against textbook theory, not measurements: the "
-              "models' parameters are literature values (docs/SOURCES.md); the run is isothermal (no self-heating) "
+              "models' parameters are literature values (docs/SOURCES.md); "
+              + ("the heat runs in time (each node at its own temperature; the cell is a slice of the die, every "
+                 "cell as hot as it) " if _hot else "the run is isothermal (no self-heating) ")
               + ("and the netlist's other elements are ideal (linear R, L, C; compact diodes; no parasitics that the "
                  "netlist does not list)." if cs.get("kind") == "net" else
                  "and the circuit is one source with a series R and L"
@@ -3935,6 +3954,88 @@ def run_grid(path, threads=None, force=False, log=None):
     return dict(title=cmp["title"], folder=folder, header=header, rows=rows)
 
 
+# ═══════════════════════════════════════════════════════════════
+#  MONTE-CARLO OVER SEEDS (0.3.4): the spread from grains and variability
+# ═══════════════════════════════════════════════════════════════
+def run_mc(spec, seeds=16, start=0, out=None, threads=None, log=None, plot=True):
+    """The device's own sweep once per seed: every random seed of the device
+    (its variability, the grains of each film) moved on by start, start + 1,
+    ... (M.mc_device).  Up to 36 seeds are a comparison grid (Analysis →
+    Compare devices opens it with its results, 'Spread over seeds'); more run
+    one after another.  Writes <out>/mc.csv (one row per seed), mc.json (the
+    statistics: mean, σ, range; currents also in decades) and mc.png (the
+    histograms).  Returns dict(stats, rows, header, folder, grid, text)."""
+    log = log or (lambda *a: None)
+    base, src = load_device(spec)
+    rnd = M.mc_random(base)
+    if not rnd:
+        raise ValueError("nothing in this device is random: give it grains or variability (meta.grains / "
+                         "meta.variability, or the Defects page) - a Monte-Carlo moves their seeds on")
+    if not (base.get("sweep") or {}).get("tgt"):
+        raise ValueError("the device has no sweep (its swept terminal): every seed runs it")
+    n = max(1, int(seeds)); s0 = int(start); name = base.get("name") or "device"
+    folder = out or (_safe(name) + "_mc"); os.makedirs(folder, exist_ok=True)
+    grid = None; mets = []
+    if n <= M.MC_MAX and n >= 2:
+        cmp = M.mc_comparison(M.mc_device(base, s0), n, name)
+        grid = os.path.join(folder, "mc_grid.json"); M.cmp_save(grid, cmp)
+        cf = M.cmp_results_dir(grid); os.makedirs(cf, exist_ok=True)
+        for key in sorted(cmp["cells"], key=lambda k: M.cmp_rc(k)):
+            cell = cmp["cells"][key]; r, c = M.cmp_rc(key); i = s0 + r * len(cmp["cols"]) + c
+            log(f"seed +{i} ...")
+            res = M.cmp_run_cell(cell, folder=cf, nthreads=threads)
+            mets.append((i, (res or {}).get("metrics") or {}))
+    else:
+        for i in range(s0, s0 + n):
+            log(f"seed +{i} ...")
+            res = M.cmp_run_cell(dict(id=f"s{i}", name=f"seed +{i}", device=M.mc_device(base, i)), folder=None,
+                                 nthreads=threads)
+            mets.append((i, (res or {}).get("metrics") or {}))
+    keys = [k for k, _, _, _ in M.MC_QTY]
+    header = ["seed +", "kind"] + keys + ["converged", "time s"]
+    rows = [[i, m.get("kind")] + [m.get(k) for k in keys] + [f"{m.get('conv')}/{m.get('npts')}", m.get("dt")]
+            for i, m in mets]
+    st = M.mc_stats([m for _, m in mets])
+    with open(os.path.join(folder, "mc.csv"), "w", encoding="utf-8") as f:
+        f.write(",".join(header) + "\n")
+        for rw in rows:
+            f.write(",".join("" if v is None else (f"{v:.8g}" if isinstance(v, float) else str(v)) for v in rw) + "\n")
+    summ = dict(device=name, source=src, random=rnd, seeds=n, start=s0, grid=grid,
+                stats={k: {q: v for q, v in s.items() if q != "vals"} for k, s in st.items()})
+    with open(os.path.join(folder, "mc.json"), "w", encoding="utf-8") as f:
+        json.dump(M._jsonable(summ), f, indent=1)
+    png = None
+    if plot and st:
+        try:
+            import matplotlib
+            matplotlib.use("Agg")
+            import matplotlib.pyplot as plt
+            ks = [k for k in keys if k in st and st[k]["n"] >= 2][:4]
+            if ks:
+                fig, ax = plt.subplots(1, len(ks), figsize=(4.2 * len(ks), 3.4), squeeze=False)
+                nm = {k: (a, u, lg) for k, a, u, lg in M.MC_QTY}
+                for a, k in zip(ax[0], ks):
+                    s = st[k]; v = np.asarray(s["vals"], float); lab, u, lg = nm[k]
+                    if lg and "lmean" in s:
+                        x = np.log10(v[v > 0]); a.set_xlabel(f"log10 {lab} ({u})"); t = f"σ {s['lsd']:.3f} decades"
+                    elif k == "Vth":
+                        x = 1e3 * (v - s["mean"]); a.set_xlabel(f"{lab} - {s['mean']:.4f} V (mV)"); t = f"σ {1e3 * s['sd']:.2f} mV"
+                    else:
+                        x = v; a.set_xlabel(f"{lab} ({u})"); t = f"σ {s['sd']:.3g} {u}"
+                    a.hist(x, bins=max(5, min(20, len(x) // 2)), color="#2563eb", alpha=0.85, edgecolor="white")
+                    a.set_ylabel("seeds"); a.set_title(f"{lab}: {t} ({s['n']} seeds)", fontsize=9); a.grid(alpha=0.3)
+                fig.suptitle(f"{name}: Monte-Carlo over {n} seeds ({', '.join(rnd)})", fontsize=10)
+                fig.tight_layout(); png = os.path.join(folder, "mc.png"); fig.savefig(png, dpi=110); plt.close(fig)
+        except Exception as e:
+            log(f"(no plot: {e})")
+    txt = [f"{name}: Monte-Carlo over {n} seeds (+{s0} ... +{s0 + n - 1}); random: {', '.join(rnd)}"]
+    txt += ["  " + x for x in M.mc_text(st)] or ["  no numbers: no cell converged far enough for V_th, I_on, ..."]
+    txt.append(f"wrote {os.path.join(folder, 'mc.csv')}, mc.json" + (", mc.png" if png else "")
+               + (f"; the grid {grid} opens in Analysis → Compare devices with its results" if grid else ""))
+    return dict(stats=st, header=header, rows=rows, folder=os.path.abspath(folder), grid=grid, png=png,
+                text="\n".join(txt))
+
+
 # ══════════════════════════════════════════════════════════════════════
 #  DIAGNOSE: why a device does not converge, and what fixes it
 # ══════════════════════════════════════════════════════════════════════
@@ -4333,9 +4434,14 @@ def _parse_pwl(txt):
 def transient_settings(d, terminal=None, shape=None, low=None, high=None, freq=None, duty=None, rise=None, fall=None,
                        delay=None, width=None, pwl=None, circuit=None, R=None, L=None, periods=None, t_end=None,
                        rtol=None, C=None, Rload=None, stabilize=None, cycle_tol=None, max_cycles=None,
-                       record_cycles=None, accel=None, netlist=None, light_pulse=None):
+                       record_cycles=None, accel=None, netlist=None, light_pulse=None, heat=None, heat_dt=None,
+                       heat_start=None, heat_stop=None):
     """The device's transient block (Sweep page → Transient; main.tr_settings
-    fills what it lacks) with the given overrides: (settings, [changes])."""
+    fills what it lacks) with the given overrides: (settings, [changes]).
+    heat (0.3.4): True / 'SINKS' - the temperature map in time on (sinks
+    'Drain=0.2', K cm^2/W; default the device's solver.selfheat.sinks),
+    'off' / False - off; heat_dt the largest change of a node per step (K),
+    heat_start 'ambient' or 'steady'."""
     s = M.tr_settings(d.get("transient")); ch = []
 
     def put(sec, k, v, label):
@@ -4415,6 +4521,31 @@ def transient_settings(d, terminal=None, shape=None, low=None, high=None, freq=N
                       f=nums[4] if len(nums) > 4 else 0., duty=0.5, pts=[])
             if s.get("light") != lw:
                 s["light"] = lw; ch.append(f"light pulse: {txt}")
+    if heat is not None:                         # 0.3.4: the temperature map in time
+        hh = s.setdefault("heat", {})
+        txt = str(heat).strip()
+        if heat is False or txt.lower() in ("off", "no", "none", "false", "0"):
+            if hh.get("on"):
+                hh["on"] = False; ch.append("heat in time: off")
+        else:
+            sk = M.selfheat_settings(d.get("solver"))["sinks"] if (heat is True or txt.lower() in ("", "on", "true", "yes"))\
+                else M.parse_sinks(txt)
+            if not sk and not hh.get("sinks"):
+                raise AgentError("--heat needs heat sinks: --heat 'Drain=0.2' (contact = R_th in K cm^2/W; 0 = held at "
+                                 "the ambient) or the device's solver.selfheat.sinks")
+            if sk:
+                hh["sinks"] = dict(sk)
+            if not hh.get("on"):
+                hh["on"] = True
+            ch.append("heat in time: sinks " + ", ".join(f"{k}={M.sink_fmt(v)}" for k, v in M._sink_dict(hh.get("sinks")).items()))
+    if heat_dt is not None:
+        put("heat", "dTmax", float(heat_dt), "heat: max ΔT per step (K)")
+    if heat_start is not None:
+        put("heat", "start", str(heat_start), "heat: start")
+    if heat_stop is not None:
+        if not 310. <= float(heat_stop) <= M.TH_TMAX_STOP:
+            raise AgentError(f"--heat-stop: 310 ... {M.TH_TMAX_STOP:.0f} K")
+        put("heat", "Tstop", float(heat_stop), "heat: stop above (K)")
     return s, ch
 
 
@@ -4502,11 +4633,16 @@ def transient(spec, out=None, threads=None, plot=True, log=None, tau=None, area=
             + [f"I {k} (A, {die})" for k, _ in groups] + [f"Q_electrons (C, {die})", f"Q_holes (C, {die})", "V_load (V)",
                                                           "BDF order"] \
             + [f"V({k}) (V)" for k in nodes] + [f"I({k}) (A)" for k in brs]
+        hk = [k for k in ("Tmax", "Tw", "Ph", "Pout", "Eth") if R.get(k) is not None and len(R[k]) == len(tt)]
+        cols += [{"Tmax": "T_max (K)", "Tw": "heat-weighted mean rise (K)", "Ph": f"heat made (W, {die})",
+                  "Pout": f"heat into the sinks (W, {die})", "Eth": f"stored heat (J, {die})"}[k] for k in hk]
+        hsc = {"Tmax": 1., "Tw": 1., "Ph": m, "Pout": m, "Eth": m}
         f.write(",".join(f'"{c}"' for c in cols) + "\n")
         Ia = np.asarray(R["I"], float) * m
         for i in range(len(tt)):
             row = [tt[i], Vs[i], V[i], I[i]] + [float(sum(Ia[i, c] for c in idx)) for _, idx in groups] \
-                + [Qn[i], Qp[i], Vo[i], int(R["order"][i])] + [nodes[k][i] for k in nodes] + [brs[k][i] for k in brs]
+                + [Qn[i], Qp[i], Vo[i], int(R["order"][i])] + [nodes[k][i] for k in nodes] + [brs[k][i] for k in brs] \
+                + [float(R[k][i]) * hsc[k] for k in hk]
             f.write(",".join(f"{float(v):.9g}" for v in row) + "\n")
     P = dict(device=d.get("name"), source=src, out=os.path.abspath(out), kind="transient", temperature_K=T,
              models=models_text(models), changes=changes, seconds=dt, die_cells=m,
@@ -4514,6 +4650,7 @@ def transient(spec, out=None, threads=None, plot=True, log=None, tau=None, area=
                             stats=dict({k: v for k, v in st.items() if isinstance(v, (int, float, bool, str))},
                                        **({"steady": M._jsonable(st["steady"])} if isinstance(st.get("steady"), dict) else {})),
                             path=("coupled Newton" if fast else "Gummel loop"),
+                            heat=M._jsonable(R["heat"]) if R.get("heat") else None,
                             lifetime=None if tau_d is None else dict(tau_n=tau_d[0], tau_p=tau_d[1], region=tau_d[2],
                                                                      material=tau_d[3], doping=tau_d[4])),
              files=dict(results=res_path and os.path.abspath(res_path),
@@ -4522,7 +4659,8 @@ def transient(spec, out=None, threads=None, plot=True, log=None, tau=None, area=
         try:
             pp = os.path.join(out, "transient.png")
             _plot_transient(pp, tt, Vs, V, I, Qn, Qp, met, s, d.get("name"), m, Vo=np.asarray(R.get("Vo", []), float),
-                            jumps=(st.get("steady") or {}).get("jump_t") if isinstance(st.get("steady"), dict) else None)
+                            jumps=(st.get("steady") or {}).get("jump_t") if isinstance(st.get("steady"), dict) else None,
+                            Tmax=np.asarray(R["Tmax"], float) if R.get("Tmax") is not None else None)
             P["files"]["plot"] = os.path.abspath(pp)
         except Exception as e:
             P["plot_error"] = str(e)
@@ -4730,13 +4868,111 @@ def transient_text(P):
                       f"; the numbers are of the last of {no} cycles recorded after it") if m.get("stable") else
                    f"  ⚠ NOT stabilized after {m.get('cycles')} cycles (change {m.get('dcyc') or 0:.1e} per cycle): the numbers are "
                    "of a cycle still changing - raise --max-cycles")
+    h = tr.get("heat") or {}
+    if h:                                         # 0.3.4: the heat in time
+        out.append(f"  heat in time: hottest node {m.get('Tpk', float('nan')):.1f} K at {M.fmt_time(m.get('t_Tpk', 0.))} "
+                   f"(+{m.get('dTpk', float('nan')):.1f} K over {h.get('Tamb', 0):.0f} K), {m.get('Tend', float('nan')):.1f} K "
+                   f"at the end; heat made {m.get('Eheat', 0.) * 1e6:.4g} µJ, stored {m.get('Estored', 0.) * 1e6:.4g} µJ; "
+                   f"sinks " + ", ".join(f"{k} {M.sink_desc(v)}" for k, v in (h.get("sinks") or {}).items())
+                   + (f"; {h.get('heat_cut')} steps cut for ΔT" if h.get("heat_cut") else ""))
+        if h.get("runaway"):
+            out.append(f"  ⚠ THERMAL RUNAWAY: the hottest node passed {float(h.get('Tstop') or M.TH_TMAX_STOP):.0f} K - the run stopped there")
     for c in P.get("changes") or []:
         out.append(f"  set {c}")
     out.append(f"  files in {P['out']}")
     return "\n".join(out)
 
 
-def _plot_transient(path, tt, Vs, V, I, Qn, Qp, met, s, title, m, Vo=None, jumps=None):
+def zth(spec, sinks=None, bias=None, t0=1e-9, t1=None, points=61, out=None, threads=None, plot=True, log=None):
+    """The thermal impedance of a bias point (0.3.4, main.zth_curve): the
+    device solved at its contact voltages (or bias 'Gate=10,Drain=1'), its
+    heat switched on at t = 0 in the device at the ambient (the device's T)
+    - Z_th(t) = (T_max(t) - T_amb) / P of the hottest node, the heat-weighted
+    mean rise over P, a Foster RC network fitted to it.  sinks 'Drain=0.2'
+    (K cm^2/W; default the device's solver.selfheat.sinks).  Die values
+    when power.area is set (Z of the die = Z of a cell / cells).  Writes
+    zth.csv, zth.png, device.json, params.json into out."""
+    log = log or (lambda *a: None)
+    d, src = load_device(spec)
+    d = copy.deepcopy(d)
+    t, solver, models, T, graded = unpack(d)
+    cons = t["cons"]; groups = M.con_groups(cons); keys = [k for k, _ in groups]
+    sk = M.parse_sinks(sinks) if sinks else M.selfheat_settings(d.get("solver"))["sinks"]
+    if not sk:
+        raise AgentError("Z_th needs heat sinks: --sinks 'Drain=0.2' (contact = R_th in K cm^2/W; 0 = held at the ambient)")
+    if t.get("mesh") == "tri":
+        raise AgentError("the heat equation runs on the rectangular mesh only (the device has a prism mesh)")
+    vapp = [float(c.V) for c in cons]
+    if bias:
+        for pair in str(bias).split(","):
+            if not pair.strip():
+                continue
+            k, v = pair.split("=", 1); k = k.strip()
+            idx = M.group_of(cons, k)
+            if not idx:
+                raise AgentError(f"--bias: no terminal '{k}' ({', '.join(keys)})")
+            for c in idx:
+                vapp[c] = float(v)
+    out = out or (_safe(d.get("name") or "device") + "_zth")
+    os.makedirs(out, exist_ok=True)
+    if threads:
+        M.api_threads(int(threads))
+    tic = time.time()
+    M.setup_device(t, solver=solver, models=models, T=T, graded=graded)
+    ok, Vx = M.run_point(cons, [], None, vapp)
+    if not ok:
+        raise AgentError("the bias point does not converge - semiagent.py diagnose DEVICE")
+    z = M.zth_curve(cons, sk, T, t0=float(t0), t1=t1, nt=int(points))
+    if z.get("t") is None:
+        raise AgentError(f"Z_th: {z.get('why')}")
+    m = M.tr_cells((t["Lx"], t["Ly"], t["Lz"]), d.get("power"))
+    with open(os.path.join(out, "zth.csv"), "w", encoding="utf-8") as f:
+        die = "die" if m != 1. else "cell"
+        f.write(f'"t (s)","Z_th (K/W, {die})","mean rise / P (K/W, {die})","heat into the sinks / P"\n')
+        for a, b, c, e in zip(z["t"], z["Zth"], z["Zw"], z["Pout_rel"]):
+            f.write(f"{a:.9g},{b / m:.9g},{c / m:.9g},{e:.9g}\n")
+    fo = z.get("foster") or {}
+    P = dict(device=d.get("name"), source=src, out=os.path.abspath(out), kind="zth", temperature_K=T, die_cells=m,
+             bias={k: float(np.mean([vapp[c] for c in idx])) for k, idx in groups}, sinks=sk, seconds=time.time() - tic,
+             zth=dict(ok=bool(z["ok"]), why=z.get("why") or "", P=float(z["P"]) * m, Rth=float(z["Rth"]) / m,
+                      Tmax_steady=float(z["Tmax_ss"]), t=[float(x) for x in z["t"]], Zth=[float(x) / m for x in z["Zth"]],
+                      foster=dict(R=[r / m for r in fo.get("R") or []], tau=list(fo.get("tau") or []), err=fo.get("err"))),
+             text=M.zth_text(z, m), files=dict(csv=os.path.abspath(os.path.join(out, "zth.csv"))))
+    if plot:
+        try:
+            import matplotlib
+            from matplotlib.figure import Figure
+            from matplotlib.backends.backend_agg import FigureCanvasAgg
+            with matplotlib.style.context("default"):
+                fig = Figure(figsize=(8, 5), dpi=110); FigureCanvasAgg(fig); ax = fig.add_subplot(111)
+                ax.loglog(z["t"], np.maximum(z["Zth"] / m, 1e-30), color=PLOT_COLORS[3], lw=1.8, label="Z_th, hottest node")
+                ax.loglog(z["t"], np.maximum(z["Zw"] / m, 1e-30), color=PLOT_COLORS[1], lw=1.1, ls="--",
+                          label="heat-weighted mean rise / P")
+                if fo.get("R"):
+                    tf = np.asarray(z["t"]); Zf = (1. - np.exp(-tf[:, None] / np.asarray(fo["tau"])[None, :])) @ np.asarray(fo["R"])
+                    ax.loglog(tf, np.maximum(Zf / m, 1e-30), color=INK2, lw=0.9, ls=":", label=f"Foster fit ({len(fo['R'])} RC)")
+                ax.axhline(z["Rth"] / m, color=PLOT_COLORS[0], lw=0.7, ls=":", label="steady R_th")
+                ax.grid(True, which="both", color=GRID, lw=0.5)
+                ax.set_xlabel("pulse length t (s)"); ax.set_ylabel(f"Z_th (K/W, {'die' if m != 1. else 'cell'})")
+                ax.legend(fontsize=8, frameon=False)
+                ax.set_title(f"{d.get('name')} - transient thermal impedance (single pulse)", loc="left", fontsize=10)
+                pp = os.path.join(out, "zth.png"); fig.savefig(pp, facecolor="white", bbox_inches="tight")
+                P["files"]["plot"] = os.path.abspath(pp)
+        except Exception as e:
+            P["plot_error"] = str(e)
+    save_device(d, os.path.join(out, "device.json"))
+    with open(os.path.join(out, "params.json"), "w", encoding="utf-8") as f:
+        json.dump(M._jsonable(P), f, indent=1, ensure_ascii=False)
+    return P
+
+
+def zth_text_agent(P):
+    return (f"{P['device']}: thermal impedance at " + ", ".join(f"{k} = {v:g} V" for k, v in P["bias"].items())
+            + f", {P['seconds']:.1f} s\n" + "\n".join("  " + q for q in P["text"].splitlines())
+            + f"\n  files in {P['out']}")
+
+
+def _plot_transient(path, tt, Vs, V, I, Qn, Qp, met, s, title, m, Vo=None, jumps=None, Tmax=None):
     import matplotlib
     from matplotlib.figure import Figure
     from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -4783,11 +5019,18 @@ def _plot_transient(path, tt, Vs, V, I, Qn, Qp, met, s, title, m, Vo=None, jumps
         axi.set_ylabel(f"I({s['tgt']}) (A, {die})", fontsize=9)
         axi.set_title("current into the driven terminal" + (f" - η = {met['eta']:.3f} over the last period"
                                                              if "eta" in met else ""), loc="left", fontsize=10)
-        axq.plot(tt * sc, (Qp - Qp.min()) * 1e6, color=PLOT_COLORS[4 % len(PLOT_COLORS)], lw=1.6, label="holes")
-        axq.plot(tt * sc, (Qn - Qn.min()) * 1e6, color=PLOT_COLORS[5 % len(PLOT_COLORS)], lw=1.2, ls="--", label="electrons")
-        axq.set_ylabel(f"stored charge (µC, {die})", fontsize=9); axq.set_xlabel(f"t ({unit})", fontsize=9)
-        axq.legend(fontsize=7, frameon=False)
-        axq.set_title("charge stored in the device (above its lowest value in the run)", loc="left", fontsize=10)
+        if Tmax is not None and len(Tmax) == len(tt):  # 0.3.4: the heat in time - the hottest node instead
+            axq.plot(tt * sc, Tmax, color=PLOT_COLORS[3], lw=1.8, label="hottest node")
+            axq.set_ylabel("lattice T (K)", fontsize=9); axq.set_xlabel(f"t ({unit})", fontsize=9)
+            axq.legend(fontsize=7, frameon=False)
+            axq.set_title("temperature (heat in time)" + (" - THERMAL RUNAWAY" if met.get("runaway") else ""),
+                          loc="left", fontsize=10)
+        else:
+            axq.plot(tt * sc, (Qp - Qp.min()) * 1e6, color=PLOT_COLORS[4 % len(PLOT_COLORS)], lw=1.6, label="holes")
+            axq.plot(tt * sc, (Qn - Qn.min()) * 1e6, color=PLOT_COLORS[5 % len(PLOT_COLORS)], lw=1.2, ls="--", label="electrons")
+            axq.set_ylabel(f"stored charge (µC, {die})", fontsize=9); axq.set_xlabel(f"t ({unit})", fontsize=9)
+            axq.legend(fontsize=7, frameon=False)
+            axq.set_title("charge stored in the device (above its lowest value in the run)", loc="left", fontsize=10)
         fig.suptitle(f"{title} - {M.tr_source_text(s)}", x=0.01, ha="left", fontsize=11)
         fig.savefig(path, facecolor="white", bbox_inches="tight")
 
@@ -4965,6 +5208,37 @@ def _assess_switching(R, d, t, models, m):
               f"({(1 - Vpk / bv) * 100:.0f} % margin).")
 
 
+def _assess_heat_time(R, h, m, t):
+    """assess() of the heat in time of a transient (0.3.4): the energy
+    balance of the heat equation, runaway, the material copies, how hot."""
+    Ein, Est, Eout = float(h.get("E_in", 0.)), float(h.get("E_stored", 0.)), float(h.get("E_out", 0.))
+    if Ein > 0:
+        bal = abs(Ein - Est - Eout) / Ein
+        R.add("ok" if bal < 1e-3 else "warn", "heat.energy",
+              f"Heat balance over the run: made {Ein:.4g} J = stored {Est:.4g} J + into the sinks {Eout:.4g} J "
+              f"(per cell; off by {bal:.1e}).", None if bal < 1e-3 else "Some heat steps did not converge "
+              f"({h.get('heat_noconv', 0)}): a smaller --heat-dt.")
+    Tpk = m.get("Tpk"); Ta = float(h.get("Tamb", 300.))
+    if h.get("runaway"):
+        R.add("error", "heat.runaway", f"Thermal runaway: the hottest node passed {float(h.get('Tstop') or M.TH_TMAX_STOP):.0f} K at "
+              f"{M.fmt_time(m.get('t_Tpk', 0.))} and the run stopped (the models end there).",
+              "A shorter pulse, a lower voltage or current, or a better heat sink; in a real device this is "
+              "destruction (second breakdown, melting).")
+    elif Tpk is not None:
+        semis = [r.mat for r in t["regs"] if is_semi(r.mat)]
+        lim = 600. if any(q in ("Si", "Ge", "GaAs", "InP", "SiGe") for q in semis) else 900.
+        if Tpk > lim:
+            R.add("warn", "heat.hot", f"The hottest node reached {Tpk:.0f} K (+{Tpk - Ta:.0f} K): above ~{lim:.0f} K the "
+                  "material laws are extrapolated and a real device of these materials fails (intrinsic "
+                  "conduction, metallisation).", "Treat the numbers past that point as a trend.")
+        else:
+            R.add("ok", "heat.peak", f"Hottest node {Tpk:.1f} K (+{Tpk - Ta:.1f} K) at {M.fmt_time(m.get('t_Tpk', 0.))}.")
+    if h.get("copies_full"):
+        R.add("warn", "heat.copies", f"The material copies ran out ({h['copies_full']} nodes put at the nearest copy "
+              f"made): a map spread over more than ~{16384 * 0.05:.0f} K across the materials.",
+              "Fewer semiconductor materials, or a smaller temperature range.")
+
+
 def _assess_transient(R, P, d, t, models):
     """assess() for a transient run (semiagent.py transient)."""
     tr = P["transient"]; m = tr.get("metrics") or {}; st = tr.get("stats") or {}; s = tr.get("settings") or {}
@@ -4980,6 +5254,8 @@ def _assess_transient(R, P, d, t, models):
               "semiagent.py diagnose for the DC start.")
     _assess_steady(R, m, st, s)
     _assess_load(R, m, s)
+    if tr.get("heat"):
+        _assess_heat_time(R, tr["heat"], m, t)
     if M.tr_gate_driven(m):                     # a MOSFET / IGBT switched through its gate: no diode recovery
         _assess_switching(R, d, t, models, m)
         return
@@ -6026,6 +6302,12 @@ def main(argv=None):
     s.add_argument("--auto-bv", action="store_true",
                    help="make each cell's sweep a breakdown sweep (reverse, to 1.15 x its estimated BV, avalanche on)")
     s.add_argument("--run", action="store_true"); s.add_argument("--threads", type=int); s.add_argument("--json", action="store_true")
+    s = sub.add_parser("mc", help="Monte-Carlo over seeds: the device's sweep with every random seed moved on "
+                                  "(grains, random dopants, rough edges, oxide) - the spread of V_th, SS, I_on, I_off")
+    s.add_argument("device"); s.add_argument("--seeds", type=int, default=16, help="how many runs (default 16)")
+    s.add_argument("--start", type=int, default=0, help="the first seed offset (default 0: the device's own seeds)")
+    s.add_argument("-o", "--out", help="folder (default <name>_mc)"); s.add_argument("--threads", type=int)
+    s.add_argument("--no-plot", action="store_true"); s.add_argument("--json", action="store_true")
     s = sub.add_parser("grid-run", help="solve the missing cells of a comparison grid")
     s.add_argument("file"); s.add_argument("--force", action="store_true"); s.add_argument("--threads", type=int)
     s.add_argument("--json", action="store_true")
@@ -6065,9 +6347,30 @@ def main(argv=None):
                         "(s; a fifth number, Hz, repeats it) - a photodiode's response; 'off' removes it")
     s.add_argument("--tau", type=float, help="SRH lifetime of every semiconductor (s; solver.tau0)")
     s.add_argument("--area", type=float, help="die area (mm²): currents, R and L are die values")
+    s.add_argument("--heat", nargs="?", const=True, default=None, metavar="SINKS",
+                   help="the temperature map in time (0.3.4): every node's material at its own temperature, the heat "
+                        "flowing to the sinks ('Drain=0.2', K cm^2/W, or layers below the contact: 'Drain=250um Si + "
+                        "50um solder + 1.5mm Cu + 0.1'; bare: the device's solver.selfheat.sinks); 'off'")
+    s.add_argument("--heat-dt", type=float, dest="heat_dt", help="heat in time: the largest change of a node's "
+                                                                  "temperature in one step (K, default 2)")
+    s.add_argument("--heat-start", choices=["ambient", "steady"], dest="heat_start",
+                   help="heat in time: start cold (the ambient everywhere) or at the t = 0 bias point's steady map")
+    s.add_argument("--heat-stop", type=float, dest="heat_stop", help="heat in time: stop the run when the hottest node "
+                                                                      "passes this (K; default 1500, thermal runaway)")
     s.add_argument("-o", "--out"); s.add_argument("--threads", type=int); s.add_argument("--no-plot", action="store_true")
     s.add_argument("--json", action="store_true"); s.add_argument("--assess", action="store_true")
     s.add_argument("--method", choices=M.DC_METHODS, help="the solver (default: the device's, normally auto)")
+    s = sub.add_parser("zth", help="thermal impedance Z_th(t) of a bias point (its heat switched on at t = 0) with a "
+                                   "Foster RC fit (0.3.4)")
+    s.add_argument("device"); s.add_argument("--sinks", help="heat sinks 'Drain=0.2' (K cm^2/W) or with layers "
+                                                             "'Drain=250um Si + 50um solder + 1.5mm Cu + 0.1' (default the device's "
+                                                             "solver.selfheat.sinks)")
+    s.add_argument("--bias", help="'Gate=10,Drain=1' (V) instead of the device's contact voltages")
+    s.add_argument("--t0", type=float, default=1e-9, help="first time (s, default 1 ns)")
+    s.add_argument("--t1", type=float, help="last time (s, default: past the slowest time constant)")
+    s.add_argument("--points", type=int, default=61, help="log-spaced times (default 61)")
+    s.add_argument("-o", "--out"); s.add_argument("--threads", type=int); s.add_argument("--no-plot", action="store_true")
+    s.add_argument("--json", action="store_true")
     s = sub.add_parser("ac", help="small-signal AC: Y-parameters, f_T, f_max, C(f) at a bias (or along a bias sweep)")
     s.add_argument("device"); s.add_argument("--in", dest="inp", help="input terminal (default: the gate / base)")
     s.add_argument("--out-terminal", dest="outp", help="output terminal (default: drain / collector; 'none': one-port)")
@@ -6203,6 +6506,9 @@ def main(argv=None):
                 rr = Report(tab["title"], "grid"); rr.table("cells", tab["header"], tab["rows"])
                 txt += "\n\n" + rr.text()
             _emit(res, args.json, txt)
+        elif args.cmd == "mc":
+            P = run_mc(args.device, args.seeds, args.start, args.out, args.threads, log=say, plot=not args.no_plot)
+            _emit({k: v for k, v in P.items() if k != "text"}, args.json, P["text"])
         elif args.cmd == "grid-run":
             tab = run_grid(args.file, args.threads, args.force, log=say)
             rr = Report(tab["title"], "grid"); rr.table("cells", tab["header"], tab["rows"])
@@ -6214,11 +6520,16 @@ def main(argv=None):
                           circuit=args.circuit, R=args.R, L=args.L, periods=args.periods, t_end=args.t_end, rtol=args.rtol,
                           C=args.C, Rload=args.Rload, stabilize=args.stabilize, cycle_tol=args.cycle_tol,
                           max_cycles=args.max_cycles, record_cycles=args.record_cycles, accel=args.accel,
-                          netlist=args.netlist, light_pulse=args.light_pulse)
+                          netlist=args.netlist, light_pulse=args.light_pulse, heat=args.heat, heat_dt=args.heat_dt,
+                          heat_start=args.heat_start, heat_stop=args.heat_stop)
             txt = transient_text(P)
             if args.assess:
                 Ra = assess(P["out"]); P["assessment"] = Ra.as_dict(); txt += "\n\n" + Ra.text(show_ok=True)
             _emit(P, args.json, txt)
+        elif args.cmd == "zth":
+            P = zth(args.device, sinks=args.sinks, bias=args.bias, t0=args.t0, t1=args.t1, points=args.points, out=args.out,
+                    threads=args.threads, plot=not args.no_plot, log=say)
+            _emit(P, args.json, zth_text_agent(P))
         elif args.cmd == "ac":
             P = ac(args.device, args.inp, args.outp, args.f0, args.f1, args.ppd, args.bias, args.sweep, args.out,
                    args.threads, plot=not args.no_plot, log=say)

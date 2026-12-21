@@ -770,11 +770,133 @@ def t_033():
     check("the field plate is a contact on the anode's net", any(getattr(c, "net", "") == "Anode" and c.label == "Field plate"
                                                                   for c in fp["cons"]), str([c.label for c in fp["cons"]]))
 
+
+def t_034():
+    section("22. Electro-thermal in time (0.3.4): heat sinks with layers, the heat in a transient, Z_th")
+    exe = [sys.executable, os.path.join(HERE, "semiagent.py")]
+    d = M.parse_sinks("Drain=250um Si + 50 um solder + 1.5mm Cu + 0.1, Gate=0.5")
+    check("parse_sinks: layers below a contact, then an R_th; a plain R_th stays a number",
+          d == {"Drain": "250um Si + 50um solder + 1.5mm Cu + 0.1", "Gate": 0.5}, str(d))
+    r3 = M.sink_R300(d["Drain"]); ex = 0.1 + (250e-6 / 148. + 50e-6 / 58. + 1.5e-3 / 400.) * 1e4
+    check("sink_R300: R_th + the layers' thickness / kappa_300", abs(r3 - ex) < 1e-12, f"{r3:.6f} vs {ex:.6f} K cm^2/W")
+    try:
+        M.parse_sinks("Drain=250um unobtanium"); ok = False
+    except ValueError as e:
+        ok = "a layer is a thickness and a material" in str(e)
+    check("parse_sinks refuses an unknown layer material with the list of the known ones", ok)
+    names = ["Electro-thermal: MOSFET short circuit (25 V, 10 µs)", "Electro-thermal: PiN diode surge current (10 ms)",
+             "Electro-thermal: NPN thermal runaway in time", "Electro-thermal: NPN on a good heat sink, in time",
+             "Electro-thermal: Z_th of a power MOSFET die (TO-220)"]
+    grouped = {n for _, ns in M.template_groups() for n in ns}
+    js = [M.template_device_json(n, M.TEMPLATES[n]()) for n in names]
+    check("the electro-thermal templates are in the menu; the transient ones run with the heat in time",
+          all(n in grouped for n in names) and all(j["transient"]["heat"]["on"] for j in js[:4]),
+          str([n for n in names if n not in grouped]))
+    sk = M.selfheat_settings(json.loads(json.dumps(js[4]))["solver"])["sinks"]
+    check("a device file keeps a heat sink's layers (template -> JSON -> settings)", sk == {"Drain": M.ET_IRLZ_SINK}, str(sk))
+    r = subprocess.run(exe + ["transient", names[1], "--no-plot", "--json", "-o", os.path.join(TMP, "et_surge")],
+                       capture_output=True, text=True, encoding="utf-8")
+    try:
+        js_ = json.loads(r.stdout); mt = js_["transient"]["metrics"]; h = js_["transient"]["heat"]
+        ok = (abs(mt["Tpk"] - 422.0) < 1.5 and 6e-3 < mt["t_Tpk"] < 7e-3 and not h["runaway"]
+              and abs(h["E_in"] - h["E_stored"] - h["E_out"]) < 1e-3 * h["E_in"])
+        info = f"T_max {mt['Tpk']:.1f} K at {mt['t_Tpk'] * 1e3:.2f} ms; heat {h['E_in']:.4g} J = {h['E_stored']:.4g} + {h['E_out']:.4g}"
+    except Exception as e:
+        ok = False; info = str(e)[:100] + r.stderr.strip()[-200:]
+    check("transient of the PiN surge template: 422 K at 6.5 ms, the heat balanced", ok, info)
+    r = subprocess.run(exe + ["transient", "Self-heating: Si PiN diode at high forward current", "--shape", "dc", "--low", "0.9",
+                              "--high", "0.9", "--circuit", "V", "--t-end", "0.1", "--heat", "Cathode=130um Si + 0.4", "--heat-stop", "700",
+                              "--no-plot", "--json", "-o", os.path.join(TMP, "et_run")], capture_output=True, text=True,
+                       encoding="utf-8")
+    try:
+        h = json.loads(r.stdout)["transient"]["heat"]; ok = h["runaway"] and h.get("Tstop") == 700.; info = f"stopped at {h.get('Tstop')} K"
+    except Exception as e:
+        ok = False; info = str(e)[:100] + r.stderr.strip()[-200:]
+    check("transient --heat 'Cathode=130um Si + 0.4' --heat-stop 700: the PiN at 0.9 V runs away", ok, info)
+    r = subprocess.run(exe + ["zth", "Self-heating: Si PiN diode at high forward current", "--sinks",
+                              "Cathode=130um Si + 50um solder + 1.5mm Cu + 0.05", "--points", "31", "--no-plot", "--json",
+                              "-o", os.path.join(TMP, "et_zth")], capture_output=True, text=True, encoding="utf-8")
+    try:
+        js_ = json.loads(r.stdout); z = js_.get("zth") or js_
+        import csv
+        with open(os.path.join(TMP, "et_zth", "zth.csv"), encoding="utf-8") as f:
+            rows = [x for x in csv.reader(f)][1:]
+        zend = float(rows[-1][1]); ok = abs(zend / float(z["Rth"]) - 1.) < 5e-3
+        info = f"Z_th(end) {zend:.4g} vs R_th {float(z['Rth']):.4g} K/W (die)"
+    except Exception as e:
+        ok = False; info = str(e)[:120] + r.stderr.strip()[-200:]
+    check("zth with a layered sink: the curve ends at the steady R_th", ok, info)
+
+def t_034b():
+    section("23. Grains, process defects and variability (0.3.4): templates, device files, seeds, Monte-Carlo")
+    exe = [sys.executable, os.path.join(HERE, "semiagent.py")]
+    names = ["Variability: 45nm NMOS, TiN gate grains", "Variability: 45nm NMOS, random dopants + rough edges",
+             "Grains: poly-Si resistor (grain-boundary barriers)", "Grains: Schottky diode on a patchy metal",
+             "Process defects: p+n diode with an epitaxial spike"]
+    grouped = {n for _, ns in M.template_groups() for n in ns}
+    check("the grains, process-defect and variability templates are in the menu (A and B variants)",
+          all(n in grouped and n in M.TEMPLATES for n in names) and all(n in M.TEMPLATE_VARIANTS for n in names),
+          str([n for n in names if n not in grouped]))
+    js = [json.loads(json.dumps(M.template_device_json(n, M.TEMPLATES[n]()))) for n in names]
+    t0_ = M.TEMPLATES[names[0]](); t1_ = M.TEMPLATES[names[1]]()
+    a = M.device_from_json(js[0])[0]; b = M.device_from_json(js[1])[0]
+    check("a device file keeps the grains and the variability (template -> JSON -> device)",
+          [g.to_dict() for g in M.grains_of(a)] == [g.to_dict() for g in M.grains_of(t0_)]
+          and M.var_settings(b["variability"]) == M.var_settings(t1_["variability"]),
+          str(M.random_parts(a) + M.random_parts(b)))
+    m3 = M.mc_device(js[0], 3); r3 = M.mc_device(js[1], 3)
+    check("mc_device: seed + i for every film and the variability, the device itself unchanged",
+          m3["meta"]["grains"][0]["seed"] == 4 and js[0]["meta"]["grains"][0]["seed"] == 1
+          and r3["meta"]["variability"]["seed"] == 4 and js[1]["meta"]["variability"]["seed"] == 1,
+          f"{m3['meta']['grains'][0]['seed']}, {r3['meta']['variability']['seed']}")
+    sg = [M.device_signature(M.device_from_json(d)[0], *M.device_from_json(d)[1:]) for d in (js[0], m3)]
+    check("another seed is another device for the solution cache (device_signature)", sg[0] != sg[1])
+    st = M.mc_stats([dict(Vth=0.30, Ion=1e-6), dict(Vth=0.32, Ion=1e-5), dict(Vth=None, Ion=-1e-4), {}])
+    check("mc_stats: mean and sample sigma; currents as magnitudes and decades; missing numbers left out",
+          st["Vth"]["n"] == 2 and abs(st["Vth"]["mean"] - 0.31) < 1e-12 and abs(st["Vth"]["sd"] - 0.02 ** 0.5 * 0.1) < 1e-12
+          and st["Ion"]["n"] == 3 and abs(st["Ion"]["lmean"] + 5.) < 1e-12 and abs(st["Ion"]["lsd"] - 1.) < 1e-12,
+          f"V_th {st['Vth']['mean']:.3f} V, sigma {st['Vth']['sd']:.4f}; I_on 10^{st['Ion']['lmean']:.2f} A, "
+          f"sigma {st['Ion']['lsd']:.2f} decades")
+    try:
+        SA.run_mc("PN Diode", seeds=2); ok = False; info = "no error"
+    except ValueError as e:
+        ok = "nothing in this device is random" in str(e); info = str(e)[:80]
+    check("mc refuses a device with nothing random", ok, info)
+    d = js[2]; d["Nz"] = 3                                      # (the poly-Si line on a coarse mesh: a fraction of a second)
+    p = os.path.join(TMP, "poly.json")
+    with open(p, "w", encoding="utf-8") as f: json.dump(d, f)
+    r = subprocess.run(exe + ["run", p, "--no-plot", "--json", "--out", os.path.join(TMP, "poly_run")],
+                       capture_output=True, text=True, encoding="utf-8")
+    try:
+        P = json.loads(r.stdout); rnd = P.get("random") or []
+        ok = any("grains (seed 1)" in x and "gap states" in x for x in rnd); info = "; ".join(rnd)[:160]
+    except Exception as e:
+        ok = False; info = str(e)[:100] + r.stderr.strip()[-200:]
+    check("run: the result tells what the grains drew (random: ...)", ok, info)
+    r = subprocess.run(exe + ["mc", p, "--seeds", "3", "--no-plot", "--json", "-o", os.path.join(TMP, "poly_mc")],
+                       capture_output=True, text=True, encoding="utf-8")
+    try:
+        P = json.loads(r.stdout); s_ = P["stats"]["Ilast"]
+        with open(os.path.join(TMP, "poly_mc", "mc.csv"), encoding="utf-8") as f:
+            rows = f.read().strip().splitlines()[1:]
+        cm = M.cmp_load(P["grid"])
+        ok = (s_["n"] == 3 and s_["lsd"] > 0.01 and len(rows) == 3 and cm.get("kind") == "mc" and len(cm["cells"]) == 3
+              and os.path.isfile(os.path.join(TMP, "poly_mc", "mc.json")))
+        info = f"I(1 V) {10 ** s_['lmean']:.3g} A, sigma {s_['lsd']:.3f} decades over {s_['n']} seeds"
+    except Exception as e:
+        ok = False; info = str(e)[:100] + r.stderr.strip()[-200:]
+    check("mc --seeds 3: one row per seed, the spread, a grid the GUI opens (kind mc)", ok, info)
+    dd = M.SD.Defect.from_dict(js[4]["defects"][0])
+    check("the epitaxial spike is a cone from the substrate (negative height: tip towards -y), doped n+",
+          dd.shape == "cone" and dd.b < 0 and dd.axis == "y" and "spike" in dd.kind.lower(), f"{dd.shape} {dd.b} {dd.axis} {dd.kind}")
+
+
 if __name__ == "__main__":
     t0 = time.time()
     try:
         for fn in (t_materials, t_mobility, t_breakdown, t_templates, t_families, t_pn_physics, t_derive, t_grid,
-                   t_waveform, t_transient, t_cli, t_029, t_0210, t_ac, t_fd, t_selfheat, t_031, t_032, t_032b, t_032c, t_033):
+                   t_waveform, t_transient, t_cli, t_029, t_0210, t_ac, t_fd, t_selfheat, t_031, t_032, t_032b, t_032c, t_033,
+                   t_034, t_034b):
             fn()
     finally:
         shutil.rmtree(TMP, ignore_errors=True)

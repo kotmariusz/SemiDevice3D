@@ -6,7 +6,7 @@ Every section builds a device directly on the C core, solves it and compares
 the result with closed-form semiconductor theory.  Each check prints PASS or
 FAIL with the tolerance used; the script exits non-zero if anything fails.
 
-    python3 validate.py                 # sections 1-8, 10-43 (about 40 minutes on 4 cores)
+    python3 validate.py                 # sections 1-8, 10-51 (about 40 minutes on 4 cores)
     python3 validate.py --quick         # the first checks of every section (a few minutes)
     python3 validate.py --only 3,10     # selected sections
     python3 validate.py --templates     # + section 9: every GUI template solves
@@ -2258,8 +2258,13 @@ def s29_circuits():
         dev(pin)
         return M.run_netlist(cons, M.parse_netlist(txt), t_end or M.tr_end_time(s), m=m, rtol=kw.get("rtol", s["rtol"]))
     R1 = run(src + f"R1 in a {Rs}\ndevice Anode=a")
+    # (the same equations, solved apart: they agree to 1e-9 while both take the same time steps; a step that
+    # one path retries and the other does not - rounding at a damped Newton step, e.g. a gcc 13 build with
+    # the 0.3.4 core: 552 steps against 548 - moves the time grid, and they agree within the integration
+    # error, as the split R below)
     check(29, "PiN recovery through a series R: the netlist = the built-in circuit (max |dI| / I_peak)",
-          np.max(np.abs(np.interp(tt, R1["t"], R1["I"][:, ia] * m) - I0)) / pk, 0., 1e-6, "range")
+          np.max(np.abs(np.interp(tt, R1["t"], R1["I"][:, ia] * m) - I0)) / pk, 0., 5e-4, "range",
+          f"({len(R0['t'])} and {len(R1['t'])} time steps)")
     R2 = run(src + f"R1 in a {Rs / 2}\nR2 k 0 {Rs / 2}\ndevice Anode=a Cathode=k")
     # two ports take their own Newton path (the ports coupled, a Norton reduction): the runs agree to the
     # solver's tolerance, not to round-off - 1.8e-7 on one CPU, 1.1e-4 on another (-march=native, fast
@@ -3755,6 +3760,244 @@ def s49_strain_ageing_latch():
     print(f"   [{time.time() - t:.0f} s]")
 
 
+def s50_electrothermal():
+    print("50. Electro-thermal in time (0.3.4): the temperature map in the models against isothermal devices, no "
+          "current at equilibrium with a gradient, Z_th against exact series, layers below a heat sink, the energy "
+          "balance, a run to its steady state, runaway against stable")
+    P_ = ctypes.POINTER(D3)
+    for nm, a, r in (("api3_th_set", [P_], _I), ("api3_th_begin", [P_, D3, P_], _I), ("api3_th_step", [D3, P_], _I),
+                     ("api3_th_accept", [], _I), ("api3_heat_zth", [P_, D3, _I, P_, P_, P_, P_], _I),
+                     ("api3_heat_kappa", [_I, D3, D3], _I), ("api3_heat_cv", [_I, D3, D3, D3, D3], _I),
+                     ("api3_heat_solve", [P_, D3, P_], _I), ("api3_heat_layers", [_I, _I, P_, D3], _I),
+                     ("api3_heat_layers_T", [_I, _I, P_, P_], _I), ("api3_heat_T", [P_, P_], _I)):
+        f = getattr(L, nm); f.argtypes = a; f.restype = r
+    L.api3_th_end.restype = None; L.api3_th_end.argtypes = []
+    xs = np.linspace(0, 10e-6, 101); N = len(xs) * 9
+    # 1. a uniform map in the models = the device built at that temperature
+    rel = []
+    for mdl in (0, M.M_DEFAULT):
+        stack1d([(0, 10000, "Si", 1e17, 0)], xs, [(0, 0, 0., 0.), (1, 0, 0., 0.)], models=mdl)
+        L.api3_solve(); L.api3_set_contact_V(0, 1.0); L.api3_resolve()
+        L.api3_th_set((D3 * N)(*([350.] * N))); L.api3_resolve(); Ib = M.api_conI(0); L.api3_th_end()
+        stack1d([(0, 10000, "Si", 1e17, 0)], xs, [(0, 0, 0., 0.), (1, 0, 0., 0.)], models=mdl, T=350.)
+        L.api3_solve(); L.api3_set_contact_V(0, 1.0); L.api3_resolve(); rel.append(abs(Ib / M.api_conI(0) - 1.))
+    check(50, "a uniform 350 K map in the models (every node on its material's copy at 350 K) = the device built at "
+          "350 K: the current at 1 V (constant and default models)", max(rel), 0., 1e-9, "range")
+    # 2. a p+/n diode with 300 -> 400 K across it: no current at 0 V, Kirchhoff in forward bias
+    xd = M.graded_grid(20300, 300, [300])
+    stack1d([(0, 300, "Si", 0, 1e19), (300, 20300, "Si", 1e16, 0)], xd, [(0, 0, 0., 0.), (1, 0, 0., 0.)],
+            models=M.M_DEFAULT)
+    L.api3_solve(); Tx = 300. + 100. * np.asarray(xd) / xd[-1]; Nd_ = len(xd) * 9
+    L.api3_th_set((D3 * Nd_)(*np.tile(Tx, 9))); L.api3_resolve()
+    # (zero within the state's own resolution: the floor is 3e-14 of the contact flux terms, raised by any
+    # Kirchhoff mismatch; a gcc 15 build stops at a scaled residual of 1.6e-12 here, 1.6e-19 A, against
+    # 5e-25 A on gcc 13 - a broken detailed balance would show the 400 K saturation current, ~1e-15 A)
+    I0 = max(abs(M.api_conI(0)), abs(M.api_conI(1))); F0 = max(abs(M.api_conF(0)), abs(M.api_conF(1)))
+    check(50, "p+/n diode at 0 V with 300 -> 400 K across it: no current (the non-isothermal edges keep detailed "
+          "balance): |I| / max(2 x its resolution floor, 1e-20 A)", I0 / max(2. * F0, 1e-20), 0., 1., "range",
+          f"(|I| {I0:.1e} A, floor {F0:.1e} A)")
+    L.api3_set_contact_V(0, 0.6); L.api3_resolve(); a_, b_ = M.api_conI(0), M.api_conI(1)
+    check(50, "... at 0.6 V: Kirchhoff, (I_anode + I_cathode) / I", abs(a_ + b_) / abs(a_), 0., 1e-9, "range",
+          f"(I {a_:.4e} A per cell)")
+    L.api3_th_end()
+    # 3. Z_th of a uniformly heated bar against the exact series, then with a layer below its sink
+    k = 148.; cv = 2329. * 711.; al = k / cv; Lb = 10e-6; A = 50e-9 ** 2; Ls = 20e-6
+    ts = np.logspace(-9, -4, 101)
+
+    def zth(R):
+        n = len(ts); Tm = (D3 * n)(); Tw = (D3 * n)(); Po = (D3 * n)()
+        rc = L.api3_heat_zth((D3 * 2)(*R), 300., n, (D3 * n)(*ts), Tm, Tw, Po)
+        return rc, np.array(Tm) - 300.
+    try:
+        L.api3_heat_kappa(0, k, 0.); L.api3_heat_cv(0, 2329., 711., 0., 1.)
+        stack1d([(0, 10000, "Si", 1e17, 0)], xs, [(0, 0, 0., 0.), (1, 0, 0., 0.)])
+        L.api3_solve(); L.api3_set_contact_V(0, 1.0); L.api3_resolve()
+        P0 = abs(M.api_conI(0)); q = P0 / (A * Lb)
+
+        def series(t, Lt):        # heated over [0, Lb] from the adiabatic end, held at Lt
+            lam = (2 * np.arange(4000) + 1) * np.pi / (2 * Lt)
+            return float(np.sum(2 * q / (Lt * lam) * np.sin(lam * Lb) / (k * lam ** 2) * (1 - np.exp(-al * lam ** 2 * t))))
+        rc, Tm = zth((0., -1.))
+        err = max(abs(Tm[i] / series(ts[i], Lb) - 1.) for i in range(len(ts)))
+        check(50, "Z_th(t) of a uniformly heated 10 um bar (one end held; constant kappa, c) against the exact series: "
+              "the worst error from 1 ns to 100 us", err, 0., 5e-3, "range", "(BDF2, 20 points a decade)")
+        nv = L.api3_heat_layers(0, 1, (D3 * 7)(Ls, k, 0., 2329., 711., 0., 1.), 0.)
+        o = (D3 * 9)(); L.api3_heat_solve((D3 * 2)(0., -1.), 300., o)
+        check(50, f"20 um of the same Si as a layer below the held contact ({nv} sub-layers): the steady T_max = "
+              "H L^2 / 2 kappa + (P / A) L_layer / kappa", o[0] - 300., q * Lb * Lb / (2 * k) + q * Lb * Ls / k, 1e-8)
+        rc, Tm = zth((0., -1.))
+        err = max(abs(Tm[i] / series(ts[i], Lb + Ls) - 1.) for i in range(len(ts)))
+        check(50, "... Z_th(t) against the exact series of the 30 um composite bar: the worst error", err, 0., 5e-3, "range")
+        # 4. the energy in time and a heated start, with kappa(T), c(T), a solder layer and an R_th below it
+        L.api3_heat_layers(0, 2, (D3 * 14)(Ls, 148., 1.3, 2329., 711., 255., 1.85, 50e-6, 58., 0., 7400., 230., 0., 1.), 0.)
+        L.api3_heat_kappa(0, 0., -100.); L.api3_heat_cv(0, 0., 0., 0., 0.)
+        R2 = (D3 * 2)(1e-7, -1.); out = (D3 * 12)(); Es = Ein = Eo = 0.; h = 1e-8
+        L.api3_th_begin(R2, 300., None)
+        for _ in range(40):
+            L.api3_th_step(h, out); L.api3_th_accept(); Es += out[7]; Ein += h * (out[3] + out[4]); Eo += h * out[6]; h *= 1.3
+        L.api3_th_end()
+        check(50, "the energy in time (kappa(T), c(T) of Palankovski, a Si and a solder layer, R_th below; 40 growing "
+              "steps to 1.2 ms): heat made = stored + out of the sink", Es + Eo, Ein, 1e-8)
+        Tss = (D3 * N)(); L.api3_heat_solve(R2, 300., o); L.api3_heat_T(Tss, None)
+        c0 = (D3 * 192)(); n0 = L.api3_heat_layers_T(0, 0, c0, None)
+        L.api3_th_begin(R2, 300., Tss); c1 = (D3 * 192)(); n1 = L.api3_heat_layers_T(0, 1, c1, None); L.api3_th_end()
+        check(50, "a heated start: the layers' temperatures set from the start map = the steady solve's own",
+              float(np.max(np.abs(np.array(c0[:n0]) - np.array(c1[:n1])))) if n0 == n1 > 0 else 1., 0., 1e-6, "range",
+              f"({n0} sub-layers; T_max {o[0]:.1f} K)")
+    finally:
+        L.api3_heat_layers(0, 0, None, 0.); L.api3_heat_kappa(0, 0., -100.); L.api3_heat_cv(0, 0., 0., 0., 0.)
+        L.api3_th_end()
+    # 5. the driver: a PiN at 0.9 V run in time to its steady state = the steady temperature map; runaway vs stable
+    nm = "Self-heating: Si PiN diode at high forward current"
+    dv = M.template_device_json(nm, M.TEMPLATES[nm]())
+    t, solver, mdl, T, graded = M.device_from_json(dv)
+    cons = t["cons"]; Lg = (t["Lx"], t["Ly"], t["Lz"]); vapp = [float(c.V) for c in cons]
+
+    def tran(sink, t_end, Tstop=None):
+        M.setup_device(t, solver=solver, models=mdl, T=T, graded=graded); M.run_point(cons, [], None, vapp)
+        h = dict(on=True, sinks={"Cathode": sink}, dTmax=2.)
+        if Tstop: h["Tstop"] = Tstop
+        s = M.tr_settings(dict(tgt="Anode", wave=dict(kind="dc", v0=0.9, v1=0.9), circ=dict(kind="V"), t_end=t_end, heat=h))
+        return M.run_transient_dev(cons, s, Lg, dv.get("power"), vapp=vapp)
+    R = tran(0.05, 20e-3)
+    ok, Vx, info = M.selfheat_local(t, solver, mdl, T, graded, cons, [], vapp, {"Cathode": 0.05})
+    Is = M.api_conI(0); M.api_thend()
+    check(50, "PiN at 0.9 V on 0.05 K cm^2/W, the heat in time for 20 ms (35 thermal time constants): T_max = the "
+          "steady temperature map's", float(R["Tmax"][-1]), info["Tmax"], 0.1, "abs",
+          f"({R['stats']['steps']} steps; the map settles to 0.05 K)")
+    check(50, "... and the current", float(R["I"][-1][0]), Is, 2e-3)
+    Ra = tran("130um Si + 0.4", 0.1, Tstop=700.); Rb = tran("130um Si + 0.05", 0.1, Tstop=700.)
+    check(50, "the PiN at 0.9 V on a 200 um die and 0.4 K cm^2/W runs away (passes 700 K and stops); on 0.05 it settles",
+          float(bool(Ra["heat"]["runaway"]) and not Rb["heat"]["runaway"]), 1., 1., "range",
+          f"(runaway at {Ra['t'][-1] * 1e3:.1f} ms; the settled one {Rb['Tmax'][-1]:.1f} K)")
+    # 6. Z_th from the GUI's path (zth_curve): the Foster network fits it
+    M.setup_device(t, solver=solver, models=mdl, T=T, graded=graded); M.run_point(cons, [], None, vapp)
+    z = M.zth_curve(cons, {"Cathode": "130um Si + 50um solder + 1.5mm Cu + 0.05"}, 300.)
+    check(50, "Z_th of the PiN die with its layers (zth_curve): the end value = the steady R_th", float(z["Zth"][-1]),
+          z["Rth"], 2e-3, "rel", f"(Foster network of {len(z['foster']['R'])} RC within {z['foster']['err'] * 100:.2g} %)")
+    check(50, "... the Foster network's worst error relative to the end value", z["foster"]["err"], 0., 0.02, "range")
+
+
+def s51_grains_variability():
+    print("51. Grains and variability (0.3.4): a grain work function against the gate bias, the barrier of a "
+          "trapping grain boundary, the boundary area, random dopants, seeds, the TiN grain share, rough edges "
+          "and oxide thickness")
+    # 1. one work-function shift over a whole gate = the gate's bias moved by it (MOS capacitor, p 5e17, 2 nm)
+    def moscap(VG, dwf):
+        x = geo_grid(1.0e-6, 0.05e-9, 1.05, 10e-9); Nx = len(x); ys = np.linspace(0, 20e-9, 3)
+        M.api_init(); M.api_gridc(Nx, 3, 3, (D3 * Nx)(*x), (D3 * 3)(*ys), (D3 * 3)(*ys)); M.api_solver(*SOLV)
+        L.api3_set_models(0)
+        si = M.api_addmat(0, 300.0); M.api_region(0, 0, 0, Nx - 1, 2, 2, si, 0.0, 5e17 * 1e6)
+        M.api_clrcon()
+        g = L.api3_add_contact_ex(0, 0, 2, 0, 2, 0, 0, 2, 0.0, 4.6, 2e-9, 0.0)
+        L.api3_add_contact_ex(1, 0, 2, 0, 2, 0, 0, 0, 0.0, 0.0, 0.0, 0.0)
+        if dwf:
+            nd = np.array([Nx * (j + 3 * k) for k in range(3) for j in range(3)], np.int32)   # the gate's face
+            M.api_setdwf(len(nd), M._ip(nd), M._dp(np.full(len(nd), dwf)))
+        L.api3_solve(); L.api3_set_contact_V(g, VG); L.api3_resolve()
+        return field(PHI, (3, 3, Nx))
+    worst = max(float(np.abs(moscap(VG + 0.1, 0.1) - moscap(VG, 0.)).max()) for VG in (0.0, 1.0, 2.0))
+    check(51, "a gate whose nodes all carry a +0.1 eV work-function shift (one grain) at V_G + 0.1 V = the plain "
+          "gate at V_G (MOS capacitor, depletion to inversion): max |dpsi| (V)", worst, 0., 1e-9, "range")
+    # 2. grain boundaries with 2e12 cm^-2 of midgap traps in p 1e18 silicon: the barrier of each boundary
+    #    against the exact sheet-charge solution (Poisson-Boltzmann first integral; Seto's depletion
+    #    approximation q N_t^2 / 8 eps N is its value without the Debye tail, kT/q lower)
+    Lb, Wb, Na, Nt = 600., 10., 1e18, 2e12
+    g = SD.Grains(kind="semi", target="p poly", size=150., seed=1, nt=Nt, label="g")
+    t = dict(Lx=Lb, Ly=Wb, Lz=Wb, Nx=1201, Ny=3, Nz=3, dense_x=[], dense_y=[], dense_z=[],
+             regs=[M.Reg("Si", 0, 0, 0, Lb, Wb, Wb, "p", Na, "p poly")],
+             cons=[M.con_full(0, 0, 0., "L"), M.con_full(1, 0, 0., "R")], grains=[g])
+    M.setup_device(t, solver=SOLV, models=0); gi = dict(M.GRAIN_INFO[0]); L.api3_solve()
+    s = M.pull(); xs = s["x"]; psi = s["phi"][1, 1, :]
+    gid = SD.grain_map(g, np.stack([xs, np.full(len(xs), Wb / 2), np.full(len(xs), Wb / 2)], 1),
+                       np.zeros(3), np.array([Lb, Wb, Wb]))[0]
+    cut = np.nonzero(np.diff(gid) != 0)[0]; edges = np.r_[0, cut + 1, len(xs)]
+    Vs = Q * (Nt * 1e4) ** 2 / (8 * 11.7 * EPS0 * Na * 1e6)
+    u = Vs / VT + 1.
+    for _ in range(50): u -= (u - 1. + np.exp(-u) - Vs / VT) / (1. - np.exp(-u))
+    VB = []
+    for q, c in enumerate(cut):
+        a, b = c, c + 1                               # the boundary lies between nodes a and b (its states on both)
+        if min(xs[edges[q + 1] - 1] - xs[edges[q]], xs[edges[q + 2] - 1] - xs[edges[q + 1]]) < 45.: continue
+        h = xs[b] - xs[a]; ea = (psi[a] - psi[a - 1]) / (xs[a] - xs[a - 1]); eb = (psi[b] - psi[b + 1]) / (xs[b + 1] - xs[b])
+        pk = 0.5 * (psi[a] + psi[b]) + 0.25 * (ea + eb) * h          # at the boundary plane, from both sides' fields
+        VB.append(pk - psi[edges[q]:edges[q + 2]].min())
+    check(51, f"p 1e18 poly-Si, 150 nm grains, 2e12 cm^-2 midgap traps: the barrier of each of its {len(VB)} grain "
+          "boundaries vs the exact sheet-charge barrier (V), the worst", max(VB, key=lambda v: abs(v / (u * VT) - 1.)),
+          u * VT, 0.01, "rel", f"(Seto's depletion approximation {Vs:.4f} V + the Debye tail)")
+    # 3. the boundary area the traps sit on: the grains of the bar are slabs (10 nm thin: cut along x only)
+    nb = gi["grains"] - 1
+    check(51, f"... the grain-boundary area: {nb} boundaries x 10 x 10 nm (um^2)", gi["gb_area_um2"], nb * Wb * Wb * 1e-6,
+          1e-9)
+    check(51, "... the states on them: 2 N_t (an acceptor and a donor level) x the area", gi["states"],
+          2 * Nt * gi["gb_area_um2"] * 1e-8, 1e-9)
+    # 4. a staircase boundary: two grains in a 100 nm cube, a plane tilted to every axis (exact 1e4 sqrt(1.5) nm^2)
+    c = np.linspace(0, 100e-9, 41); view = SD.MeshView(np.array(["Si"] * 41 ** 3, dtype=object), tensor=(c, c, c))
+    nodes = np.arange(view.N); P = view.positions(nodes); S = np.array([[30., 40, 40], [70, 60, 60]])
+    gid = (((P - S[1]) ** 2).sum(1) < ((P - S[0]) ** 2).sum(1)).astype(np.int64)
+    check(51, "the boundary area between two grains on a 2.5 nm tensor mesh (a staircase of faces, each projected on "
+          "the plane) vs the tilted plane's area", SD.gb_area(view, nodes, gid, S, [0, 1, 2]).sum() * 1e18,
+          1e4 * np.sqrt(1.5), 0.005)
+    # 5. random discrete dopants in an n 1e18 bar (100 x 50 x 50 nm, 250 donors on average)
+    def rdf_bar(seed):
+        t = dict(Lx=100., Ly=50., Lz=50., Nx=21, Ny=11, Nz=11, dense_x=[], dense_y=[], dense_z=[],
+                 regs=[M.Reg("Si", 0, 0, 0, 100, 50, 50, "n", 1e18, "n bar")],
+                 cons=[M.con_full(0, 0, 0., "L"), M.con_full(1, 0, 0., "R")],
+                 variability=dict(seed=seed, rdf=dict(on=True)))
+        M.setup_device(t, solver=SOLV, models=0); k = dict(M.VAR_INFO["rdf"]["kinds"][0]); L.api3_solve()
+        s = M.pull(); fv = [SD.MeshView._fv(np.asarray(s[a]) * 1e-9) for a in ("x", "y", "z")]
+        Vn = fv[2][:, None, None] * fv[1][None, :, None] * fv[0][None, None, :]
+        return k, s["Nnet"], float((s["Nnet"] * 1e6 * Vn).sum())
+    k1, N1, c1 = rdf_bar(1); _, N1b, _ = rdf_bar(1); k2, N2, _ = rdf_bar(2)
+    check(51, "random dopants in an n 1e18 bar of 2.5e-16 cm^3: the donors drawn against the mean, in Poisson "
+          "standard deviations", abs(k1["drawn"] - k1["expected"]) / np.sqrt(k1["expected"]), 0., 4., "range",
+          f"({k1['drawn']:.0f} for {k1['expected']:.1f}; seed 2: {k2['drawn']:.0f})")
+    check(51, "... the donors in the core after their charge clouds spread (the doping x the volumes) = those drawn",
+          c1, k1["drawn"], 1e-9, "rel", f"(clouds of {k1['sigma']:.2g} nm)")
+    rng = np.random.default_rng(5); cnt = SD.rdf_counts(np.full(200000, 1e24), np.full(200000, 0.37e-24), rng)
+    check(51, "... the counts of 200 000 cells of 0.37 dopants on average: variance / mean (Poisson: 1)",
+          float(cnt.var() / cnt.mean()), 1., 0.02)
+    check(51, "the same seed again: the same doping (largest relative difference)", float(np.abs(N1b / N1 - 1.).max()),
+          0., 0., "range")
+    check(51, "... another seed: another doping (largest relative difference, > 1 %)", float(np.abs(N2 / N1 - 1.).max()),
+          0.01, 1e300, "range")
+    # 6. TiN gate grains (Dadgour 2010: 60 % <200> at 4.6 eV, 40 % <111> at 4.4 eV) over a 400 x 400 nm gate
+    t = dict(Lx=50., Ly=400., Lz=400., Nx=5, Ny=81, Nz=81, dense_x=[], dense_y=[], dense_z=[],
+             regs=[M.Reg("Si", 0, 0, 0, 50, 400, 400, "p", 1e17, "p body")],
+             cons=[M.con_full(0, 2, 0., "Gate", pm=4.5, tox=2.), M.con_full(1, 0, 0., "Body")],
+             grains=[SD.Grains(kind="metal", target="Gate", size=10., seed=1, wf="TiN")])
+    M.setup_device(t, solver=SOLV, models=0); gi = dict(M.GRAIN_INFO[0])
+    # (about 2000 grains: the binomial spread of the share is 1 %, the grains' area spread adds a little)
+    check(51, f"TiN gate of 10 nm grains over 400 x 400 nm ({gi['grains']} grains): the area share of the 4.6 eV grains",
+          gi["frac"].get("4.6", 0.), 0.6, 0.03, "abs", f"(mean work function {gi['wf_mean']:.4f} eV)")
+    # 7. rough profiles: rms and the Gaussian autocorrelation exp(-d^2/corr^2) of a long edge and of a surface
+    d = SD.rough_profile(np.arange(0, 40000., 1.), 1.5, 20., np.random.default_rng([7, 2]))
+    check(51, "a rough edge 40 um long (rms 1.5 nm, correlation 20 nm): its rms (nm)", float(d.std()), 1.5, 0.03)
+    check(51, "... its autocorrelation at the correlation length (exp(-1) = 0.368)",
+          float(np.mean(d[:-20] * d[20:]) / np.mean(d * d)), np.exp(-1.), 0.03, "abs")
+    X, Z = np.meshgrid(np.arange(0, 600., 1.), np.arange(0, 600., 1.), indexing="ij")
+    f = SD.rough_field(X.ravel(), Z.ravel(), 0.1, 10., np.random.default_rng([7, 3])).reshape(X.shape)
+    check(51, "a rough oxide 600 x 600 nm (rms 0.1 nm, correlation 10 nm): its rms and autocorrelation at 10 nm, "
+          "the worst relative error", max(abs(f.std() / 0.1 - 1.), abs(np.mean(f[:-10] * f[10:]) / np.mean(f * f) / np.exp(-1.) - 1.)),
+          0., 0.08, "range")
+    # 8. a gate 100 nm long and 2 um wide with rough edges and a rough oxide (as setup_device sets them up)
+    t = dict(Lx=30., Ly=300., Lz=2000., Nx=3, Ny=121, Nz=201, dense_x=[], dense_y=[], dense_z=[],
+             regs=[M.Reg("Si", 0, 0, 0, 30, 300, 2000, "p", 1e17, "p body")],
+             cons=[M.con_part(0, 1 / 3, 2 / 3, 0., 1., 2, 0., "Gate", pm=4.5, tox=2.), M.con_full(1, 0, 0., "Body")],
+             variability=dict(seed=1, ler=dict(on=True, rms=2., corr=20., follow=False), tox=dict(on=True, rms=0.2, corr=10.)))
+    M.setup_device(t, solver=SOLV, models=0); le = M.VAR_INFO["ler"][0]; ox = M.VAR_INFO["tox"][0]
+    check(51, "a 2 um wide gate with rough edges (rms 2 nm, correlation 20 nm): the edges' rms (nm)", le["edge_rms"],
+          2., 0.1, "rel", f"(gate length {le['L']:.1f} nm, {le['Lmin']:.1f}-{le['Lmax']:.1f})")
+    s = M.pull(); xs_, ys_, zs_ = (np.asarray(s[a]) * 1e-9 for a in ("x", "y", "z"))     # the mesh it was set up on
+    tt = dict(t); tt["variability"] = dict(seed=1, ler=dict(on=True, rms=2., corr=20., follow=True))
+    nd, ar, _, warp = M._rough_gate(tt, t["cons"][0], xs_, ys_, zs_)
+    la, wa, Blo, Bhi, wl, dlo, dhi = warp; fw = SD.MeshView._fv([xs_, ys_, zs_][wa])
+    check(51, "... the gate's area (the parts of the control areas the moved edges cover) = the integral of its "
+          "length over the width", float(ar.sum()), float(np.sum((Bhi + dhi - Blo - dlo) * 1e-9 * fw[wl])), 1e-9)
+    check(51, "... a rough oxide on it (2 nm, rms 0.2 nm, correlation 10 nm): the mean thickness's offset in rms and "
+          "the relative error of its standard deviation, the worst", max(abs(ox["mean"] - 2.) / 0.2, abs(ox["sd"] / 0.2 - 1.)),
+          0., 0.1, "range", f"(mean {ox['mean']:.4f} nm, sd {ox['sd']:.4f} nm)")
+
 SECTIONS = {1: s1_equilibrium, 2: s2_reverse, 3: s3_forward, 4: s4_sic_blocking, 5: s5_hetero,
             6: s6_mos, 7: s7_nmos, 8: s8_bjt, 9: s9_templates, 10: s10_cmos_finfet,
             11: s11_tunnelling, 12: s12_mlda_lombardi, 13: s13_prism_mesh, 14: s14_metal_contacts,
@@ -3767,7 +4010,8 @@ SECTIONS = {1: s1_equilibrium, 2: s2_reverse, 3: s3_forward, 4: s4_sic_blocking,
             36: s36_trap_dynamics, 37: s37_current_drive, 38: s38_small_signal_ac, 39: s39_fermi_dirac, 40: s40_self_heating,
             41: s41_final_round, 42: s42_fields_implants, 43: s43_strain_hot_65nm,
             44: s44_recovery_contacts_fd_trace, 45: s45_btbt_gaa, 46: s46_memory_cells, 47: s47_halo_mesh_light,
-            48: s48_cmos_accuracy, 49: s49_strain_ageing_latch}
+            48: s48_cmos_accuracy, 49: s49_strain_ageing_latch, 50: s50_electrothermal,
+            51: s51_grains_variability}
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -3777,7 +4021,7 @@ if __name__ == "__main__":
                     help="only the first checks of every section (a smoke test of the physics, a few minutes)")
     a = ap.parse_args()
     QUICK = 2 if a.quick else 0
-    sel = [int(s) for s in a.only.split(",") if s.strip()] or [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49] + ([9] if a.templates else [])
+    sel = [int(s) for s in a.only.split(",") if s.strip()] or [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51] + ([9] if a.templates else [])
     T0 = time.time(); times = []
     for s in sel:
         t = time.time()

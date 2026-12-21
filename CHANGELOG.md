@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.4 (2026-12-21) - the heat in time (electro-thermal transient, layers below a heat sink, Z_th); grains, process defects and statistical variability with a Monte-Carlo over seeds; runs that repeat bit for bit
 
 - Runs that continue from the previous solution: one that fails is
   solved once more from equilibrium by itself (as Run → Forget solution),
@@ -40,6 +40,142 @@
   template with its gates at 1.5 V: the normal path fails (the Gummel
   loops of the drain's first sub-steps stop gaining within 60 iterations),
   the careful one solves in 19 s. Core `api3_set_careful`.
+- The heat in time (electro-thermal transient). Sweep page → Transient →
+  **Heat in time** (agent `transient DEVICE --heat "Drain=..."` with
+  `--heat-dt`, `--heat-start steady` and `--heat-stop`; device files
+  `transient.heat`): the lattice temperature map is stepped with the
+  device. Each time level's heat drives a step of the heat equation
+  ρc(T) ∂T/∂t − ∇·(κ(T)∇T) = H, and the new map goes into the models for
+  the next level; a step that would move a node by more than max ΔT/step
+  (2 K) is cut and taken again. The heat capacity c(T) is Palankovski's law
+  (Si, Ge, GaAs, InP, SiO2, Si3N4; 4H-SiC and GaN fitted to c_p at 300 and
+  600 K and the Dulong-Petit limit). The run starts at the ambient (a pulse
+  into a cold device) or from the t = 0 bias point's own steady map. The
+  Transient tab's **Temperature** panel shows the hottest node, the
+  heat-weighted mean rise and the heat made; the time slider shows each
+  snapshot's map (3D Slicer, `lattice T`); results files keep `tr_Tmax`,
+  `tr_Tw`, `tr_Ph`, `tr_Pout`, `tr_Eth`. A run stops when the hottest node
+  passes 1500 K, or the set `heat.Tstop`, and says the device runs away.
+  The heat made equals the heat stored plus the heat out of the sinks to
+  rounding (the agent's `heat.energy`).
+- The temperature map in the models. Each semiconductor node takes a
+  copy of its material at its own temperature (rounded to 0.05 K, up to
+  16 384 copies): band gap, densities of states, n_i, mobility, saturation
+  velocity, impact ionisation, lifetimes. The current between two nodes at
+  different temperatures follows the quasi-Fermi levels (no current at
+  equilibrium however the temperature varies). Used by the heat in time and
+  by the new self-heating check box **temperature map in the models (each
+  node at its own T)** (`solver.selfheat.local`): Run solves the bias point,
+  puts its heat map into the models and solves again until no node moves by
+  more than 0.05 K - not one uniform device temperature as before.
+- Layers below a heat sink: a sink's value can list the die, the die
+  attach and the package below the contact, then the R_th below the last
+  one, e.g. `Drain=248um Si + 50um solder + 1.27mm Cu + 0.14`. They store
+  and carry heat in a 1-D chain of sub-layers under the contact (no
+  current), in the steady heat map, the self-heated bias point, the heat in
+  time and Z_th. Materials: Si, SiC, GaN, GaAs, Ge, InP, Cu, Al, Mo, Ag,
+  solder (SAC305), SnPb, AuSn, silver sinter, AlN, Al2O3, Si3N4, thermal
+  grease, FR4; thicknesses in nm, um, mm or mil.
+- Analysis → **Thermal impedance Z_th at this bias** (agent `zth DEVICE
+  --sinks "Drain=..."`): the hottest node's rise over the power after the
+  present solution's heat is switched on at t = 0 - the datasheet's
+  single-pulse Z_th curve - with the steady R_th and a Foster RC network
+  fitted to it (R_i ≥ 0 by non-negative least squares); die values when the
+  Sweep page names a power device area.
+- Five templates in the new group **Electro-thermal (heat in time)**: a
+  MOSFET short circuit (25 V for 10 µs, 84 A: 386 K at the end of the
+  pulse, the current 16 % down), a PiN diode surge current (300 A, 10 ms
+  half-sine: 422 K after the peak), an NPN that runs away in time (warms for
+  30 ms, then 400 to 900 K in 12 µs) and the same NPN on a good heat sink
+  (settles at 304 K), and the Z_th of a power MOSFET die on a TO-220 tab
+  (4.15 K/W steady, 0.46 K/W at 1 ms).
+- `validate.py` section 50 (13 checks): a uniform 350 K map against the
+  device built at 350 K, no current at equilibrium across a 300 to 400 K
+  gradient, Kirchhoff, Z_th of a bar and of a layered bar against the exact
+  series, the energy balance, the heated start, a PiN's heat in time to its
+  steady state against the self-heated bias point, runaway against a stable
+  sink, the Foster fit. `tests/test_agent.py` and `tests/gui_smoke.py`
+  check the new commands and windows.
+- Grains (Defects page → **Grains (polycrystalline films)**; device files
+  `meta.grains`): the metal of a contact or a semiconductor region cut into
+  Poisson-Voronoi grains of a mean size (equiaxed, or in columns along an
+  axis), from a seed. A metal grain takes a work function: from its
+  orientation (sets TiN 4.6/4.4 eV 60/40 %, TaN, MoN after Dadgour et al.
+  2010, or your own list) or a Gaussian spread σ around the contact's own
+  (Schottky barrier patches). The core holds a work-function shift per node
+  (`api3_set_dwf`), used wherever the contact's work function is: the gate
+  condition, the Schottky barrier, thermionic emission and tunnelling. A
+  semiconductor's grain boundaries are sheets of gap states (D_it across
+  the gap, or N_t of an acceptor and a donor level at midgap: Seto's
+  trapping boundaries), on each node's share of the boundary's true area
+  (the staircase of mesh faces projected on the boundary's normal). The
+  run log says what was drawn.
+- Variability (Defects page → **Variability**; `meta.variability`), from
+  one seed: random discrete dopants (a Poisson number in every control
+  volume, each dopant's charge spread over a cloud of half the mean dopant
+  spacing, after Sano et al. 2002; the dopants kept exactly), rough gate
+  edges (Gaussian-correlated edge profiles of an rms and a correlation
+  length; each node's gate area covers the moved edges, and the source and
+  drain doping can follow them) and a rough gate oxide (the thickness as a
+  correlated field, each node's gate capacitance scaled). Rough edges and
+  oxides need the rectangular mesh.
+- Analysis → **Monte-Carlo over seeds** (agent `mc DEVICE --seeds N`): the
+  device's sweep once per seed, every seed moved on by 0, 1, 2 ..., as a
+  comparison grid (2-36 seeds) with the view **Spread over seeds**:
+  histograms and the mean, σ and range of V_th, SS, I_on and I_off (in
+  decades), BV and R_on. The agent writes `mc.csv`, `mc.json` and `mc.png`
+  (and the grid, which Compare devices opens with its results); `run`
+  lists what each random part drew.
+- Process defects (a new library category): epitaxial spike (the n+
+  substrate's dopant up into the epitaxial layer, a cone), doping spike
+  (p+), diffusion pipe (emitter dopant down a dislocation), seam (a sheet
+  of states where growth fronts meet) and keyhole void (left in a trench
+  fill). New shapes cone and ellipsoid; a doped defect of any shape sets
+  its own doping in place of the host's.
+- Five templates in the new group **Grains, process defects &
+  variability**: a 45 nm NMOS with a TiN gate of 10 nm grains (16 seeds:
+  V_th 0.326 V, σ 25 mV - Dadgour's estimate for 16 grains is 24.5 mV),
+  the same NMOS with random dopants and rough gate edges (σ 18 mV, the
+  mean 12 mV below the smooth device), a poly-Si resistor whose grain
+  boundaries trap carriers (3.7 MΩ at 50 mV against 22 kΩ for
+  single-crystal silicon), a Schottky diode on a patchy metal (σ 0.1 eV:
+  J0 200 times higher, ideality 1.61 against 1.11) and a p+n diode with
+  an epitaxial spike 3 µm into its drift layer (BV 36.0 V against
+  51.9 V).
+- `validate.py` section 51 (17 checks): a work-function shift on every
+  gate node against the same shift of the gate voltage (6e-14 V), the
+  barrier of trapping grain boundaries against the exact sheet-charge
+  solution (Seto's depletion approximation plus the Debye tail: −0.16 %),
+  their area and states, a tilted boundary on a staircase mesh (−0.08 %),
+  random dopants (the Poisson draw, the dopants kept, the counts'
+  variance), the same and another seed, a TiN gate's 60 % share, rough
+  edges and surfaces (rms, autocorrelation), a rough gate's area and oxide.
+  `tests/gui_smoke.py` and `tests/test_agent.py` check the new pages,
+  device files and the `mc` command.
+- A DC Newton step that ends with a quasi-Fermi level outside the span
+  of the terminals' levels (impossible without generation: the maximum
+  principle) has it clamped and is solved again. The inversion electrons
+  of a MOS capacitor - a floating population, a nearly singular mode of
+  the Jacobian - settled up to 1000 times too low on a gcc 15 build (the
+  compiler of GitHub's Ubuntu runners), and `validate.py` section 12
+  failed there; gcc 13 and gcc 15 now agree to 5 digits. Not with light,
+  impact ionisation, band-to-band tunnelling, a temperature map or in a
+  transient. Newton also takes a step at its round-off floor as
+  converged only with freshly factored Jacobians.
+- `validate.py`: section 50's zero current with a temperature gradient is
+  compared with the state's resolution floor (a gcc 15 build gives 1.6e-19
+  A, gcc 13 5e-25 A), section 29's netlist against the built-in circuit to
+  5e-4 (the two take a few different time steps after code changes).
+- The I-V summary (I-V tab, agent) no longer finds a tunnel (Esaki) peak in
+  currents under the resolution floor or above 3 V (the snapback of a
+  breakdown, sorted by voltage, looked like a peak and a valley), and the
+  agent no longer fits a diode ideality to the branch that broke down (a
+  reverse sweep's noise reported a peak-to-valley ratio of 1e284; a knee
+  traced by current an ideality of 0.5 or 1.5, which also hid the reverse
+  current).
+- A transient driven only from an insulated gate (e.g. a gate pulse with
+  the drain held) no longer reports a reverse-recovery time and charge for
+  the gate: the gate current is the displacement current of its oxide.
 
 ## 0.3.3 (2026-12-17) - CMOS accuracy (poly-gate depletion, boron penetration, 45 nm high-k/metal gates, non-local impact ionisation); SiGe relaxation and stress at the device's width; hot-carrier ageing fitted to measurements; field plates; the thyristor's gate swept through latching
 

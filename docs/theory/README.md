@@ -45,11 +45,13 @@ the models.
 **Beyond drift-diffusion**
 
 8. [Light and heat](08-light-and-heat.md): optical generation, solar
-   cells and photodiodes, self-heating
-9. [Process, strain and hot carriers](09-process-strain-hot-carriers.md):
+   cells and photodiodes, self-heating, the heat in time and Z_th
+9. [Process, strain, hot carriers and variability](09-process-strain-hot-carriers.md):
    ion implantation (Pearson IV profiles) and annealing, boron through
    the gate oxide, mechanical stress (relaxed SiGe, 3-D), the
-   lucky-electron model, ageing and its fit to measurements
+   lucky-electron model, ageing and its fit to measurements; grains
+   (work functions, trapping boundaries), random dopants, rough edges and
+   process defects
 10. [Memory and tunnel devices](10-memory-and-tunnel-devices.md):
     floating-gate and charge-trap flash, the 6T SRAM, the Esaki diode, the
     tunnel FET, GAA stacks
@@ -60,7 +62,7 @@ the models.
     DIBL, ideality, breakdown and edge terminations, capacitances,
     $`f_T`$, reverse recovery
 12. [How it is checked](12-validation.md): the method, the main closed
-    forms, and all 48 sections of `validate.py` mapped to the chapters
+    forms, and all 50 sections of `validate.py` mapped to the chapters
 
 ## How to read it
 

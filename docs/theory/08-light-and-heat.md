@@ -1,6 +1,6 @@
 # 8. Light and heat
 
-[Theory guide](README.md) · previous: [7. Time, circuits and AC](07-time-circuits-ac.md) · next: [9. Process, strain and hot carriers](09-process-strain-hot-carriers.md)
+[Theory guide](README.md) · previous: [7. Time, circuits and AC](07-time-circuits-ac.md) · next: [9. Process, strain, hot carriers and variability](09-process-strain-hot-carriers.md)
 
 Two sources of energy that are not a terminal voltage: photons that make
 electron-hole pairs, and the heat a current leaves behind. Both enter the
@@ -183,9 +183,87 @@ tracks the thermal loop gain $`k = dT_\text{out}/dT_\text{in}`$:
 
 Section 40: the heated drain current equals the isothermal current at the
 final device temperature (1e-6), as it must for a lumped model. The
-limits: one temperature for the electrical solve (the heat map itself is
-resolved node by node), and no heat capacity yet, so a pulse sees the
-steady-state temperature. A transient electro-thermal model is planned.
+lumped loop gives every electrical model one temperature; 0.3.4 puts the
+map itself into the models and steps it in time (8.3).
+
+## 8.3 The temperature map in the models, and in time (0.3.4)
+
+**Each node at its own temperature.** The models of a material depend on
+$`T`$ through many parameters at once (band gap, $`N_c`$, $`N_v`$, $`n_i`$,
+mobility, saturation velocity, ionisation, lifetimes). Rather than
+differentiate them all, every semiconductor node takes a copy of its
+material evaluated at its own temperature, rounded to 0.05 K: a *thermal
+bin*. A step of 0.25 K moved $`n_i^2`$ of silicon (which sets the
+recombination) by about 4 % at once, and the time steps shrank fivefold to
+follow those jumps; at 0.05 K they are 0.8 %. The copies (16 384 at most) are made as the map needs them.
+
+**An edge between two temperatures.** The Scharfetter-Gummel flux between
+nodes $`a`$ and $`b`$ at different temperatures uses the edge's mean
+inverse thermal voltage $`1/V_{T,e} = (1/V_{T,a} + 1/V_{T,b})/2`$ and adds
+to each node's normalised potential the term that the change of $`1/V_T`$
+along the edge makes of its chemical part,
+
+```math
+u_a = \frac{\psi_a}{V_{T,e}} - \tfrac12\,\Delta\!\left(\frac1{V_T}\right)\left(\psi_a - V_{T,a}\ln\frac{n_a}{N_{c,a}}\right),
+```
+
+so that the flux vanishes exactly when the electron quasi-Fermi level is
+flat, whatever the temperatures: an unbiased device with a temperature
+gradient carries no current (no Seebeck current: the thermoelectric
+terms are left out with the Peltier and Thomson heat). The Newton Jacobian
+carries the term through the densities.
+
+**The heat equation in time.** With the heat capacity per volume
+$`\rho c(T)`$,
+
+```math
+\rho c(T)\,\frac{\partial T}{\partial t} - \nabla\cdot\big(\kappa(T)\nabla T\big) = H,
+\qquad
+c(T) = c_{300} + c_1\,\frac{(T/300)^\beta - 1}{(T/300)^\beta + c_1/c_{300}} ,
+```
+
+Palankovski's law (his thesis, sec. 3.2.4: Si $`c_{300}`$ = 711 J/kg·K,
+$`c_1`$ = 255, $`\beta`$ = 1.85). Each time level of the device that passes
+its accuracy check drives one backward-Euler step of this equation with
+that level's heat from the last accepted map, and the new map goes into
+the models for the next level: a staggered coupling, first order in the
+step. Its error is bounded by limiting the change of any node in one step
+($`\Delta T_\text{max}`$, 2 K by default): a longer step is taken again
+shorter. Each step conserves energy exactly in the box method,
+
+```math
+\sum_k H_k\,\Delta t = \sum_k C_k\,(T_k - T_k^0) + \Delta t \sum_\text{sinks} G\,(T - T_\text{amb}),
+```
+
+which the agent checks after every run (`heat.energy`).
+
+**Below the cell.** A simulated cell stops a few µm under its junction.
+A heat sink's layers - the rest of the die, the die attach, the package
+copper - are a 1-D chain of sub-layers under the contact's whole area,
+with their own $`\kappa(T)`$ and $`\rho c(T)`$, solved in the same linear
+system as the device (8.2's CG, the chain after the device in the
+preconditioner's order). In 1-D with constant properties a chain is exact
+in the steady state for any sub-layer count; in time its sub-layers grow
+1.25x from 0.1 µm, finer than the heat front at every time it is in
+them. A 10 µs pulse into the IRLZ44N-like cell: 526 K on a sink right
+below the cell's 2 µm of substrate, 386 K on the real die, solder and tab.
+
+**Thermal impedance.** Holding a bias point's heat from $`t = 0`$ in the
+device at the ambient gives the step response of its hottest node,
+$`Z_\text{th}(t) = (T_\text{max}(t) - T_\text{amb})/P`$ - the datasheet's
+single-pulse curve. A Foster network $`\sum_i R_i (1 - e^{-t/\tau_i})`$ is
+fitted with $`\tau_i`$ fixed two per decade and $`R_i \ge 0`$ by
+non-negative least squares (Lawson and Hanson 1974); its terms are not
+physical layers (a Cauer network would be), but it reproduces the curve
+for circuit simulators.
+
+**Runaway in time.** A device whose loop gain exceeds one (8.2) has no
+steady temperature; in time it warms slowly while the heat capacity holds
+it, then runs away within microseconds once the loop closes. The run stops
+at 1500 K (or an earlier `Tstop`). The NPN template's runaway at 31.0 ms
+matches the lumped estimate $`C\,\dot T = P_0 e^{a\Delta T} - \Delta T/R`$
+(29.5 ms) to the time the die takes to spread its heat.
+
 
 ## Where it is
 
@@ -196,8 +274,14 @@ steady-state temperature. A transient electro-thermal model is planned.
 | solar-cell numbers | `solar_metrics` (`main.py`) |
 | heat equation, heat sources, conductivities | `api3_heat_solve`, `heat_sources`, `th_default` (`semiconductor_3d.c`) |
 | feedback loop | `selfheat_point`, `heat_map` (`main.py`) |
+| thermal bins, non-isothermal edges | `tb_apply`, `tb_get`, `mat_retemp`, `tb_VTe`, `tb_xd` (`semiconductor_3d.c`) |
+| the heat in time, layers, Z_th | `heat_core`, `api3_th_step`, `api3_heat_layers`, `api3_heat_zth` (`semiconductor_3d.c`); `HeatRun`, `th_steady_map`, `zth_curve`, `foster_fit`, `sink_parts` (`main.py`) |
 
 ## Checked by
 
-Sections 34 (light: Beer-Lambert, photodiode, pulse, solar cell) and 40
-(self-heating: closed-form temperature profiles, energy balance, feedback).
+Sections 34 (light: Beer-Lambert, photodiode, pulse, solar cell), 40
+(self-heating: closed-form temperature profiles, energy balance, feedback)
+and 50 (the map in the models against isothermal devices, no current at
+equilibrium with a gradient, Z_th against exact series with and without a
+layer, the energy in time, a run to its steady state, runaway against
+stable).

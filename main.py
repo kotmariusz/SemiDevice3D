@@ -5458,6 +5458,158 @@ def T_sh_soi_ldmos():
                    "on a heat sink)",ivc=2,ivS=0.,ivE=15.,ivN=16,bv_thr=0.)
 
 # ══════════════════════════════════════════════════════════════
+#  ELECTRO-THERMAL in time (0.3.4): the temperature map in the models,
+#  stepped with the device; the die's substrate, the die attach and the
+#  package as layers below the heat sink's contact
+# ══════════════════════════════════════════════════════════════
+ET_IRLZ_SINK="248um Si + 50um solder + 1.27mm Cu + 0.14"    # the rest of a 250 um die, soft solder, the TO-220 tab, then case-to-ambient
+def _et_nets(t):
+    """Nets of the IRLZ44N-like cell's split gates and sources (one terminal each)."""
+    for c in t["cons"]:
+        if c.label.startswith("Gate"): c.net="Gate"
+        if c.label.startswith("Source"): c.net="Source"
+    return t
+def _et_heat(sinks,dT=2.,start="ambient",**kw):
+    return dict(on=True,sinks=dict(sinks),Tamb=None,dTmax=dT,start=start,**kw)
+def T_et_mosfet_short():
+    """Electro-thermal: a power MOSFET short circuit - 25 V across it, the gate on for 10 us.
+
+    Device: the IRLZ44N-like VDMOS cell (4 x 8 um), its gate on at 10 V; a shorted load puts the 25 V
+    supply straight across it for 10 us (0.1 us edges): the channel carries its saturation current at
+    the full voltage, 2.1 kW of heat for a 5 mm2 die (42 kW/cm2; Sweep page: Power device). The drain sits on the rest of a 250 um die, 50 um of solder, the 1.27 mm
+    copper tab of a TO-220 and 0.14 K cm2/W to the ambient (Solver page: Heat sinks) - the layers store
+    and carry heat but no current.
+    Run: Run starts the transient with the heat in time (Sweep page: Transient, Heat in time; a few
+    minutes).
+    Look at: Transient (current and the Temperature panel: the hottest node and the heat), then the time
+    slider with 3D Slicer, quantity lattice T (the hot spot in the JFET neck under the gate).
+    Expect: the drain current jumps to 84 A (1680 A/cm2) with the supply; the hottest node climbs - 317 K
+    at 1 us, 358 K at 5 us, 386 K at the end of the pulse (+86 K) - and the current falls with it, 16 %
+    down to 71 A (the mobility drops). After the pulse the heat spreads into the die: 349 K at 15 us.
+    Heat made 19 mJ.
+    Try: Heat in time off (the isothermal current stays at 84 A); Heat sinks Drain=0.2 (no layers: the
+    cell's own 2 um of substrate on the sink - the heat has nowhere to spread: 526 K, the current 34 %
+    down);
+    the pulse 20 us.
+    Limits: the gate's 10 V edges are ideal (no gate resistance); the cell is a slice of the die, every
+    cell at the same temperature (no current crowding between cells); above ~600 K the models leave
+    their fitted range.
+    Sources: Palankovski 2000 (heat capacity); Wachutka 1990 (heat generation); IRLZ44N data sheet.
+    """
+    t=_et_nets(T_rw_mosfet_irlz44n())
+    for c in t["cons"]:
+        if c.label=="Drain": c.V=0.
+        if c.net=="Gate": c.V=10.
+    t.update(run="transient",selfheat=dict(on=False,sinks={"Drain":ET_IRLZ_SINK}),
+             tran=dict(tgt="Drain",wave=dict(kind="pulse",v0=0.,v1=25.,td=0.5e-6,tr=0.1e-6,tf=0.1e-6,tw=10e-6,f=0.),
+                       circ=dict(kind="V"),t_end=15e-6,rtol=1e-3,heat=_et_heat({"Drain":ET_IRLZ_SINK})),
+             power=dict(area=5.),
+             desc="Electro-thermal: Si power MOSFET (IRLZ44N-like) short circuit - 25 V across it for 10 µs, the "
+                  "gate on; the die, solder and copper tab below the drain")
+    return t
+def T_et_pin_surge():
+    """Electro-thermal: a PiN diode surge current - a 10 ms half-sine of 300 A through a 10 mm2 die.
+
+    Device: the 600 V PiN of the time-domain templates (p+ 5 um / n- 1e14, 60 um / n+ 5 um, lifetime
+    1 us), a 10 mm2 die, driven by a current source: a 10 ms half-sine (one half-wave of 50 Hz mains)
+    of 300 A peak, the surge test of a rectifier's I_FSM rating. The cathode sits on 130 um more of
+    n+ substrate (a 200 um die), 50 um of solder and 1.5 mm of copper, then 0.05 K cm2/W.
+    Run: Run starts the transient with the heat in time (seconds).
+    Look at: Transient (voltage and current, the Temperature panel), the time slider with 3D Slicer,
+    quantity lattice T (hottest at the anode, far from the sink).
+    Expect: V_F rises to 1.09 V at the 300 A peak (5 ms); the hottest node peaks at 422 K at 6.5 ms - after
+    the current's peak: the heat still comes faster than it leaves - and is 336 K at 15 ms. At 47 A the
+    voltage is 0.92 V on the way up and 0.86 V on the way down (the hot diode needs less: the loop of a
+    surge test's V-I trace). Heat made 2.0 J, 85 % of it still in the die and the package at 15 ms.
+    Try: Heat in time off (the isothermal forward voltage); a 2x higher surge (I = 2 x the peak in the
+    pwl points); Heat sinks Cathode=0.05 (no die: the heat leaves at once).
+    Limits: 1-D (every cell at the same temperature, no current filaments); lifetimes and Auger
+    coefficients do not change with temperature; above ~600 K the models leave their fitted range.
+    Sources: Lutz et al. 2018 (surge current, temperature coefficient of V_F); Palankovski 2000.
+    """
+    t=_tr_pin(1e-6)
+    sink="130um Si + 50um solder + 1.5mm Cu + 0.05"
+    Ipk=300.
+    pts=[[0.,0.]]+[[k*0.5e-3,Ipk*math.sin(math.pi*k/20.)] for k in range(1,20)]+[[10e-3,0.],[15e-3,0.]]
+    t.update(run="transient",selfheat=dict(on=False,sinks={"Cathode":sink}),
+             tran=dict(tgt="Anode",wave=dict(kind="pwl",pts=pts),circ=dict(kind="I"),t_end=15e-3,rtol=1e-3,
+                       heat=_et_heat({"Cathode":sink})),
+             desc=f"Electro-thermal: Si PiN diode (600 V, 10 mm²) surge current - a 10 ms half-sine of {Ipk:g} A; "
+                  "the die, solder and copper below the cathode")
+    return t
+def _et_npn(Rx):
+    t=_bjt("npn")
+    sink=f"248um Si + {Rx:g}"
+    for c in t["cons"]:
+        if c.label=="Collector": c.V=10.
+        if c.label=="Base": c.V=0.
+    t.update(run="transient",selfheat=dict(on=False,sinks={"Collector":sink}),
+             tran=dict(tgt="Base",wave=dict(kind="step",v0=0.,v1=0.60,td=0.,tr=10e-6),circ=dict(kind="V"),
+                       t_end=50e-3,rtol=1e-3,heat=_et_heat({"Collector":sink},dT=2.,Tstop=900.)),
+             desc=f"Electro-thermal: NPN at a fixed V_BE = 0.60 V, V_CE = 10 V in time, collector on a 250 µm die "
+                  f"and {Rx:g} K·cm²/W"+(" - thermal runaway" if Rx>0.2 else " - it settles"))
+    return t
+def T_et_npn_runaway():
+    """Electro-thermal: an NPN at a fixed V_BE running away in time - the die warms for 30 ms, then it goes.
+
+    Device: the NPN BJT template (vertical 2 x 1.6 um section) at V_BE = 0.60 V (a 10 us step), V_CE =
+    10 V; the collector on the rest of a 250 um die and 0.4 K cm2/W - the bias point that has no stable
+    temperature (the self-heating twin: Self-heating: NPN at fixed V_BE, thermal runaway).
+    Run: Run starts the transient with the heat in time (minutes); it stops when the hottest node passes
+    900 K (heat.Tstop in the device file).
+    Look at: Transient (the collector current and the Temperature panel: slow at first, then a few ms of
+    runaway), the time slider with 3D Slicer, quantity lattice T.
+    Expect: slow at first - I_C 2.6 A/cm2 at 1 ms, 4.1 at 10 ms (306 K), 7.6 at 20 ms (314 K), 52 at 30 ms
+    (344 K) - then the loop closes: 400 K at 31.00 ms and 900 K 12 us later, where the run stops (I_C up
+    23000x). A lumped model, C dT/dt = P_0 exp(a dT) - dT/R (P_0 = 25 W/cm2, a = 8.2 %/K), gives 29.5 ms.
+    Try: the twin with 0.1 K cm2/W (it settles); Base = 0.56 V (a fifth of the power: it settles).
+    Limits: a real wide emitter also hogs current into its hottest part (second breakdown) - one 2-D
+    section here; no emitter resistor or bias network.
+    Sources: Gray et al. 2009 (thermal runaway); Wachutka 1990; Palankovski 2000.
+    """
+    return _et_npn(0.4)
+def T_et_npn_stable():
+    """Electro-thermal: an NPN at a fixed V_BE on a good heat sink - in time it settles.
+
+    Device: as the runaway twin, with the collector on the rest of a 250 um die and 0.1 K cm2/W.
+    Run: Run starts the transient with the heat in time (minutes).
+    Look at: Transient (the collector current levels off as the die reaches its temperature).
+    Expect: I_C rises 32 % (2.6 to 3.5 A/cm2) and settles with the die at 304.0 K within ~30 ms: R_th C =
+    5 ms for 0.117 K cm2/W over 250 um of Si, stretched by the loop gain (the bias-point twin: 303.2 K
+    without the die's own 0.017 K cm2/W).
+    Try: the twin with 0.4 K cm2/W (thermal runaway).
+    Limits: as the twin.
+    Sources: Gray et al. 2009; Palankovski 2000.
+    """
+    return _et_npn(0.1)
+def T_et_zth_mosfet():
+    """Electro-thermal: the thermal impedance Z_th(t) of a power MOSFET die in a TO-220.
+
+    Device: the IRLZ44N-like VDMOS cell on at V_GS = 10 V, V_DS = 1 V (a 5 mm2 die), with the drain on the
+    rest of a 250 um die, 50 um of solder, the 1.27 mm copper tab and 0.14 K cm2/W to the ambient (about
+    the 0.2 K cm2/W of the self-heating template, now with the layers' heat capacity).
+    Run: Run solves the bias point (isothermal: the step of power starts from a cold die); then Analysis
+    -> Thermal impedance Z_th at this bias (semiagent.py zth).
+    Look at: the Z_th window (log-log against time; the Foster RC network; Copy CSV), 3D Slicer, quantity
+    lattice T.
+    Expect: P = 30 W; steady R_th 4.15 K/W for the die (0.21 K cm2/W: 0.14 below the copper, 0.032 the
+    copper, 0.017 the die, 0.009 the solder, the rest the cell's own); Z_th 0.013 K/W at 1 us, 0.045 at
+    10 us, 0.14 at 100 us, 0.46 at 1 ms, 1.07 at 10 ms, the steady value by ~1 s; a Foster network of
+    16 RC fits it within 2.2 % (40 s).
+    Try: Heat sinks Drain=0.2 (no layers: the same steady value, reached far sooner); a 500 um die
+    (Drain=498um Si + 50um solder + 1.27mm Cu + 0.14).
+    Limits: 1-D below the contact (no spreading in the solder and the tab: the data sheet's R_thJC of
+    1.4 K/W includes it); per simulated cell (Z of the die = Z / cells).
+    Sources: Palankovski 2000; JEDEC JESD51-14 (transient dual interface); IRLZ44N data sheet.
+    """
+    t=_et_nets(T_rw_mosfet_irlz44n())
+    t=_sh_set(t,{"Gate":10.,"Drain":1.0},{"Drain":ET_IRLZ_SINK},
+              "Electro-thermal: Z_th(t) of a Si power MOSFET die (IRLZ44N-like, TO-220) at V_GS = 10 V, V_DS = 1 V",
+              ivS=0.,ivE=2.,ivN=21,power=dict(area=5.))
+    t["selfheat"]["on"]=False                     # (the sinks for the Z_th; the bias point isothermal)
+    return t
+
+# ══════════════════════════════════════════════════════════════
 #  SHORT-CHANNEL EFFECTS: planar vs FinFET vs GAA at three gate lengths
 #  (the Analysis → Short-channel effects grid runs and compares these nine)
 # ══════════════════════════════════════════════════════════════
@@ -6476,6 +6628,242 @@ def halo_rolloff(cmp, data):
                         dibl=((lin - sat) / (HALO_VD[1] - HALO_VD[0]) * 1e3).tolist())
     return out
 
+# ── 0.3.4: grains, process defects and variability ─────────────────────────
+def _mos45_narrow(W=35., Nz=8):
+    """The 45 nm high-k/metal-gate NMOS at V_D = 50 mV, cut to a W wide section
+    with a z mesh fine enough for gate grains and rough edges (5 nm)."""
+    t=_mos65("n", p=N45, vd=0.05)
+    for r in t["regs"]: r.z1=min(r.z1,W)
+    t.update(Lz=W, Nz=Nz, wl=W/35., ivS=0., ivE=1.0, ivN=21)
+    return t
+TIN_CAP=((4.23,0.6),(4.03,0.4))    # TiN <200> / <111> (Dadgour 2010) + a La-cap dipole of -0.37 eV (mean 4.15 eV)
+def _var_wfv45(grains=True):
+    t=_mos45_narrow(); g=[c for c in t["cons"] if c.bc==2][0]
+    if grains:
+        t["grains"]=[SD.Grains(kind="metal",target=g.label,size=10.,seed=1,wf=TIN_CAP,label="TiN gate grains")]
+    t["desc"]="45 nm HKMG NMOS, 35 nm wide, TiN gate of 10 nm grains: work-function variation"+("" if grains else " - no grains")
+    return t
+def T_var_wfv45():
+    """Variability: 45nm NMOS, TiN gate grains - the threshold spread from the metal gate's grains.
+
+    Device: the 45 nm high-k/metal-gate NMOS (L = 35 nm, EOT 1.05 nm) cut to a 35 nm wide section
+    (5 nm mesh across the width), V_D = 50 mV. Its TiN gate is cut into Voronoi grains of 10 nm
+    (about 15 over the gate); each grain takes the work function of its orientation, <200> 4.6 eV
+    (60 %) or <111> 4.4 eV (40 %), both moved by the template's La-cap dipole (-0.37 eV, so the
+    mean is its 4.15 eV): 4.23 or 4.03 eV. The gate's area holds about 16 grains (some 24 touch it).
+    Run: V_G = 1.0 V; Sweep is the transfer curve, V_G 0 to 1.0 V.
+    Look at: Defects page (Grains), the run log (the grains drawn), Analysis → Monte-Carlo over
+    seeds, then Show → Spread over seeds.
+    Expect: Sweep: V_th 0.321 V (max-gm), SS 80 mV/dec, I_on 6.64 uA (190 uA/um at V_D 50 mV);
+    the uniform gate (B) 0.300 V, 79 mV/dec, 6.79 uA. Monte-Carlo over 16 seeds: V_th 0.326 V on
+    average, sigma 25 mV (0.267-0.374 V) - Dadgour's estimate for 16 grains, 0.2 eV x sqrt(0.6 x 0.4
+    / 16), is 24.5 mV; I_off spreads 0.49 decades, I_on only 0.009. At the same mean work function the
+    mean V_th lies about 18 mV above the uniform gate's: the current has to cross the 60 % of
+    high-work-function grains.
+    Variants: B the same transistor with a uniform gate (no grains).
+    Try: grains of 5 nm (more grains average out: a smaller spread); the TaN set (three
+    orientations); the seed (Defects page) - every seed is another transistor.
+    Limits: the grains are a pattern in the gate's face (no grain boundaries in the metal, no
+    columnar texture); drift-diffusion; one 35 nm wide section (a wider device averages more grains).
+    Sources: Dadgour, Endo, De and Banerjee, IEEE TED 57, 2504 (2010); Brown, Idris, Watling and
+    Asenov, IEEE EDL 31, 1199 (2010)."""
+    return _var_wfv45(True)
+def _var_rdf45(rnd=True):
+    t=_mos45_narrow()
+    if rnd: t["variability"]=dict(seed=1,rdf=dict(on=True),ler=dict(on=True,rms=1.5,corr=20.,follow=True))
+    t["desc"]="45 nm HKMG NMOS, 35 nm wide: random discrete dopants and rough gate edges"+("" if rnd else " - smooth")
+    return t
+def T_var_rdf45():
+    """Variability: 45nm NMOS, random dopants and rough gate edges - the classic sources of mismatch.
+
+    Device: the 45 nm high-k/metal-gate NMOS (L = 35 nm, EOT 1.05 nm, halo, extensions) cut to a
+    35 nm wide section (5 nm mesh across the width), V_D = 50 mV. Random discrete dopants: every
+    control volume holds a Poisson number of dopants, each spread over a charge cloud of half the
+    mean dopant spacing. Rough gate edges: both edges of the gate wander with 1.5 nm rms and a
+    20 nm correlation length (Gaussian), and the source and drain doping follow them.
+    Run: V_G = 1.0 V; Sweep is the transfer curve, V_G 0 to 1.0 V.
+    Look at: Defects page (Variability), the run log (dopants drawn, the gate length reached),
+    Analysis → Monte-Carlo over seeds, then Show → Spread over seeds.
+    Expect: Sweep: V_th 0.289 V (max-gm), SS 81 mV/dec, I_on 7.76 uA; the smooth device (B) 0.300 V,
+    79 mV/dec, 6.79 uA. Monte-Carlo over 16 seeds: V_th 0.288 V on average, sigma 18 mV
+    (0.260-0.319 V), SS 79.3 mV/dec (sigma 1.1), I_off spreads 0.30 decades, I_on 0.035. The mean V_th
+    sits about 12 mV below the smooth device's: the current finds the paths with fewer dopants
+    (Asenov 1998).
+    Variants: B the same transistor with smooth doping and straight edges.
+    Try: random dopants alone, rough edges alone (the two add as variances); rms 3 nm; a rough
+    oxide (0.1 nm rms).
+    Limits: drift-diffusion with a smoothed dopant charge (no atomistic quantum effects); one 35 nm
+    wide section; edge roughness across the width only.
+    Sources: Asenov, IEEE TED 45, 2502 (1998); Asenov, Kaya and Brown, IEEE TED 50, 1254 (2003);
+    Sano, Matsuzawa, Mukai and Nakayama, Microelectron. Reliab. 42, 189 (2002); Pelgrom, Duinmaijer
+    and Welbers, IEEE JSSC 24, 1433 (1989)."""
+    return _var_rdf45(True)
+def _gr_poly_res(grains=True):
+    Lx,Ly,Lz=1000.,100.,100.
+    regs=[Reg("Si",0,0,0,Lx,Ly,Lz,"n",1e18,"n poly-Si (1e18)")]
+    cons=[con_full(0,0,0.,"Left"),con_full(1,0,1.,"Right")]
+    t=dict(Lx=Lx,Ly=Ly,Lz=Lz,Nx=101,Ny=3,Nz=11,regs=regs,cons=cons,ivc=1,ivS=0.,ivE=1.0,ivN=21,
+           dense_x=[],dense_y=[],dense_z=[],
+           desc="n poly-Si resistor (1e18), 1 um long, 100 nm grains with trapping boundaries (Seto)"+
+                ("" if grains else " - single crystal"))
+    if grains:
+        t["grains"]=[SD.Grains(kind="semi",target="n poly-Si (1e18)",size=100.,seed=1,columnar="y",nt=3e12,
+                               label="poly grains")]
+    return t
+def T_gr_poly_res():
+    """Grains: poly-Si resistor - grain boundaries that trap carriers and block the current (Seto).
+
+    Device: a 1 um long n-type poly-silicon line (1e18 cm-3, 100 nm thick along y, 100 nm wide)
+    between two ohmic contacts; grains of 100 nm in columns through the film's thickness (y), their
+    boundaries carrying 3e12 cm-2 of traps at midgap (an acceptor and a donor level: in n-type
+    grains the acceptors fill).
+    Run: Run solves 1 V; Sweep is the right contact from 0 to 1 V.
+    Look at: Bands along the bar (a barrier at every boundary), I-V against the variant.
+    Expect: Run: 0.35 uA at 1 V against 38 uA for the single crystal (B). At 50 mV 3.7 MOhm against
+    22 kOhm (x165): every boundary holds a barrier, 0.1-0.4 eV at 0 V (a flat boundary between big
+    grains: Seto's q N_t^2 / 8 eps N = 0.17 V plus the Debye tail, 0.20 V; more where boundaries
+    meet); the resistance falls to 2.8 MOhm at 1 V as the biased barriers come down.
+    Variants: B the same bar as single-crystal silicon.
+    Try: N_t 1e12 (the barriers almost vanish), the doping 1e17 (N L = 1e12 cm-2 < N_t: the grains
+    deplete fully and the resistance rises by orders of magnitude), grains of 50 nm.
+    Limits: boundaries as sheets of traps (no segregation of dopants, no thermionic-field
+    emission across the barrier beyond drift-diffusion); columns through the thickness only.
+    Sources: Seto, J. Appl. Phys. 46, 5247 (1975); Baccarani, Ricco and Spadini, J. Appl. Phys.
+    49, 5565 (1978)."""
+    return _gr_poly_res(True)
+def _gr_schottky_patch(patches=True):
+    t=T_schottky(); t.update(Nz=20,Ny=20)
+    if patches:
+        t["grains"]=[SD.Grains(kind="metal",target="Schottky Metal (W)",size=20.,seed=1,sigma=0.1,
+                               label="barrier patches")]
+    t["desc"]="W/n-Si Schottky diode with a patchy barrier: 20 nm grains, sigma 0.1 eV"+("" if patches else " - uniform")
+    return t
+def T_gr_schottky_patch():
+    """Grains: Schottky diode on a patchy metal - a barrier that varies from grain to grain.
+
+    Device: the tungsten / n-silicon Schottky diode (barrier 0.67 eV, n 1e16 cm-3) with its metal
+    cut into 20 nm grains whose work functions spread around the contact's own with sigma = 0.1 eV
+    (about 130 patches over the 200 x 200 nm contact).
+    Run: Run solves 0 V; Sweep runs the metal from -1.5 to +0.7 V.
+    Look at: I-V against the variant (log scale), Bands at a low-barrier patch.
+    Expect: Sweep: J0 0.060 A/cm2 and ideality 1.61 (fit 0.25-0.45 V) against 3.0e-4 A/cm2 and 1.11
+    for the uniform barrier (B): the low patches carry the current, a barrier 0.14 eV lower in
+    effect - less than the sigma^2 / 2kT = 0.19 eV of large patches, as the 20 nm patches are partly
+    pinched off by their neighbours (Tung). The reverse current at -1.5 V is 46 times larger
+    (1.0e-2 against 2.3e-4 A/cm2).
+    Variants: B the same diode with a uniform barrier.
+    Try: sigma 0.05 eV; grains of 50 nm; a higher doping (the patches pinch off less).
+    Limits: thermionic emission and tunnelling per patch; patch sizes above the Debye length
+    (smaller patches are pinched off by their neighbours - Tung's model, here only as resolved by
+    the mesh).
+    Sources: Werner and Güttler, J. Appl. Phys. 69, 1522 (1991); Tung, Phys. Rev. B 45, 13509
+    (1992)."""
+    return _gr_schottky_patch(True)
+def _pd_epi_spike(spike=True):
+    t=_aval_diode(True); t.update(Lx=2000.,Nx=21,Ny=180,dense_x=[1000.],ivN=29,tau0=1e-8)
+    for r in t["regs"]: r.x1=2000.
+    if spike:
+        t["defects"]=[SD.Defect("Epitaxial spike (n+ substrate into the epi)",shape="cone",x=1000.,y=5000.,z=100.,
+                                a=800.,b=-3000.,c=100.,axis="y",label="epitaxial spike")]
+    t["desc"]="Si p+/n diode, 2 um wide, with an n+ epitaxial spike 3 um into its 4 um n layer"+("" if spike else " - no spike")
+    return t
+def T_pd_epi_spike():
+    """Process defects: p+n diode with an epitaxial spike - a local thinning of the drift layer.
+
+    Device: the avalanche p+/n/n+ diode (p+ 1e19, n 1e16 4 um, n+ 1e19) widened to a 2 um section,
+    with an n+ spike growing from the substrate 3 um up into the n layer (a cone, 800 nm at its
+    base, 100 nm at its tip, 1 um short of the junction): the substrate's dopant carried up into
+    the epitaxial layer at a growth defect. Impact ionisation on; a 10 ns lifetime (a fast diode).
+    Run: Run solves 0 V; Sweep is the anode from 0 to -56 V in 2 V steps (a few minutes: each knee
+    is climbed by a current drive).
+    Look at: I-V against the variant (BV in the parameter list), Field (the field crowding at the
+    spike's tip), 3D Slicer log10 G avalanche.
+    Expect: BV 36.0 V against 51.9 V without the spike (B): under the tip the depletion layer meets
+    the n+ after 1 um instead of spreading to 2.6 um (a whole drift layer 1 um thin: 33 V by the
+    ionisation integral). Past the knee the current crowds into the spike and snaps back to 34.7 V
+    at 9e4 A/cm2 (its electrons' own charge reshapes the field: avalanche injection), then grows
+    to 1e6 A/cm2 at -56 V against 2900 A/cm2 for B - isothermal: a real diode burns out at the spike.
+    Variants: B the same diode without the spike.
+    Try: a spike 2 um high (Defects page, height -2000): its tip stays outside the depletion layer
+    at breakdown and BV moves by only about a volt; a wider tip (300 nm); the Defects page's
+    'Doping spike (p+)' from the anode side.
+    Limits: the section is 200 nm deep with mirror faces, so the cone repeats every 200 nm along z
+    and acts like a ridge (a lone cone crowds the field more); the 10 ns lifetime lifts the leakage
+    well above the solver's resolution so the knee can be climbed by current (with the default
+    lifetime the sweep stalls at the tip's knee); isothermal; local ionisation model.
+    Sources: Baliga 2019 (ch. 3); Sze and Ng 2007 (ch. 2)."""
+    return _pd_epi_spike(True)
+
+# ── 0.3.4: Monte-Carlo over seeds (grains and variability) ───────────────────
+# The same device run again and again with every random seed moved on (cell i
+# of the grid: seed + i, as with_seed): the spread of what the random parts do.
+# mc_stats() turns the cells' numbers (cmp_metrics: V_th, SS, I_on, I_off of a
+# transfer curve, BV, R_on, the current at the last point) into the mean, the
+# standard deviation and the range; currents also as decades (log10).
+MC_MAX=36                  # (CMP_MAX rows x CMP_MAX columns)
+MC_TITLE="Monte-Carlo over seeds"
+MC_QTY=(("Vth","V_th","V",False),("SS","subthreshold swing","mV/dec",False),("Ion","I_on","A",True),
+        ("Ioff","I_off","A",True),("BV","breakdown voltage","V",False),("Ron","R_on","Ω",False),
+        ("Ilast","current at the last point","A",True))
+def mc_device(dev,i):
+    """A device-file dict with every random seed (its variability, the grains of each film) moved on by i."""
+    d=copy.deepcopy(dev); meta=d.setdefault("meta",{})
+    if meta.get("variability"):
+        meta["variability"]=var_settings(meta["variability"]); meta["variability"]["seed"]+=int(i)
+    for g in (meta.get("grains") or []): g["seed"]=int(g.get("seed",1) or 1)+int(i)
+    return d
+def mc_random(dev):
+    """What is random in a device-file dict (text), [] = nothing (a Monte-Carlo needs grains or variability)."""
+    meta=dev.get("meta") or {}
+    return random_parts(dict(cons=[],regs=[],grains=meta.get("grains"),variability=meta.get("variability")))
+def mc_comparison(dev,n,name="device"):
+    """The Monte-Carlo grid of a device-file dict: n cells (2 ... 36) of the
+    device, seed + 0 ... seed + n - 1, row by row."""
+    n=max(2,min(int(n),MC_MAX)); nc=min(CMP_MAX,int(np.ceil(np.sqrt(n)))); nr=int(np.ceil(n/nc))
+    cmp=cmp_new(rows=nr,cols=nc,title=f"{MC_TITLE}: {name}")
+    rnd=", ".join(mc_random(dev)) or "nothing random"
+    cmp.update(kind="mc",rows=[f"seed +{r*nc}" for r in range(nr)],cols=[f"+{c}" for c in range(nc)],
+               note=(f"'{name}' {n} times, every random seed moved on by the cell's number ({rnd}). Each cell runs "
+                     "the device's own sweep; Run missing computes them. Show → 'Spread over seeds' gives the mean, "
+                     "σ and range of V_th, SS, I_on, I_off, BV and R_on, with histograms."))
+    for i in range(n):
+        r,c=divmod(i,nc); cmp_put(cmp,r,c,mc_device(dev,i),f"seed +{i}")
+    return cmp
+def mc_stats(metrics):
+    """{key: dict(n, mean, sd, min, max, vals[, lmean, lsd])} of a list of
+    cells' metrics dicts over the MC_QTY keys (currents as magnitudes; lmean,
+    lsd: their log10)."""
+    out={}
+    for key,_,_,lg in MC_QTY:
+        v=[]
+        for m in metrics:
+            x=(m or {}).get(key)
+            try: x=float(x)
+            except (TypeError,ValueError): continue
+            if np.isfinite(x): v.append(abs(x) if lg else x)
+        if not v: continue
+        v=np.asarray(v,float)
+        s=dict(n=int(len(v)),mean=float(v.mean()),sd=float(v.std(ddof=1)) if len(v)>1 else 0.,
+               min=float(v.min()),max=float(v.max()),vals=v.tolist())
+        if lg and (v>0).any():
+            lv=np.log10(v[v>0]); s.update(lmean=float(lv.mean()),lsd=float(lv.std(ddof=1)) if len(lv)>1 else 0.)
+        out[key]=s
+    return out
+def mc_text(st):
+    """Lines of text of mc_stats()."""
+    out=[]
+    for key,nm,u,lg in MC_QTY:
+        s=st.get(key)
+        if not s: continue
+        if lg and "lmean" in s:
+            out.append(f"{nm}: {10**s['lmean']:.3g} {u} (geometric mean), σ {s['lsd']:.3f} decades, "
+                       f"{s['min']:.3g} … {s['max']:.3g} {u} ({s['n']} seeds)")
+        elif key=="Vth":
+            out.append(f"{nm}: {s['mean']:.4f} V, σ {1e3*s['sd']:.2f} mV, {s['min']:.4f} … {s['max']:.4f} V ({s['n']} seeds)")
+        else:
+            out.append(f"{nm}: {s['mean']:.4g} {u}, σ {s['sd']:.3g} {u}, {s['min']:.4g} … {s['max']:.4g} {u} ({s['n']} seeds)")
+    return out
+
 TEMPLATES = {
     # ── textbook / idealised structures ──────────────────────────
     "PN Diode":T_pn,"PIN Diode":T_pin,"Schottky":T_schottky,
@@ -6573,12 +6961,38 @@ TEMPLATES = {
     "Self-heating: NPN at fixed V_BE, good heat sink": T_sh_npn_stable,
     "Self-heating: NPN at fixed V_BE, thermal runaway": T_sh_npn_runaway,
     "Self-heating: SOI LDMOS hot spot (buried oxide)": T_sh_soi_ldmos,
+    "Electro-thermal: MOSFET short circuit (25 V, 10 µs)": T_et_mosfet_short,
+    "Electro-thermal: PiN diode surge current (10 ms)": T_et_pin_surge,
+    "Electro-thermal: NPN thermal runaway in time": T_et_npn_runaway,
+    "Electro-thermal: NPN on a good heat sink, in time": T_et_npn_stable,
+    "Electro-thermal: Z_th of a power MOSFET die (TO-220)": T_et_zth_mosfet,
+    # ── grains, process defects and variability (0.3.4) ──────────
+    "Variability: 45nm NMOS, TiN gate grains":            T_var_wfv45,
+    "Variability: 45nm NMOS, random dopants + rough edges": T_var_rdf45,
+    "Grains: poly-Si resistor (grain-boundary barriers)":  T_gr_poly_res,
+    "Grains: Schottky diode on a patchy metal":           T_gr_schottky_patch,
+    "Process defects: p+n diode with an epitaxial spike": T_pd_epi_spike,
     # ── short-channel effects grid (planar / FinFET / GAA x 3 gate lengths) ──
     **SCE_TEMPLATES,
     **BJT_TEMPLATES,
 }
 # Template variants for the A/B compare (I-V tab): label -> template dict
 TEMPLATE_VARIANTS = {
+    "Variability: 45nm NMOS, TiN gate grains": [
+        ("TiN gate of 10 nm grains", lambda:_var_wfv45(True)),
+        ("uniform gate (no grains)", lambda:_var_wfv45(False))],
+    "Variability: 45nm NMOS, random dopants + rough edges": [
+        ("random dopants, rough edges", lambda:_var_rdf45(True)),
+        ("smooth doping, straight edges", lambda:_var_rdf45(False))],
+    "Grains: poly-Si resistor (grain-boundary barriers)": [
+        ("poly-Si, 100 nm grains, N_t 3e12", lambda:_gr_poly_res(True)),
+        ("single-crystal Si", lambda:_gr_poly_res(False))],
+    "Grains: Schottky diode on a patchy metal": [
+        ("barrier patches, sigma 0.1 eV", lambda:_gr_schottky_patch(True)),
+        ("uniform barrier", lambda:_gr_schottky_patch(False))],
+    "Process defects: p+n diode with an epitaxial spike": [
+        ("epitaxial spike 3 um", lambda:_pd_epi_spike(True)),
+        ("no spike", lambda:_pd_epi_spike(False))],
     "GAA nanosheet stack (3 sheets)": [("three 30 x 5 nm sheets",lambda:_gaa_stack("sheet")),
                                        ("three 8 nm wires",lambda:_gaa_stack("wire"))],
     "GAA nanowire stack (3 wires)": [("three 8 nm wires",lambda:_gaa_stack("wire")),
@@ -6693,6 +7107,9 @@ TEMPLATE_GROUPS = [
     ("Contacts & defects", ["Metal contacts: ohmic vs Schottky (Al)",
         "Defects: leaky p-n junction (particle, void, dislocation)",
         "Defects: NMOS after irradiation (oxide charge + D_it)"]),
+    ("Grains, process defects & variability", ["Variability: 45nm NMOS, TiN gate grains",
+        "Variability: 45nm NMOS, random dopants + rough edges","Grains: poly-Si resistor (grain-boundary barriers)",
+        "Grains: Schottky diode on a patchy metal","Process defects: p+n diode with an epitaxial spike"]),
     ("Optoelectronics & solar", ["GaAs LED","Si Solar","RW: Si PIN photodiode (BPW34)",
         "RW: Ge photodiode 1550nm","RW: AlGaAs IR LED 870nm","RW: Si PERC solar cell"]),
     ("BJT effects & breakdown (A/B variants)", ["BJT effects: Kirk effect (f_T vs I_C)",
@@ -6712,6 +7129,9 @@ TEMPLATE_GROUPS = [
     ("Self-heating (bias point)", ["Self-heating: Si power MOSFET on-state (IRLZ44N)",
         "Self-heating: Si PiN diode at high forward current", "Self-heating: NPN at fixed V_BE, good heat sink",
         "Self-heating: NPN at fixed V_BE, thermal runaway", "Self-heating: SOI LDMOS hot spot (buried oxide)"]),
+    ("Electro-thermal (heat in time)", ["Electro-thermal: MOSFET short circuit (25 V, 10 µs)",
+        "Electro-thermal: PiN diode surge current (10 ms)", "Electro-thermal: NPN thermal runaway in time",
+        "Electro-thermal: NPN on a good heat sink, in time", "Electro-thermal: Z_th of a power MOSFET die (TO-220)"]),
 ]
 def template_groups():
     """[(category, [names])] covering every template exactly once."""
@@ -7007,6 +7427,7 @@ def _gate_stack(cid, con, mids, T):
         api_gstack(cid,len(lay),(I*len(lay))(*ids),(D*len(lay))(*[tt*1e-9 for _,tt in lay]))
 
 _PRISM=None          # the prism mesh of the device in the core (None: tensor mesh)
+_SETUP_T=[300.]      # the temperature the device in the core was set up at (K; the heat in time's default ambient)
 
 SEMIS = set(m for m in MATS if m not in INSULATORS)
 def _eg_of(name): return SEMI_EG.get(name,1.12)
@@ -7040,7 +7461,7 @@ def defect_hints(t):
     """Bounding boxes (nm) of the defects the prism mesher should refine around."""
     L=(t["Lx"],t["Ly"],t["Lz"]); out=[]
     for d in (t.get("defects") or [])[:SD.REFINE_MAX]:
-        if d.preset()["geom"] in ("inclusion","line","plane") and d.shape!="everywhere":
+        if d.preset()["geom"] in ("inclusion","line","plane","doped") and d.shape!="everywhere":
             lo,hi=d.extent(L); out.append((tuple(lo),tuple(hi)))
     return out
 
@@ -7053,6 +7474,8 @@ def _apply_defects(t, view, mat, Nd, Na, mids, T, gate_faces):
         mi=MATS[mn]
         if mi not in mids: mids[mi]=_addmat(mi,T)
         mat[k]=mids[mi]; Nd[k]=0.; Na[k]=0.
+    for k,(nd,na) in dd.dop.items():                # 0.3.4: spikes and pipes of another doping
+        Nd[k]=nd; Na[k]=na
     return dd
 
 def _load_defects(dd):
@@ -7100,7 +7523,8 @@ def setup_device(t, solver=(2000,1000,500,1e-8,1e-6,1.,1.), models=7, T=300., gr
     t["mesh"] = "tri" builds the triangular-prism mesh (axis t["prism"] or
     automatic), anything else the tensor mesh.  Returns the tensor lines
     (xs,ys,zs) in metres - on a prism mesh, the grid results are shown on."""
-    global _PRISM
+    global _PRISM, GRAIN_INFO, VAR_INFO
+    _SETUP_T[0]=float(T); GRAIN_INFO=[]; VAR_INFO={}
     if t.get("mesh")=="tri":
         return _setup_tri(t,solver,models,T,volt)
     _PRISM=None
@@ -7119,17 +7543,22 @@ def setup_device(t, solver=(2000,1000,500,1e-8,1e-6,1.,1.), models=7, T=300., gr
             f"Could not allocate {Nx}x{Ny}x{Nz} = {N_total:,} nodes "
             f"(~{N_total*BYTES_PER_NODE/1024**3:.1f} GB).\nTry a coarser grid.")
     api_models(models); api_caxis(CAXIS_ID[caxis_of(t)]); _set_ii_nl(t)
-    dd=None
-    if any(getattr(r,"shape",None) is not None for r in t["regs"]) or t.get("defects") or t.get("implants"):
-        # shaped regions, defects or doping profiles: node by node
+    dd=None; view=None; own=None; names=None
+    var_nodes=var_on(t,"rdf") or (var_on(t,"ler") and var_settings(t["variability"])["ler"]["follow"])
+    if (any(getattr(r,"shape",None) is not None for r in t["regs"]) or t.get("defects") or t.get("implants")
+            or var_nodes or any(g.kind=="semi" for g in grains_of(t))):
+        # shaped regions, defects, doping profiles, grains or random dopants: node by node
         own=owner_grid(t["regs"],xs,ys,zs)
         mat,Nd,Na=_node_arrays(t["regs"],own,mids)
+        names=_node_names(t["regs"],own)
         if t.get("implants"):
             Z,Y,X=np.meshgrid(np.asarray(zs)*1e9,np.asarray(ys)*1e9,np.asarray(xs)*1e9,indexing="ij")
-            _add_implants(t,np.c_[X.ravel(),Y.ravel(),Z.ravel()],_node_names(t["regs"],own),Nd,Na)
+            _add_implants(t,np.c_[X.ravel(),Y.ravel(),Z.ravel()],names,Nd,Na)
+        view=SD.MeshView(names,tensor=(xs,ys,zs))
         if t.get("defects"):
-            view=SD.MeshView(_node_names(t["regs"],own),tensor=(xs,ys,zs))
             dd=_apply_defects(t,view,mat,Nd,Na,mids,T,_face_gates_tensor(t,xs,ys,zs))
+            for k,mn in dd.mat.items(): names[k]=mn
+        if var_nodes: _apply_variability_nodes(t,xs,ys,zs,view,own,names,Nd,Na)
         api_ndata(_ip(mat),_dp(Nd),_dp(Na),_dp(np.zeros(len(mat))))
     else:
         if t["regs"]:
@@ -7152,7 +7581,7 @@ def setup_device(t, solver=(2000,1000,500,1e-8,1e-6,1.,1.), models=7, T=300., gr
         b0,b1=span_idx(coords[ob],sh.b0*1e-9,sh.b1*1e-9)
         api_sheet({"x":0,"y":1,"z":2}[sh.axis],idx,a0,a1,b0,b1,sh.sigma*1e4)
     api_clrcon()
-    P3=None; L3=(t["Lx"],t["Ly"],t["Lz"])
+    P3=None; L3=(t["Lx"],t["Ly"],t["Lz"]); cids=[]; pmc=[]
     for con in t["cons"]:
         i0,i1,j0,j1,k0,k1=con.to_idx6(xs,ys,zs)
         V=volt.get(con.label,con.V) if volt else con.V
@@ -7160,6 +7589,7 @@ def setup_device(t, solver=(2000,1000,500,1e-8,1e-6,1.,1.), models=7, T=300., gr
         tox=con.eot() if robin else con.tox
         bc_c,pm_c,_=contact_core(con,t["regs"],L3,models)
         cid=_addcon(con.face,i0,i1,j0,j1,k0,k1,bc_c,V,pm_c,tox*1e-9,con.nox*1e4)
+        cids.append(cid); pmc.append(float(pm_c))
         if robin and cid>=0: _gate_stack(cid,con,mids,T); _gate_poly(cid,con)
         if cid>=0: _con_net(cid,con,t["cons"])
         if cid>=0 and getattr(con,"shape",None) is not None:
@@ -7168,6 +7598,17 @@ def setup_device(t, solver=(2000,1000,500,1e-8,1e-6,1.,1.), models=7, T=300., gr
             m=SM.box_contact_mask(con,P3[2],P3[1],P3[0],L3).ravel()
             nodes=np.nonzero(m)[0]
             if len(nodes): api_cnodes(cid,len(nodes),_ip(nodes),_dp(np.zeros(len(nodes))))
+    rough=_apply_variability_contacts(t,xs,ys,zs,cids)
+    if t.get("grains"):
+        if view is None:
+            own=owner_grid(t["regs"],xs,ys,zs); names=_node_names(t["regs"],own); view=SD.MeshView(names,tensor=(xs,ys,zs))
+        def con_nodes(k):
+            con=t["cons"][k]
+            if k in rough: return rough[k][0],con.face//2,rough[k][1]
+            if con.face<=5:
+                nodes,area,ax,_,_=_face_nodes_tensor(con,xs,ys,zs); return nodes,ax,area
+            nodes=_box_nodes_tensor(con,xs,ys,zs,L3); return nodes,None,view.volumes(nodes)
+        _apply_grains(t,view,own,names,con_nodes,lambda k:pmc[k],_eg_of)
     _load_defects(dd); _apply_tau0(t,mids)
     _apply_light(t,xs,ys,zs)
     _apply_strain(t,xs,ys,zs,T)
@@ -7193,6 +7634,367 @@ def _apply_stored(t,xs,ys,zs):
         A=(r.x1-r.x0)*(r.z1-r.z0)*1e-18                         # m^2
         rho=np.full(len(nodes),-float(ne)*1e4*A/float(vol[nodes].sum()))
         api_qadd(len(nodes),_ip(nodes.astype(np.int32)),_dp(rho))
+
+# ══════════════════════════════════════════════════════════════
+#  0.3.4: GRAINS AND VARIABILITY
+#  t["grains"]: polycrystalline films (semidefects.Grains) - a contact metal's
+#  grains with their own work functions (core api3_set_dwf), a semiconductor
+#  region's grain boundaries as sheets of gap states; t["variability"]: random
+#  discrete dopants, rough gate edges (LER) and a rough gate-oxide thickness,
+#  each from a seed (var_settings).  with_seed(t, i): run i of a Monte-Carlo.
+# ══════════════════════════════════════════════════════════════
+GRAIN_INFO=[]        # what the grains of the device set up last did (setup_device)
+VAR_INFO={}          # what its variability did
+
+def var_settings(v):
+    """The variability settings with their defaults: seed; rdf (random discrete
+    dopants: on, regions = labels ([] = every doped semiconductor), smooth = the
+    charge cloud's width in nm, 0 = half the mean dopant spacing); ler (rough
+    gate edges: on, contact = a face gate's label, rms and corr (correlation
+    length) in nm, axis = the gate-length axis ('' = auto), follow = the
+    source/drain doping follows the edges); tox (a rough gate-oxide thickness:
+    on, contact, rms and corr in nm)."""
+    v=dict(v or {}); rdf=dict(v.get("rdf") or {}); ler=dict(v.get("ler") or {}); tox=dict(v.get("tox") or {})
+    f=lambda d,k,x: float(d.get(k,x) if d.get(k,x) not in (None,"") else x)
+    return dict(seed=int(v.get("seed",1) or 1),
+                rdf=dict(on=bool(rdf.get("on",False)),regions=[str(x) for x in (rdf.get("regions") or []) if str(x)],
+                         smooth=max(0.,f(rdf,"smooth",0.))),
+                ler=dict(on=bool(ler.get("on",False)),contact=str(ler.get("contact","") or ""),rms=max(0.,f(ler,"rms",1.5)),
+                         corr=max(0.,f(ler,"corr",20.)),axis=str(ler.get("axis","") or "") if str(ler.get("axis","") or "") in ("x","y","z") else "",
+                         follow=bool(ler.get("follow",True))),
+                tox=dict(on=bool(tox.get("on",False)),contact=str(tox.get("contact","") or ""),rms=max(0.,f(tox,"rms",0.1)),
+                         corr=max(0.,f(tox,"corr",10.))))
+def var_on(t,key=None):
+    """Is a piece of the variability (key: 'rdf', 'ler', 'tox'; None = any) on?"""
+    if not t.get("variability"): return False
+    v=var_settings(t["variability"])
+    return any(v[k]["on"] for k in ((key,) if key else ("rdf","ler","tox")))
+def grains_of(t):
+    """The device's polycrystalline films as semidefects.Grains."""
+    return [g if isinstance(g,SD.Grains) else SD.Grains.from_dict(g) for g in (t.get("grains") or [])]
+def random_parts(t):
+    """What in a device is random (text), or [] - grains and variability."""
+    out=[f"grains of {g.target}" for g in grains_of(t)]
+    if t.get("variability"):
+        v=var_settings(t["variability"])
+        if v["rdf"]["on"]: out.append("random dopants")
+        if v["ler"]["on"]: out.append(f"rough edges of {v['ler']['contact'] or 'the gate'}")
+        if v["tox"]["on"]: out.append(f"rough oxide of {v['tox']['contact'] or 'the gate'}")
+    return out
+def with_seed(t,i):
+    """A copy of the device dict t with every random seed (its variability and
+    the grains of each film) moved on by i: run i of a Monte-Carlo over seeds
+    (i = 0: the device itself)."""
+    tt=dict(t)
+    if t.get("grains"):
+        gs=[]
+        for g in grains_of(t):
+            g2=SD.Grains.from_dict(g.to_dict()); g2.seed=int(g.seed)+int(i); gs.append(g2)
+        tt["grains"]=gs
+    if t.get("variability"):
+        v=var_settings(t["variability"]); v["seed"]=int(v["seed"])+int(i); tt["variability"]=v
+    return tt
+def grains_check(t):
+    """Problems of the grains and variability settings (a list of text)."""
+    out=[]; labs={c.label for c in t["cons"]}|{c.net for c in t["cons"] if getattr(c,"net","")}
+    rl={r.label for r in t["regs"]}
+    for g in grains_of(t):
+        out+=[f"{g.label}: {p}" for p in g.problems()]
+        if g.kind=="metal" and g.target and g.target not in labs: out.append(f"{g.label}: no contact '{g.target}'")
+        if g.kind=="semi" and g.target and g.target not in rl: out.append(f"{g.label}: no region '{g.target}'")
+        if g.kind=="semi" and g.target in rl and all(r.mat not in SEMIS for r in t["regs"] if r.label==g.target):
+            out.append(f"{g.label}: '{g.target}' is not a semiconductor")
+    if t.get("variability"):
+        v=var_settings(t["variability"])
+        bad=[x for x in v["rdf"]["regions"] if x not in rl]
+        if v["rdf"]["on"] and bad: out.append(f"random dopants: no region {', '.join(repr(x) for x in bad)}")
+        for k,nm in (("ler","rough gate edges"),("tox","rough gate oxide")):
+            s=v[k]
+            if not s["on"]: continue
+            cs=[c for c in t["cons"] if c.label==s["contact"]] if s["contact"] else [c for c in t["cons"] if c.bc==2 and c.face<=5]
+            if not cs: out.append(f"{nm}: no face gate" + (f" '{s['contact']}'" if s["contact"] else ""))
+            elif any(not (c.bc==2 and c.face<=5) for c in cs): out.append(f"{nm}: '{s['contact']}' is not a gate on a face (oxide gate)")
+            if t.get("mesh")=="tri": out.append(f"{nm}: rectangular mesh only (0.3.4)")
+    return out
+
+def _var_rng(t,what):
+    v=var_settings(t.get("variability"))
+    return np.random.default_rng([int(v["seed"])&0xFFFFFFFF,{"rdf":1,"ler":2,"tox":3}[what]])
+
+def _face_nodes_tensor(con,xs,ys,zs):
+    """(nodes, areas m^2, normal axis, in-plane axes, (index along each)) of a face
+    contact on a tensor mesh, the nodes the core takes for it."""
+    n=(len(xs),len(ys),len(zs)); c=(np.asarray(xs),np.asarray(ys),np.asarray(zs))
+    ax=con.face//2; o=[q for q in range(3) if q!=ax]
+    i0,i1,j0,j1=con.to_idx(n[0],n[1],n[2],xs,ys,zs)
+    idx=[None,None,None]; idx[ax]=np.array([0 if con.face%2==0 else n[ax]-1])
+    idx[o[0]]=np.arange(i0,i1+1); idx[o[1]]=np.arange(j0,j1+1)
+    G=np.meshgrid(idx[0],idx[1],idx[2],indexing="ij")
+    fv=[SD.MeshView._fv(a) for a in c]
+    area=(fv[o[0]][G[o[0]]]*fv[o[1]][G[o[1]]]).ravel()
+    nodes=(G[0]+n[0]*(G[1]+n[1]*G[2])).ravel().astype(np.int64)
+    return nodes,area,ax,o,(G[o[0]].ravel(),G[o[1]].ravel())
+
+def _box_nodes_tensor(con,xs,ys,zs,L3):
+    """The nodes of a box contact on a tensor mesh."""
+    i0,i1,j0,j1,k0,k1=con.to_idx6(xs,ys,zs); n=(len(xs),len(ys),len(zs))
+    I,J,K=np.meshgrid(np.arange(i0,i1+1),np.arange(j0,j1+1),np.arange(k0,k1+1),indexing="ij")
+    nodes=(I+n[0]*(J+n[1]*K)).ravel().astype(np.int64)
+    if getattr(con,"shape",None) is not None:
+        P3=np.meshgrid(np.asarray(zs)*1e9,np.asarray(ys)*1e9,np.asarray(xs)*1e9,indexing="ij")
+        m=SM.box_contact_mask(con,P3[2],P3[1],P3[0],L3).ravel(); nodes=np.nonzero(m)[0].astype(np.int64)
+    return nodes
+
+def _gate_axes(con,xs,ys,zs,o,ij,want=""):
+    """(length axis, width axis) of a face gate: the in-plane axis it covers the
+    smaller part of is its length (want: 'x', 'y' or 'z' to choose)."""
+    c=(np.asarray(xs),np.asarray(ys),np.asarray(zs))
+    if want in ("x","y","z") and "xyz".index(want) in o:
+        la="xyz".index(want); return la,[q for q in o if q!=la][0]
+    fr=[]
+    for q,ii in zip(o,ij):
+        cq=c[q]; span=(cq[ii.max()]-cq[ii.min()]) if len(ii) else 0.; L=cq[-1]-cq[0]
+        fr.append(span/L if L>0 else 1.)
+    la=o[0] if fr[0]<=fr[1]+1e-9 else o[1]
+    return la,[q for q in o if q!=la][0]
+
+def _dual_bounds(c):
+    """Lower and upper bounds of every node's control interval on a tensor line c."""
+    c=np.asarray(c,float); m=0.5*(c[1:]+c[:-1]) if len(c)>1 else np.zeros(0)
+    return np.concatenate([[c[0]],m]),np.concatenate([m,[c[-1]]])
+
+def _rough_gate(t,con,xs,ys,zs):
+    """A face gate with rough edges (LER) and/or a rough oxide thickness: (nodes,
+    areas m^2, info, the edge shifts for the doping (la, wa, Blo, Bhi, dlo(w), dhi(w))
+    or None).  The edges move along the gate-length axis by Gaussian-correlated
+    profiles along its width; a node's area is the part of its control area the
+    moved gate covers (the edges sit between nodes too).  The oxide's thickness
+    scales each node's gate capacitance (its area, by t0/(t0 + dt))."""
+    v=var_settings(t.get("variability")); ler,tox=v["ler"],v["tox"]
+    nodes,area,ax,o,ij=_face_nodes_tensor(con,xs,ys,zs)
+    n=(len(xs),len(ys),len(zs)); c=(np.asarray(xs)*1e9,np.asarray(ys)*1e9,np.asarray(zs)*1e9)
+    info={}; warp=None
+    if ler["on"] and ler["contact"] in ("",con.label):
+        la,wa=_gate_axes(con,xs,ys,zs,o,ij,ler["axis"])
+        il=ij[o.index(la)]; iw=ij[o.index(wa)]
+        lo_b,hi_b=_dual_bounds(c[la]); Blo=float(lo_b[il.min()]); Bhi=float(hi_b[il.max()])
+        wl=np.unique(iw); wcoord=c[wa][wl]
+        rng=_var_rng(t,"ler")
+        dlo=SD.rough_profile(wcoord,ler["rms"],ler["corr"],rng); dhi=SD.rough_profile(wcoord,ler["rms"],ler["corr"],rng)
+        fw=SD.MeshView._fv(c[wa]*1e-9)
+        NN_=[]; AA=[]
+        for q,l in enumerate(wl):
+            a0=Blo+dlo[q]; a1=max(Bhi+dhi[q],a0)
+            ov=np.clip(np.minimum(hi_b,a1)-np.maximum(lo_b,a0),0.,None)       # nm, along the length axis
+            ii=np.nonzero(ov>1e-12)[0]
+            if not len(ii): continue
+            idx=[None,None,None]; idx[ax]=0 if con.face%2==0 else n[ax]-1; idx[la]=ii; idx[wa]=np.full(len(ii),l)
+            NN_.append(idx[0]+n[0]*(idx[1]+n[1]*idx[2])); AA.append(ov[ii]*1e-9*fw[l])
+        nodes=np.concatenate(NN_).astype(np.int64) if NN_ else np.zeros(0,np.int64)
+        area=np.concatenate(AA) if AA else np.zeros(0)
+        Lg=Bhi-Blo
+        info["ler"]=dict(contact=con.label,axis="xyz"[la],L=Lg,rms=ler["rms"],corr=ler["corr"],
+                         dL=float(np.mean(dhi-dlo)),edge_rms=float(np.sqrt(np.mean(np.r_[dlo,dhi]**2))),
+                         Lmin=float(Lg+np.min(dhi-dlo)),Lmax=float(Lg+np.max(dhi-dlo)),n_w=len(wl))
+        if ler["follow"]: warp=(la,wa,Blo,Bhi,wl,dlo,dhi)
+    if tox["on"] and tox["contact"] in ("",con.label) and len(nodes):
+        P=np.stack([c[q][(nodes//([1,n[0],n[0]*n[1]][q]))%n[q]] for q in range(3)],1)
+        la,wa=_gate_axes(con,xs,ys,zs,o,ij,ler["axis"] if ler["on"] else "")
+        rng=_var_rng(t,"tox"); t0=float(con.eot())
+        if n[wa]>1: dt=SD.rough_field(P[:,la],P[:,wa],tox["rms"],tox["corr"],rng)
+        else: dt=SD.rough_profile(P[:,la],tox["rms"],tox["corr"],rng)
+        tt=np.maximum(t0+dt,0.25*t0)
+        area=area*t0/tt
+        info["tox"]=dict(contact=con.label,t0=t0,rms=tox["rms"],corr=tox["corr"],mean=float(np.average(tt,weights=area*tt/t0)),
+                         sd=float(np.sqrt(np.average((tt-t0)**2,weights=area*tt/t0))),tmin=float(tt.min()),tmax=float(tt.max()))
+    return nodes,area,info,warp
+
+def _warp_doping(warp,xs,ys,zs,Nd,Na,semi):
+    """The source/drain doping follows the rough gate edges: along the gate-length
+    axis the doping moves by each edge's shift there, tapered to nothing half a
+    gate length away (log-interpolated; in place)."""
+    la,wa,Blo,Bhi,wl,dlo,dhi=warp
+    n=(len(xs),len(ys),len(zs)); c=(np.asarray(xs)*1e9,np.asarray(ys)*1e9,np.asarray(zs)*1e9)
+    W=max(0.5*(Bhi-Blo),1e-6); x=c[la]
+    tap=lambda s: np.clip(1.-np.abs(s)/W,0.,None)
+    sh=(len(zs),len(ys),len(xs)); ax3={0:2,1:1,2:0}            # array axis of x, y, z
+    for arr in (Nd,Na):
+        A=arr.reshape(sh); S=semi.reshape(sh)
+        if not (A>0).any(): continue
+        LA=np.log10(A+1.)
+        out=LA.copy()
+        Am=np.moveaxis(LA,(ax3[la],ax3[wa]),(-1,-2)); Om=np.moveaxis(out,(ax3[la],ax3[wa]),(-1,-2))
+        for q,l in enumerate(wl):
+            u=dlo[q]*tap(x-Blo)+dhi[q]*tap(x-Bhi)
+            if not np.any(np.abs(u)>1e-9): continue
+            src=x-u
+            sub=Am[...,l,:]; res=Om[...,l,:]
+            flat=sub.reshape(-1,sub.shape[-1]); rf=res.reshape(-1,res.shape[-1])
+            for r in range(flat.shape[0]): rf[r]=np.interp(src,x,flat[r])
+            Om[...,l,:]=rf.reshape(res.shape)
+        arr[:]=np.where(S.ravel(),10.**out.ravel()-1.,arr)
+
+def _smooth_on_graph(view,nodes,rho,sigma_nm,names,max_steps=600):
+    """Spread the densities rho (m^-3) on `nodes` by diffusion between neighbouring
+    nodes of the same material - a charge cloud of width sigma (nm) - keeping
+    every dopant: sum(V rho) is exact.  Returns (rho, the width reached nm)."""
+    if not sigma_nm>0 or not len(nodes): return rho,0.
+    pos_of=np.full(view.N,-1,np.int64); pos_of[nodes]=np.arange(len(nodes))
+    k,kb,A=view.edges(nodes); ik=pos_of[k]; ib=pos_of[kb]
+    sel=(ib>=0)&(k<kb)
+    ik,ib,A=ik[sel],ib[sel],A[sel]
+    same=names[nodes[ik]]==names[nodes[ib]]; ik,ib,A=ik[same],ib[same],A[same]
+    if not len(ik): return rho,0.
+    P=view.positions(nodes)*1e-9; h=np.linalg.norm(P[ib]-P[ik],axis=1)
+    g=A/np.maximum(h,1e-15); V=view.volumes(nodes)
+    S=np.bincount(ik,weights=g,minlength=len(nodes))+np.bincount(ib,weights=g,minlength=len(nodes))
+    ok=S>0
+    tau=0.45*float(np.min(V[ok]/S[ok]))                 # D dt per step (m^2), stable
+    need=0.5*(sigma_nm*1e-9)**2                          # sigma^2 = 2 D t
+    ns=int(np.ceil(need/tau)) if tau>0 else 0
+    if ns>max_steps: ns=max_steps                       # (a very fine mesh: a narrower cloud, said in the notes)
+    r=np.asarray(rho,float).copy()
+    for _ in range(ns):
+        f=g*(r[ib]-r[ik])*tau
+        r+=(np.bincount(ik,weights=f,minlength=len(r))-np.bincount(ib,weights=f,minlength=len(r)))/V
+    return r,float(np.sqrt(2.*tau*ns))*1e9
+
+def _rdf_apply(t,view,own,names,Nd,Na):
+    """Random discrete dopants (in place): the dopants of every control volume of the
+    chosen regions drawn from Poisson statistics, each spread as its long-range
+    charge cloud (Sano et al. 2002)."""
+    v=var_settings(t.get("variability"))["rdf"]; rng=_var_rng(t,"rdf")
+    regs=t["regs"]; labs=set(v["regions"])
+    sel=[k for k,r in enumerate(regs) if (not labs or r.label in labs) and r.mat in SEMIS]
+    o=np.asarray(own).ravel()
+    m=np.isin(o,sel)&np.isin(names.astype(str),list(SEMIS))
+    nodes=np.nonzero(m)[0].astype(np.int64); info=dict(regions=sorted(labs) or ["every semiconductor"],kinds=[])
+    if not len(nodes): info["note"]="no doped semiconductor node in the chosen regions"; return info
+    Vn=view.volumes(nodes)
+    for arr,nm in ((Nd,"donors"),(Na,"acceptors")):
+        N0=arr[nodes].copy()
+        if not (N0>0).any(): continue
+        cnt=SD.rdf_counts(N0,Vn,rng); rho=cnt/Vn
+        dop=N0>0; Nm=float((N0*Vn)[dop].sum()/Vn[dop].sum())
+        sig=v["smooth"] if v["smooth"]>0 else float(np.clip(0.5*Nm**(-1./3.)*1e9,0.5,20.))
+        rho,reach=_smooth_on_graph(view,nodes,rho,sig,names)
+        arr[nodes]=rho
+        info["kinds"].append(dict(kind=nm,expected=float((N0*Vn).sum()),drawn=float(cnt.sum()),
+                                  kept=float((rho*Vn).sum()),mean_cm3=Nm*1e-6,sigma=sig,reached=reach))
+    return info
+
+def _apply_variability_nodes(t,xs,ys,zs,view,own,names,Nd,Na):
+    """The node-array part of the variability (setup_device, tensor mesh): the doping
+    that follows rough gate edges, then random discrete dopants."""
+    global VAR_INFO
+    VAR_INFO={}
+    if not t.get("variability"): return
+    v=var_settings(t["variability"])
+    semi=np.isin(names.astype(str),list(SEMIS))
+    if v["ler"]["on"] and v["ler"]["follow"]:
+        for con in t["cons"]:
+            if con.bc==2 and con.face<=5 and v["ler"]["contact"] in ("",con.label):
+                _,_,inf,warp=_rough_gate(t,con,xs,ys,zs)
+                if warp is not None: _warp_doping(warp,xs,ys,zs,Nd,Na,semi)
+    if v["rdf"]["on"]: VAR_INFO["rdf"]=_rdf_apply(t,view,own,names,Nd,Na)
+
+def _apply_variability_contacts(t,xs,ys,zs,cids):
+    """The rough gates (LER, oxide thickness) as node lists with areas (setup_device):
+    {contact index: (nodes, areas)}."""
+    out={}
+    if not t.get("variability"): return out
+    v=var_settings(t["variability"])
+    if not (v["ler"]["on"] or v["tox"]["on"]): return out
+    for k,(con,cid) in enumerate(zip(t["cons"],cids)):
+        if cid<0 or not (con.bc==2 and con.face<=5): continue
+        if not ((v["ler"]["on"] and v["ler"]["contact"] in ("",con.label)) or (v["tox"]["on"] and v["tox"]["contact"] in ("",con.label))):
+            continue
+        nodes,area,info,_=_rough_gate(t,con,xs,ys,zs)
+        if len(nodes): api_cnodes(cid,len(nodes),_ip(nodes),_dp(area)); out[k]=(nodes,area)
+        for kk,val in info.items(): VAR_INFO.setdefault(kk,[]).append(val)
+    return out
+
+def _apply_grains(t,view,own,names,con_nodes,pm_of,eg_of):
+    """The device's polycrystalline films after its contacts are set up: the work
+    function of every node of a grained contact metal (core api3_set_dwf) and the
+    gap states of the grain boundaries in grained semiconductor regions (core trap
+    entries).  con_nodes(k) -> (nodes, normal axis or None) of contact k; pm_of(k)
+    -> the work function the core holds for contact k.  Fills GRAIN_INFO."""
+    global GRAIN_INFO
+    GRAIN_INFO=[]
+    gs=grains_of(t)
+    if not gs: return
+    dn=[]; dv=[]
+    TY={"A":-1,"D":1,"N":0}; RF={"Ec":0,"Ev":1,"Ei":2}
+    for g in gs:
+        if g.problems(): GRAIN_INFO.append(dict(label=g.label,kind=g.kind,note="; ".join(g.problems()))); continue
+        if g.kind=="metal":
+            ks=[k for k,c in enumerate(t["cons"]) if c.label==g.target or (getattr(c,"net","") and c.net==g.target)]
+            if not ks: GRAIN_INFO.append(dict(label=g.label,kind="metal",note=f"no contact '{g.target}'")); continue
+            for k in ks:
+                nodes,ax,A=con_nodes(k)
+                if not len(nodes): continue
+                P=view.positions(nodes); lo=P.min(0); hi=P.max(0)
+                gid,S,dims=SD.grain_map(g,P,lo,hi,flat=(() if ax is None else (ax,)))
+                u,inv=np.unique(gid,return_inverse=True)
+                wf=SD.grain_work_functions(g,len(S),pm_of(k))
+                w_node=wf[gid]; dn.append(nodes); dv.append(w_node-pm_of(k))
+                vals=np.unique(np.round(wf[u],4))
+                frac={f"{x:g}":float(A[np.round(w_node,4)==x].sum()/A.sum()) for x in vals} if g.wf else {}
+                GRAIN_INFO.append(dict(label=g.label,kind="metal",contact=t["cons"][k].label,grains=int(len(u)),
+                                       wf_mean=float(np.average(w_node,weights=A)),wf_min=float(w_node.min()),
+                                       wf_max=float(w_node.max()),pm=float(pm_of(k)),frac=frac,seed=g.seed,
+                                       bc=int(t["cons"][k].bc)))
+        else:
+            rk=[k for k,r in enumerate(t["regs"]) if r.label==g.target]
+            o=np.asarray(own).ravel()
+            nodes=np.nonzero(np.isin(o,rk)&np.isin(names.astype(str),list(SEMIS)))[0].astype(np.int64)
+            if not len(nodes): GRAIN_INFO.append(dict(label=g.label,kind="semi",note=f"no semiconductor node in '{g.target}'")); continue
+            P=view.positions(nodes); lo=P.min(0); hi=P.max(0)
+            gid,S,dims=SD.grain_map(g,P,lo,hi)
+            area=SD.gb_area(view,nodes,gid,S,dims)
+            on=area>0; Vk=view.volumes(nodes)
+            tot=0.
+            for nm in set(names[nodes[on]]):
+                m=on&(names[nodes]==nm)
+                for lv,ns in g.levels(eg_of(nm)):
+                    dens=ns*1e4*area[m]/Vk[m]
+                    sid=api_trapsp(TY[lv.type],RF[lv.ref],float(lv.E),float(lv.sn)*1e-4,float(lv.sp)*1e-4)
+                    if sid is None or sid<0: continue
+                    api_trapadd(sid,int(m.sum()),_ip(nodes[m].astype(np.int32)),_dp(dens)); tot+=float((dens*Vk[m]).sum())
+            GRAIN_INFO.append(dict(label=g.label,kind="semi",region=g.target,grains=int(len(np.unique(gid))),
+                                   gb_area_um2=float(area.sum())*1e12,states=tot,nodes=int(on.sum()),seed=g.seed))
+    if dn:
+        nodes=np.concatenate(dn); vals=np.concatenate(dv)
+        if api_setdwf(len(nodes),_ip(nodes.astype(np.int32)),_dp(vals)) is None:
+            GRAIN_INFO.append(dict(label="grains",kind="metal",
+                                   note="this core has no work function per node - rebuild it (python3 semibuild.py)"))
+
+def grains_text(info=None,var=None):
+    """What the grains and the variability did (lines of text), from GRAIN_INFO / VAR_INFO."""
+    info=GRAIN_INFO if info is None else info; var=VAR_INFO if var is None else var; out=[]
+    for g in info:
+        if g.get("note"): out.append(f"{g['label']}: {g['note']}"); continue
+        if g["kind"]=="metal":
+            fr=", ".join(f"{k} eV {100*v:.0f} %" for k,v in g["frac"].items())
+            out.append(f"{g['contact']}: {g['grains']} grains (seed {g['seed']}), work function {g['wf_mean']:.3f} eV on average "
+                       f"({g['wf_min']:.3f}-{g['wf_max']:.3f}" + (f"; {fr}" if fr else "") + ")"
+                       + (" - an ohmic contact ignores its work function" if g.get("bc")==0 else ""))
+        else:
+            out.append(f"{g['region']}: {g['grains']} grains (seed {g['seed']}), grain boundaries {g['gb_area_um2']:.3g} µm² "
+                       f"with {g['states']:.3g} gap states")
+    r=var.get("rdf")
+    if r:
+        for k in r.get("kinds",[]):
+            out.append(f"random {k['kind']}: {k['drawn']:.0f} drawn for {k['expected']:.1f} expected, charge clouds "
+                       f"{k['sigma']:.2g} nm" + (f" (reached {k['reached']:.2g} nm: a fine mesh)" if k['reached']<0.8*k['sigma'] else ""))
+        if r.get("note"): out.append("random dopants: "+r["note"])
+    for x in var.get("ler",[]):
+        out.append(f"{x['contact']}: rough edges along {x['axis']}, rms {x['edge_rms']:.2f} nm (asked {x['rms']:g}), "
+                   f"gate length {x['L']:.1f} nm {x['dL']:+.2f} nm on average ({x['Lmin']:.1f}-{x['Lmax']:.1f})")
+    for x in var.get("tox",[]):
+        out.append(f"{x['contact']}: oxide {x['mean']:.3f} nm on average, σ {x['sd']:.3f} nm ({x['tmin']:.2f}-{x['tmax']:.2f})")
+    return out
 
 # 0.3.1: strain and SiGe (semistrain.py) - the stress of the device set up last,
 # its mobility factors and band shifts (pull() adds them to a solution)
@@ -7511,7 +8313,7 @@ def _apply_light(t,xs,ys,zs,pos=None,own_t=None):
 
 def _setup_tri(t, solver, models, T, volt):
     """setup_device on the triangular-prism mesh."""
-    global _PRISM
+    global _PRISM, VAR_INFO
     _PRISM=None
     api_init()
     mids={}
@@ -7528,16 +8330,19 @@ def _setup_tri(t, solver, models, T, volt):
     api_models(models); api_caxis(CAXIS_ID[caxis_of(t)]); _set_ii_nl(t)
     own=pm.node_regions()
     mat,Nd,Na=_node_arrays(t["regs"],own,mids)
-    if t.get("implants"): _add_implants(t,np.asarray(pos).reshape(-1,3)*1e9,_node_names(t["regs"],own),Nd,Na)
+    names=_node_names(t["regs"],own)
+    if t.get("implants"): _add_implants(t,np.asarray(pos).reshape(-1,3)*1e9,names,Nd,Na)
+    view=SD.MeshView(names,graph=(N,rp,cj,ar,vol,pos))
     dd=None
     if t.get("defects"):
         gf=[pm.contact_nodes(c) for c in t["cons"] if c.bc==2 and c.face<=5]
-        view=SD.MeshView(_node_names(t["regs"],own),graph=(N,rp,cj,ar,vol,pos))
         dd=_apply_defects(t,view,mat,Nd,Na,mids,T,gf)
+        for k,mn in dd.mat.items(): names[k]=mn
+    if var_on(t,"rdf"): VAR_INFO["rdf"]=_rdf_apply(t,view,own,names,Nd,Na)
     api_ndata(_ip(mat),_dp(Nd),_dp(Na),_dp(pm.sheet_charge()))
     ins_id={mids[MATS[m]] for m in INSULATORS if MATS[m] in mids}
     kind=np.where(np.isin(mat,list(ins_id)),1,0).astype(np.int8)
-    api_clrcon(); robin=[]; L3=(t["Lx"],t["Ly"],t["Lz"])
+    api_clrcon(); robin=[]; L3=(t["Lx"],t["Ly"],t["Lz"]); pmc=[]; cn_all=[]
     for con in t["cons"]:
         V=volt.get(con.label,con.V) if volt else con.V
         rob=con.bc==2 and con.face<=5
@@ -7545,7 +8350,7 @@ def _setup_tri(t, solver, models, T, volt):
         bc_c,pm_c,_=contact_core(con,t["regs"],L3,models)
         cid=_addcon(con.face,0,0,0,0,0,0,bc_c,V,pm_c,tox*1e-9,con.nox*1e4)
         _con_net(cid,con,t["cons"])
-        nodes,areas=pm.contact_nodes(con)
+        nodes,areas=pm.contact_nodes(con); pmc.append(float(pm_c)); cn_all.append((nodes,areas))
         api_cnodes(cid,len(nodes),_ip(nodes),_dp(areas))
         if rob:
             _gate_stack(cid,con,mids,T); _gate_poly(cid,con)
@@ -7556,6 +8361,11 @@ def _setup_tri(t, solver, models, T, volt):
             kind[nodes[(kind[nodes]!=0)|(con.bc==2)]]=2
     api_walls(_dp(pm.walls(kind,robin)))
     pm.kind_setup=kind; pm.mat_setup=mat
+    if t.get("grains"):
+        def con_nodes(k):
+            c=t["cons"][k]; nodes,areas=cn_all[k]; nodes=np.asarray(nodes,np.int64)
+            return nodes,(c.face//2 if c.face<=5 else None),(np.asarray(areas,float) if c.face<=5 else view.volumes(nodes))
+        _apply_grains(t,view,own,names,con_nodes,lambda k:pmc[k],_eg_of)
     _load_defects(dd); _apply_tau0(t,mids)
     _apply_light(t,xs,ys,zs,pos=pos)
     _PRISM=pm
@@ -7665,6 +8475,7 @@ api_ntp     = _opt("api3_get_ntp",I,I,default=0)                   # tunnelling 
 api_graph   = _opt("api3_set_mesh_graph",I,I,I,IP,IP,DP,DP,DP,DP,default=0)  # N,E,rp,cj,h,ar,vol,pos
 api_isgraph = _opt("api3_is_graph",I,default=0)
 api_ndata   = _opt("api3_set_node_data",V,IP,DP,DP,DP)                     # mat,Nd,Na,Nf per node
+api_setdwf  = _opt("api3_set_dwf",I,I,IP,DP)                                 # 0.3.4: work-function shift per node (grains)
 api_cnodes  = _opt("api3_set_con_nodes",I,I,I,IP,DP,default=0)            # cid,n,nodes,areas
 api_walls   = _opt("api3_set_walls",V,DP)                                  # 6 per node
 # defects: deep-level species, per-node trap densities, fixed charge
@@ -8563,7 +9374,7 @@ def tr_false_level(o):
 
 def run_transient(cons,drv,wave,circ,t_end,job=None,on_step=None,rtol=1e-3,dt_max=None,dt_first=None,
                   nsnap=TR_MAX_SNAPS,vapp=None,settle=True,max_steps=1000000,snap_span=None,order=2,steady=None,
-                  light=None):
+                  light=None,heat=None,_th=None):
     """Time-domain run: the terminal `drv` (contact indices, driven together)
     follows the source waveform `wave` (wave_value) through the circuit `circ`
     - dict(kind='RL', R=ohm, L=H): a voltage source with a series resistance
@@ -8601,7 +9412,20 @@ def run_transient(cons,drv,wave,circ,t_end,job=None,on_step=None,rtol=1e-3,dt_ma
     light: a second waveform (wave_value; 0 dark ... 1 the device's light
     settings) - the light's level in time, a light pulse on a photodiode:
     every step solves at its level at the step's end, its corners are corners
-    of the run.  The device must have been set up with its light on."""
+    of the run.  The device must have been set up with its light on.
+    heat: the temperature map inside the device in time (0.3.4, HeatRun:
+    sinks, Tamb, dTmax, start) - the records gain Tmax, Tw, Ph, Pout, Eth,
+    the result Tsnap (the map at every snapshot, node order), Tend (the last
+    map) and heat (HeatRun.info()); the models are back at the device's
+    temperature at the end (pull_heated(R['Tend']) shows the last state)."""
+    if heat and _th is None:
+        th=HeatRun(cons,heat,_SETUP_T[0])
+        try:
+            return run_transient(cons,drv,wave,circ,t_end,job=job,on_step=on_step,rtol=rtol,dt_max=dt_max,dt_first=dt_first,
+                                 nsnap=nsnap,vapp=vapp,settle=settle,max_steps=max_steps,snap_span=snap_span,order=order,
+                                 steady=steady,light=light,_th=th)
+        finally: th.end()
+    th=_th
     nc=len(cons); drv=[int(c) for c in drv]; mask=_tr_mask(drv)
     lw=light if (light and LIGHT_INFO.get("on")) else None
     def lset(t_):
@@ -8673,39 +9497,52 @@ def run_transient(cons,drv,wave,circ,t_end,job=None,on_step=None,rtol=1e-3,dt_ma
             V=V-F/sl
         return False,o
     # ---- start: the DC operating point at the source's value at t = 0
-    api_trend(); api_trload(0.,0.)                 # (a load capacitor joins at t = 0, discharged)
     s0=wave_value(wave,0.)
-    if lw is not None: lset(0.); api_resolve()    # (the light's level at t = 0)
-    if any(not abs(api_Vsol(c)-vapp[c])<=1e-9*max(1.,abs(vapp[c])) for c in range(nc) if c not in drv):
-        api_resolve()                              # (the state left by another run: the held contacts' DC point first)
-    if kind=="V":
-        for c in drv: api_setV(c,s0)
-        api_resolve()
-    if not api_trbegin():                  # nothing solved yet: the DC point at the contacts' voltages first
-        api_resolve()
-        if not api_trbegin(): raise RuntimeError("the transient cannot start: the DC solution at t = 0 did not converge")
-    if kind!="V" and newton:
-        if settle:
-            # pseudo-transient: the source held at its t = 0 value, steps doubling
-            # until the state no longer moves (the circuit's DC point)
-            h=1e-12; t=0.; old=None; ok_settle=False; calm=0
-            for k in range(300):
-                if job is not None and job.stop: break
-                ok,o=step(h,s0,0)
-                if _TR_DEBUG: print(f"  settle t={t:.3e} h={h:.3e} ok={ok} its={o[3]:.0f} V={o[7]:.6g}",file=sys.stderr)
-                if not ok:
-                    api_trback(); h*=0.25
-                    if h<1e-18: break
-                    continue
-                t+=h; api_tracc(t); stats["settle_steps"]+=1
-                I=sum(api_conI(c) for c in drv); Vd=o[7]
-                if old is not None and abs(I-old[0])<=1e-7*max(abs(I),abs(old[0]),1e-30) and abs(Vd-old[1])<=1e-7*max(abs(Vd),1.):
-                    calm+=1
-                    if calm>=3 and h>=1e-4: ok_settle=True; break
-                else: calm=0
-                old=(I,Vd); h*=2. if k>3 else 1.5
-            stats["settled"]=ok_settle
-            api_trbegin()                              # the settled state is t = 0
+    def start_point(again=False):
+        api_trend(); api_trload(0.,0.)                 # (a load capacitor joins at t = 0, discharged)
+        if lw is not None: lset(0.); api_resolve()    # (the light's level at t = 0)
+        if again or any(not abs(api_Vsol(c)-vapp[c])<=1e-9*max(1.,abs(vapp[c])) for c in range(nc) if c not in drv):
+            api_resolve()                              # (the state left by another run: the held contacts' DC point first)
+        if kind=="V":
+            for c in drv: api_setV(c,s0)
+            api_resolve()
+        if not api_trbegin():                  # nothing solved yet: the DC point at the contacts' voltages first
+            api_resolve()
+            if not api_trbegin(): raise RuntimeError("the transient cannot start: the DC solution at t = 0 did not converge")
+        if kind!="V" and newton:
+            if settle:
+                # pseudo-transient: the source held at its t = 0 value, steps doubling
+                # until the state no longer moves (the circuit's DC point)
+                h=1e-12; t=0.; old=None; ok_settle=False; calm=0
+                for k in range(300):
+                    if job is not None and job.stop: break
+                    ok,o=step(h,s0,0)
+                    if _TR_DEBUG: print(f"  settle t={t:.3e} h={h:.3e} ok={ok} its={o[3]:.0f} V={o[7]:.6g}",file=sys.stderr)
+                    if not ok:
+                        api_trback(); h*=0.25
+                        if h<1e-18: break
+                        continue
+                    t+=h; api_tracc(t); stats["settle_steps"]+=1
+                    I=sum(api_conI(c) for c in drv); Vd=o[7]
+                    if old is not None and abs(I-old[0])<=1e-7*max(abs(I),abs(old[0]),1e-30) and abs(Vd-old[1])<=1e-7*max(abs(Vd),1.):
+                        calm+=1
+                        if calm>=3 and h>=1e-4: ok_settle=True; break
+                    else: calm=0
+                    old=(I,Vd); h*=2. if k>3 else 1.5
+                stats["settled"]=ok_settle
+                api_trbegin()                              # the settled state is t = 0
+        return True
+    start_point()
+    if th is not None:                               # 0.3.4: the temperature map in the models from t = 0
+        T0=th.T0
+        if T0 is None and th.start=="steady":        # the t = 0 state's own steady map
+            okh,hs=th_steady_map(cons,th.sinks,th.Tamb,lambda:start_point(True),job=job)
+            stats["heat_start"]=dict(ok=bool(okh),its=hs.get("its"),Tmax=hs.get("Tmax"),why=hs.get("why"),
+                                     runaway=bool(hs.get("runaway")))
+            if not okh and hs.get("T") is None: raise RuntimeError("the heated start failed: "+str(hs.get("why")))
+            T0=hs.get("T")
+        th.begin(T0)
+        if T0 is not None or abs(th.Tamb-_SETUP_T[0])>1e-9: start_point(True)   # (t = 0 solved with the map in the models)
     if Cl>0:
         if newton: api_trload(Cl,Rp)
         gstate["load"]=True; gstate["Vo"]=[0.,0.]; gstate["Vo_new"]=0.
@@ -8725,6 +9562,7 @@ def run_transient(cons,drv,wave,circ,t_end,job=None,on_step=None,rtol=1e-3,dt_ma
     snap_last=bool(st_on and snap_span is not None)
     rec=dict(t=[],Vs=[],V=[],I=[],Ic=[],Q=[],Qn=[],Qp=[],Vo=[],its=[],err=[],order=[])
     if lw is not None: rec["light"]=[]
+    if th is not None: rec.update(Tmax=[],Tw=[],Ph=[],Pout=[],Eth=[])
     snaps=[]
     def record(t,src,o):
         Qb=(D*nc)(); Icb=(D*nc)(); Idb=(D*nc)(); api_trget(Qb,Icb,Idb)
@@ -8735,13 +9573,16 @@ def run_transient(cons,drv,wave,circ,t_end,job=None,on_step=None,rtol=1e-3,dt_ma
         r=dict(t=t,Vs=src,V=V,I=[api_conI(c) for c in range(nc)],Ic=list(Icb),Q=list(Qb),Qn=Qn,Qp=Qp,Vo=Vo,
                its=int(o[3]) if o else 0,err=float(o[0]) if o else -1.,order=int(o[4]) if o else 0)
         if lw is not None: r["light"]=float(api_getlight())
+        if th is not None: r.update(th.rec(th.last))
         for kk in rec: rec[kk].append(r[kk])
         snap_now(t)
         if on_step: on_step(len(rec["t"])-1,r)
     def snap_now(t):
         while snap_t and t>=snap_t[0]-1e-15*max(t_end,1e-30):
             st=get_state()
-            if st is not None: snaps.append((float(t),[np.asarray(a,np.float64) for a in st]))
+            if st is not None:
+                snaps.append((float(t),[np.asarray(a,np.float64) for a in st]))
+                if th is not None: th.snap()
             snap_t.pop(0)
     NPH=256
     def cycle_change(k):
@@ -8787,10 +9628,13 @@ def run_transient(cons,drv,wave,circ,t_end,job=None,on_step=None,rtol=1e-3,dt_ma
     r0=dict(t=0.,Vs=s0,V=[float(api_Vsol(c)) if api_Vsol(c)==api_Vsol(c) else float(vapp[c]) for c in range(nc)],
             I=[api_conI(c) for c in range(nc)],Ic=[api_conI(c) for c in range(nc)],Q=list(Q0),Qn=Qn,Qp=Qp,Vo=0.,its=0,err=0.,order=0)
     if lw is not None: r0["light"]=float(api_getlight())
+    if th is not None: r0.update(th.rec(th.probe()))
     for kk in rec: rec[kk].append(r0[kk])
     if snap_t and snap_t[0]<=0.:
         st=get_state()
-        if st is not None: snaps.append((0.,[np.asarray(a,np.float64) for a in st]))
+        if st is not None:
+            snaps.append((0.,[np.asarray(a,np.float64) for a in st]))
+            if th is not None: th.snap()
         snap_t.pop(0)
     if on_step: on_step(0,r0)
     gstate["Ih"]=[sum(r0["I"][c] for c in drv),0.]; gstate["Vd"]=r0["V"][drv[0]] if drv else 0.
@@ -8839,11 +9683,22 @@ def run_transient(cons,drv,wave,circ,t_end,job=None,on_step=None,rtol=1e-3,dt_ma
             h*=max(0.2,0.9*e**(-1./(p+1)))
             if h<dtmin: break
             continue
+        if th is not None:                            # 0.3.4: the heat equation over the step, from this level's heat
+            rch,oh=th.trial(h)
+            if rch==0: api_trback(); stats["heat_fail"]=True; break
+            if rch<0: th.stats["heat_noconv"]+=1
+            if oh[2]>1.5*th.dT and h>4.*dtmin:      # the map moved too far in one step: a shorter one
+                api_trback(); th.stats["heat_cut"]+=1; cut=True
+                h*=max(0.1,0.9*th.dT/oh[2])
+                continue
         t+=h; nh=api_tracc(t); stats["steps"]+=1; stats["its"]+=int(o[3]); hp=h; was_cut=cut; cut=False
+        if th is not None: th.accept(h,oh)
         Inow=sum(api_conI(c) for c in drv)
         gstate["Ih"]=[Inow,gstate["Ih"][0]]; gstate["Vd"]=o[7] if o[7] else gstate.get("Vd",0.)
         if Cl>0 and not newton: gstate["Vo"]=[gstate.get("Vo_new",0.),gstate["Vo"][0]]
         record(t,src,o)
+        if th is not None and th.runaway:             # past TH_TMAX_STOP: the models end there
+            stats["heat_runaway"]=float(t); break
         VSc[0]=max(VSc[0],max(abs(v) for v in rec["V"][-1])); Ifloor[0]=max(Ifloor[0],1e-6*abs(Inow))
         on_bp=bi<len(bps) and abs(t-bps[bi])<=1e-12*max(t_end,1e-30)
         restart=on_bp and bcorner[bi]
@@ -8911,6 +9766,8 @@ def run_transient(cons,drv,wave,circ,t_end,job=None,on_step=None,rtol=1e-3,dt_ma
             fac=min(2.,max(0.5,fac))
             if was_cut and _TR_PI: fac=min(fac,1.)
             h*=fac; e_prev=e_
+        if th is not None and th.last is not None and th.last[2]>0.:
+            h=min(h,hp*th.dT/th.last[2])               # (the next step: about dTmax of heating)
     api_trend()
     if st_on and not st_done:                       # stopped (or a step failed) during the search: how far it got
         stats["steady"]["cycles"]=max([q for q in cyc if q>0] or [0])
@@ -8918,6 +9775,8 @@ def run_transient(cons,drv,wave,circ,t_end,job=None,on_step=None,rtol=1e-3,dt_ma
     R["snaps"]=snaps
     stats["dt"]=time.time()-stats["t0"]; stats["t_end"]=t; stats["done"]=bool(t>=t_end*(1-1e-9))
     R["stats"]=stats
+    if th is not None:
+        R["Tsnap"]=th.Tsnap; R["Tend"]=th_map()[0]; R["heat"]=th.info()
     return R
 
 def _geo_ratio(d,signs=None):
@@ -9562,7 +10421,7 @@ def nl_rre(X):
     return X[0]+U[:,:-1]@g
 
 def run_netlist(cons,net,t_end,m=1.,job=None,on_step=None,rtol=1e-3,dt_max=None,nsnap=TR_MAX_SNAPS,
-                vapp=None,max_steps=1000000,uic=None,order=2,steady=None):
+                vapp=None,max_steps=1000000,uic=None,order=2,steady=None,heat=None,_th=None):
     """Time-domain run of the device in the circuit net (parse_netlist), die
     values; m simulated cells make the die (the device's currents x m).
     Starts from the circuit's operating point at t = 0 (uic, default: when
@@ -9570,7 +10429,18 @@ def run_netlist(cons,net,t_end,m=1.,job=None,on_step=None,rtol=1e-3,dt_max=None,
     run_transient dict (device contacts: V, I x m, ...) plus nodes {node:
     V(t)}, branches {element: I(t)} (V, L, E: their branch current; C, R,
     S, D, I: the current from their + to their - node), power {element:
-    p(t)} (absorbed), ports and stats."""
+    p(t)} (absorbed), ports and stats.  heat: the temperature map in time
+    (as run_transient; it starts at the ambient everywhere, or at heat['T0'],
+    before the circuit's operating point is searched)."""
+    if heat and _th is None:
+        if str(heat.get("start","ambient") or "ambient")=="steady" and heat.get("T0") is None:
+            raise ValueError("a netlist's heat in time starts at the ambient (the steady start needs the Transient's own source)")
+        th=HeatRun(cons,heat,_SETUP_T[0])
+        try:
+            return run_netlist(cons,net,t_end,m=m,job=job,on_step=on_step,rtol=rtol,dt_max=dt_max,nsnap=nsnap,vapp=vapp,
+                               max_steps=max_steps,uic=uic,order=order,steady=steady,_th=th)
+        finally: th.end()
+    th=_th
     if not api_trnewton(): raise ValueError("a circuit netlist needs the coupled Newton (this mesh is too large for it)")
     nc=len(cons); groups=con_groups(cons)
     vapp=list(vapp) if vapp is not None else [c.V for c in cons]
@@ -9677,6 +10547,9 @@ def run_netlist(cons,net,t_end,m=1.,job=None,on_step=None,rtol=1e-3,dt_max=None,
         return False,o,x
     # ---- the operating point at t = 0: a pseudo-transient with the sources held (doubling steps)
     api_trend()
+    if th is not None:                                     # 0.3.4: the map in the models before the operating point
+        if not api_trbegin(): api_resolve()
+        th.begin()
     held0,_=ports_at(0.); moved=False                      # the held contacts at their t = 0 voltages: DC there first
     for c in range(nc):
         v=held0[dev[c]] if (c in dev and dev[c] in held0) else (None if c in dev else vapp[c])
@@ -9730,6 +10603,7 @@ def run_netlist(cons,net,t_end,m=1.,job=None,on_step=None,rtol=1e-3,dt_max=None,
     api_trbegin()
     # ---- records
     rec=dict(t=[],Vs=[],V=[],I=[],Ic=[],Q=[],Qn=[],Qp=[],Vo=[],its=[],err=[],order=[])
+    if th is not None: rec.update(Tmax=[],Tw=[],Ph=[],Pout=[],Eth=[])
     nodes={n:[] for n in S.nodes}; branches={e["name"]:[] for e in net["elems"]}; snaps=[]
     snap_t=list(np.linspace(0.,t_end,max(2,int(nsnap)))) if nsnap else []
     def elem_currents(x,t,h,a,first=False):
@@ -9757,13 +10631,16 @@ def run_netlist(cons,net,t_end,m=1.,job=None,on_step=None,rtol=1e-3,dt_max=None,
         V=[float(api_Vsol(c)) for c in range(nc)]
         r=dict(t=t,Vs=0.,V=V,I=[api_conI(c) for c in range(nc)],Ic=list(Icb),Q=list(Qb),           # (per cell, as
                Qn=Qn,Qp=Qp,Vo=0.,its=int(o[3]) if o else 0,err=float(o[0]) if o else -1.,order=int(o[4]) if o else 0)  # run_transient)
+        if th is not None: r.update(th.rec(th.probe() if first else th.last))
         for kk in rec: rec[kk].append(r[kk])
         for n in S.nodes: nodes[n].append(float(x[S.idx(n)]))
         ic=elem_currents(x,t,h,a,first)
         for kk,v in ic.items(): branches[kk].append(float(v))
         while snap_t and t>=snap_t[0]-1e-15*max(t_end,1e-30):
             stt=get_state()
-            if stt is not None: snaps.append((float(t),[np.asarray(q,np.float64) for q in stt]))
+            if stt is not None:
+                snaps.append((float(t),[np.asarray(q,np.float64) for q in stt]))
+                if th is not None: th.snap()
             snap_t.pop(0)
         if on_step: on_step(len(rec["t"])-1,r)
     record(0.,None,xs[0],(1.,-1.,0.),1.,first=True)
@@ -9828,10 +10705,20 @@ def run_netlist(cons,net,t_end,m=1.,job=None,on_step=None,rtol=1e-3,dt_max=None,
             h*=max(0.2,0.9*e**(-1./(p_+1)))
             if h<dtmin: break
             continue
+        if th is not None:                                 # 0.3.4: the heat equation over the step (run_transient)
+            rch,oh=th.trial(h)
+            if rch==0: api_trback(); stats["heat_fail"]=True; break
+            if rch<0: th.stats["heat_noconv"]+=1
+            if oh[2]>1.5*th.dT and h>4.*dtmin:
+                api_trback(); th.stats["heat_cut"]+=1; cut=True
+                h*=max(0.1,0.9*th.dT/oh[2])
+                continue
         t+=h; nh=api_tracc(t); stats["steps"]+=1; stats["its"]+=int(o[3]); was_cut=cut; cut=False
+        if th is not None: th.accept(h,oh)
         xp_[0]=xs[0]; hp_[0]=h; xs[0]=x
         st=S.states(x)
         record(t,o,x,a,h)
+        if th is not None and th.runaway: stats["heat_runaway"]=float(t)
         for kk,v in st.items():
             sh_h2[kk]=hist[kk][1]; hist[kk]=(v,hist[kk][0]); sh_sc[kk]=max(sh_sc.get(kk,0.),abs(v))
             tmax[kk_type[kk]]=max(tmax.get(kk_type[kk],0.),abs(v))
@@ -9889,6 +10776,9 @@ def run_netlist(cons,net,t_end,m=1.,job=None,on_step=None,rtol=1e-3,dt_max=None,
             fac=min(2.,max(0.5,fac))
             if was_cut and _TR_PI: fac=min(fac,1.)
             h*=fac; e_prev=e_
+        if th is not None:
+            if th.runaway: break                           # (past TH_TMAX_STOP: the models end there)
+            if th.last is not None and th.last[2]>0.: h=min(h,hp*th.dT/th.last[2])
     api_trend(); api_trports(0,None,None,None)
     for c in range(nc): api_setV(c,vapp[c])               # (the Contacts-page voltages again for what follows)
     R={k:np.array(v,dtype=float) for k,v in rec.items()}
@@ -9901,6 +10791,8 @@ def run_netlist(cons,net,t_end,m=1.,job=None,on_step=None,rtol=1e-3,dt_max=None,
     R["ports"]=dict(nodes=pnodes,masks=pmask,dev=dict(net["device"]))
     stats["dt"]=time.time()-stats["t0"]; stats["t_end"]=t; stats["done"]=bool(t>=t_end*(1-1e-9))
     R["stats"]=stats; R["m"]=m
+    if th is not None:
+        R["Tsnap"]=th.Tsnap; R["Tend"]=th_map()[0]; R["heat"]=th.info()
     return R
 
 # ── numbers of a transient (GUI-independent) ──
@@ -9974,7 +10866,8 @@ def tr_rectifier(t,I,T,periods=1):
 
 TR_DEFAULT=dict(tgt=None,wave=dict(kind="sine",v0=-10.,v1=10.,f=1e5,duty=0.5,tr=0.,tf=0.,td=0.,tw=0.,pts=[]),
                 circ=dict(kind="RL",R=1.,L=0.,C=0.,Rp=0.),periods=3.,t_end=0.,rtol=1e-3,dtmax=0.,
-                steady=dict(on=False,tol=1e-3,max=100,out=1,acc=True),netlist="")
+                steady=dict(on=False,tol=1e-3,max=100,out=1,acc=True),netlist="",
+                heat=dict(on=False,sinks={},Tamb=None,dTmax=2.,start="ambient"))   # 0.3.4: the temperature map in time
 
 def tr_settings(d=None):
     """A complete transient settings dict (device file 'transient' block):
@@ -9982,7 +10875,7 @@ def tr_settings(d=None):
     s=copy.deepcopy(TR_DEFAULT)
     if d:
         for k,v in d.items():
-            if k in ("wave","circ","steady") and isinstance(v,dict): s[k].update(copy.deepcopy(v))
+            if k in ("wave","circ","steady","heat") and isinstance(v,dict): s[k].update(copy.deepcopy(v))
             else: s[k]=copy.deepcopy(v)
     return s
 
@@ -10009,6 +10902,13 @@ def tr_cells(L,power=None):
     except Exception: return 1.
     ar=float((power or {}).get("area",0.) or 0.)*1e-6
     return ar/Afp if (ar>0 and Afp>0) else 1.
+
+def tr_heat(s):
+    """The heat-in-time settings of s when they are on (run_transient's heat), else None."""
+    h=(s or {}).get("heat") or {}
+    if not h.get("on"): return None
+    return dict(sinks=_sink_dict(h.get("sinks")),Tamb=h.get("Tamb"),dTmax=float(h.get("dTmax",2.) or 2.),
+                start=str(h.get("start") or "ambient"),Tstop=float(h.get("Tstop") or TH_TMAX_STOP))
 
 def tr_steady(s):
     """The stabilized-cycles settings of s when they are on and the source is periodic (a netlist: one of
@@ -10048,9 +10948,27 @@ def tr_end_time(s):
     if w.get("kind")=="pwl" and w.get("pts"): base=max(float(a) for a,_ in w["pts"])
     return 3.*base if base>0 else 1e-6
 
+def tr_heat_check(s,groups):
+    """Problems of the heat-in-time settings (0.3.4)."""
+    h=(s or {}).get("heat") or {}; out=[]
+    if not h.get("on"): return out
+    try: sk=_sink_dict(h.get("sinks"))
+    except ValueError as e: return [f"heat sinks: {e}"]
+    names=set(g for g,_ in groups)
+    if not sk: out.append("the heat in time needs a heat sink (Solver page → Heat sinks, e.g. Drain=0)")
+    elif not any(k in names for k in sk): out.append(f"no heat sink names a terminal ({', '.join(sk)}; the device has {', '.join(sorted(names))})")
+    if not 0.01<=float(h.get("dTmax",2.) or 0.)<=100.: out.append("max ΔT per step 0.01 ... 100 K")
+    if str(h.get("start") or "ambient") not in ("ambient","steady"): out.append("the heat's start: 'ambient' or 'steady'")
+    if str(h.get("start") or "ambient")=="steady" and ((s.get("circ") or {}).get("kind")=="net"):
+        out.append("a netlist's heat in time starts at the ambient (the heated start needs the Transient's own source)")
+    if h.get("Tamb") not in (None,"") and not 1.<=float(h["Tamb"])<=1500.: out.append("ambient 1 ... 1500 K")
+    if h.get("Tstop") not in (None,"") and not 310.<=float(h["Tstop"])<=TH_TMAX_STOP:
+        out.append(f"the stop temperature 310 ... {TH_TMAX_STOP:.0f} K")
+    return out
+
 def tr_check(s,groups):
     """Problems of a transient settings dict (a list of text; empty = runnable)."""
-    out=[]; w=s.get("wave") or {}; k=w.get("kind")
+    out=tr_heat_check(s,groups); w=s.get("wave") or {}; k=w.get("kind")
     if (s.get("circ") or {}).get("kind")=="net":
         if s.get("tgt") not in [g for g,_ in groups]: out.append("choose the terminal to plot")
         try:
@@ -10095,7 +11013,7 @@ def run_transient_dev(cons,s,L,power=None,vapp=None,job=None,on_step=None,nsnap=
     if c["kind"]=="net":                                 # a netlist: die values throughout
         net=parse_netlist(s["netlist"]); t_end=tr_end_time(s); dtm=float(s.get("dtmax",0.) or 0.) or None
         R=run_netlist(cons,net,t_end,m=m,job=job,on_step=on_step,rtol=float(s.get("rtol",1e-3)),dt_max=dtm,nsnap=nsnap,
-                      vapp=vapp,steady=tr_steady(s))
+                      vapp=vapp,steady=tr_steady(s),heat=tr_heat(s))
         R.update(tgt=tgt,s=s,t_end=float(R["t"][-1]) if len(R["t"]) else t_end,T=nl_period(net))
         R["metrics"]=tr_metrics(R); R["metrics"].update(nl_metrics(R,net)); mt=R["metrics"]
         for k in ("E","P","eta","Qf","Qr"): mt.pop(k,None)                    # (the device's, below)
@@ -10127,10 +11045,13 @@ def run_transient_dev(cons,s,L,power=None,vapp=None,job=None,on_step=None,nsnap=
     lw=s.get("light") if isinstance(s.get("light"),dict) and (s.get("light") or {}).get("kind") else None
     if lw is not None and dtm is None: dtm=light_dtmax(lw)
     R=run_transient(cons,tgt,w,c,t_end,job=job,on_step=on_step,rtol=float(s.get("rtol",1e-3)),dt_max=dtm,
-                    nsnap=nsnap,vapp=vapp,snap_span=span,steady=st,light=lw)
+                    nsnap=nsnap,vapp=vapp,snap_span=span,steady=st,light=lw,heat=tr_heat(s))
     if lw is not None and LIGHT_INFO.get("on"): R["light_abs"]=LIGHT_INFO.get("absorbed")
     R.update(m=m,tgt=tgt,s=s,t_end=float(R["t"][-1]) if len(R["t"]) else t_end)
     R["metrics"]=tr_metrics(R)
+    if tgt and all(getattr(cons[c],"bc",0)==2 for c in tgt):
+        # (a driven insulated gate: its current is the gate's charging, not a diode's - no reverse recovery)
+        for k in TR_RECOVERY_KEYS: R["metrics"].pop(k,None)
     return R
 
 def tr_light_pulse(t,I,Lv,absorbed=None,m=1.):
@@ -10235,6 +11156,8 @@ def tr_metrics(R):
     if R.get("light") is not None and len(R["light"])==len(t):          # a light pulse
         lp=tr_light_pulse(t,I,R["light"],R.get("light_abs"),m)
         if lp: out.update(lp)
+    if R.get("Tmax") is not None and len(R["Tmax"])==len(t):            # 0.3.4: the heat in time
+        out.update(tr_heat_metrics(R))
     sd=(R.get("stats") or {}).get("steady")
     if isinstance(sd,dict):
         out.update(steady=True,stable=bool(sd.get("converged")),cycles=sd.get("cycles"),
@@ -10297,7 +11220,11 @@ def tr_results(path,device,R,note=""):
         k=int(np.argmin(np.abs(np.asarray(R["t"])-ts)))
         states.append(dict(name=f"snap{i}",label=f"t = {fmt_time(ts)}",t=float(ts),
                            Vs=[float(v) for v in np.asarray(R["V"])[k]],state=st))
-    xa={f"tr_{k}":np.asarray(R[k]) for k in ("t","Vs","V","I","Ic","Q","Qn","Qp","Vo","its","err","order","light") if k in R}
+    xa={f"tr_{k}":np.asarray(R[k]) for k in ("t","Vs","V","I","Ic","Q","Qn","Qp","Vo","its","err","order","light",
+                                               "Tmax","Tw","Ph","Pout","Eth") if k in R}
+    ts_=[a for a in (R.get("Tsnap") or []) if a is not None]
+    if ts_ and len(ts_)==len(R.get("snaps") or []): xa["trT_snap"]=np.asarray(ts_,np.float32)   # (the maps at the snapshots)
+    if R.get("Tend") is not None: xa["trT_end"]=np.asarray(R["Tend"],np.float64)
     for grp,pre in (("nodes","trn_"),("branches","trb_")):            # a netlist's node voltages, element currents
         for k,v in (R.get(grp) or {}).items(): xa[pre+k]=np.asarray(v)
     st=R.get("stats") or {}
@@ -10306,6 +11233,7 @@ def tr_results(path,device,R,note=""):
              switching=[{k:(list(v) if isinstance(v,tuple) else v) for k,v in e.items()} for e in (R.get("switching") or [])],
              **({"light_abs":float(R["light_abs"])} if R.get("light_abs") else {}))
     if isinstance(st.get("steady"),dict): meta["stats"]["steady"]=_jsonable(st["steady"])
+    if R.get("heat"): meta["heat"]=_jsonable(R["heat"])
     return save_results(path,device,states,[],extra=meta,extra_arrays=xa,note=note)
 
 def tr_from_results(res):
@@ -10315,6 +11243,9 @@ def tr_from_results(res):
     if ex.get("tool")!="transient": return None
     xa=res.get("extra_arrays") or {}
     R={k[3:]:np.asarray(v) for k,v in xa.items() if k.startswith("tr_")}
+    if "trT_snap" in xa: R["Tsnap"]=[np.asarray(a,np.float64) for a in np.asarray(xa["trT_snap"])]
+    if "trT_end" in xa: R["Tend"]=np.asarray(xa["trT_end"],np.float64)
+    if ex.get("heat"): R["heat"]=ex["heat"]
     R["nodes"]={k[4:]:np.asarray(v) for k,v in xa.items() if k.startswith("trn_")}
     R["branches"]={k[4:]:np.asarray(v) for k,v in xa.items() if k.startswith("trb_")}
     R["snaps"]=[(float(st.get("t",0.)),st.get("state")) for st in res.get("states") or [] if st.get("state") is not None]
@@ -10359,7 +11290,15 @@ def _tr_source_text(s):
 def tr_summary(mt,short=False,tiny=False,cycles=None):
     """One line of a transient's numbers (tr_metrics); tiny: η, I_RM, t_rr
     only (a panel's title).  Stabilized cycles: after how many (cycles=None:
-    not in the short form unless it was NOT stable)."""
+    not in the short form unless it was NOT stable).  The heat in time
+    (0.3.4): the hottest node's peak."""
+    txt=_tr_summary0(mt,short,tiny,cycles)
+    if "Tpk" in mt and not tiny:
+        txt+=(f" · T_max {mt['Tpk']:.1f} K at {fmt_time(mt['t_Tpk'])} (+{mt['dTpk']:.1f} K)"
+              +(" - THERMAL RUNAWAY" if mt.get("runaway") else ""))
+    return txt
+
+def _tr_summary0(mt,short=False,tiny=False,cycles=None):
     p=[]
     def fE(v): return f"{v*1e3:.3g} mJ" if abs(v)>=1e-4 else f"{v*1e6:.3g} µJ"
     def fQ(v): return f"{v*1e9:.3g} nC" if abs(v)<1e-6 else f"{v*1e6:.3g} µC"
@@ -10872,7 +11811,14 @@ def restore_state(res,k=0):
     return pull()
 
 # ── device files without the GUI: what loading a template / Open device puts into the editor ──
-TMETA_KEYS=("nodes","clear","refine","view","ivnet","ivfloat","ivout","wl","extrude","memory","stored")
+TMETA_KEYS=("nodes","clear","refine","view","ivnet","ivfloat","ivout","wl","extrude","memory","stored",
+            "grains","variability")
+def tmeta_of(t):
+    """The template's keys kept in a device file's 'meta' (grains and variability as plain dicts, 0.3.4)."""
+    m={k:copy.deepcopy(t.get(k)) for k in TMETA_KEYS}
+    m["grains"]=[g.to_dict() for g in grains_of(t)] if t.get("grains") else None
+    m["variability"]=var_settings(t["variability"]) if t.get("variability") else None
+    return m
 def template_device_json(name,t):
     """A template dict as the device-file dict that loading it into the editor
     and File → Save device would write (the editor's default solver settings)."""
@@ -10884,7 +11830,7 @@ def template_device_json(name,t):
     d=dict(format="semisim3d-device",version=2 if t.get("implants") else 1,name=name,
            Lx=float(t["Lx"]),Ly=float(t["Ly"]),Lz=float(t["Lz"]),Nx=int(t["Nx"]),Ny=int(t["Ny"]),Nz=int(t["Nz"]),
            graded=True,dense_x=list(t.get("dense_x",[])),dense_y=list(t.get("dense_y",[])),
-           dense_z=list(t.get("dense_z",[])),meta={k:copy.deepcopy(t.get(k)) for k in TMETA_KEYS},
+           dense_z=list(t.get("dense_z",[])),meta=tmeta_of(t),
            regs=[obj_dict(r) for r in t["regs"]],cons=[obj_dict(c) for c in t["cons"]],
            sheets=[obj_dict(s) for s in t.get("sheets",[])],defects=[x.to_dict() for x in (t.get("defects") or [])],
            mesh=dict(type=t.get("mesh","rect"),prism_axis="auto",amr={}),
@@ -10912,7 +11858,8 @@ def template_device_json(name,t):
         if t.get("path_plane"): d["path_plane"]=t["path_plane"]
     if t.get("selfheat"):                             # (the self-heating templates, 0.3.0)
         sh=t["selfheat"]; d["solver"]["selfheat"]=dict(on=bool(sh.get("on",True)),
-                                                       sinks={str(k):float(v) for k,v in (sh.get("sinks") or {}).items()})
+                                                       sinks={str(k):sink_val(v) for k,v in (sh.get("sinks") or {}).items()},
+                                                       **({"local":True} if sh.get("local") else {}))
     return _jsonable(d)
 
 def device_from_json(d):
@@ -10935,6 +11882,7 @@ def device_from_json(d):
            extrude=meta.get("extrude"),tau0=tau0,caxis=caxis_of(so),amr=amr or None,
            ii_nonlocal=ii_nonlocal(dict(ii_nonlocal=so.get("ii_nonlocal"))) if so.get("ii_nonlocal") else None,
            memory=copy.deepcopy(meta.get("memory")),stored=copy.deepcopy(meta.get("stored")),
+           grains=copy.deepcopy(meta.get("grains")),variability=copy.deepcopy(meta.get("variability")),
            ivS=(d.get("sweep") or {}).get("Vs",0.),ivE=(d.get("sweep") or {}).get("Ve",1.),
            ivN=(d.get("sweep") or {}).get("N",11),wl=meta.get("wl"),
            **_sweep_drive_t(d.get("sweep") or {}),
@@ -11608,14 +12556,21 @@ def solar_metrics(V,I,light,Lnm,conv=None):
         m["Voc_above"]=float(u.max()) if len(u) else 0.
     return m
 
-def tunnel_peak(V,J,cv=None):
+def tunnel_peak(V,J,cv=None,floor=None,vmax=3.):
     """The negative-resistance region of a sweep (an Esaki diode's forward
     branch): a current peak that falls by at least 2x before the current
     rises again, on either polarity.  {Vp, Jp, Vv, Jv, PVCR, Rneg} (Rneg: the
     steepest negative slope dV/dJ, ohm cm^2) or None.  V, J: the sweep, any
-    order; cv: converged mask."""
+    order; cv: converged mask; floor: each point's resolution floor (same
+    units as J) - a point below twice it is noise, not a peak or a valley.
+    Only a peak below vmax (V) counts: tunnelling peaks sit at a fraction of a
+    volt; a fold at tens of volts is a snapback after breakdown (reported as
+    such), whose points sorted by voltage would look like a peak and a valley."""
     V=np.asarray(V,float); J=np.asarray(J,float)
     ok=np.isfinite(V)&np.isfinite(J)&(np.ones(len(V),bool) if cv is None else np.asarray(cv,bool))
+    if floor is not None:
+        fl=np.broadcast_to(np.asarray(floor,float),J.shape)
+        ok&=~(np.abs(J)<=2.*np.where(np.isfinite(fl),fl,0.))
     if ok.sum()<5: return None
     V,J=V[ok],J[ok]; o=np.argsort(V); V,J=V[o],J[o]
     big=1e-4*float(np.max(np.abs(J)))                     # a peak this far below the sweep's largest current is noise
@@ -11625,7 +12580,7 @@ def tunnel_peak(V,J,cv=None):
         Vf,Jf=V[fw],sg*J[fw]
         if sg<0: Vf,Jf=Vf[::-1],Jf[::-1]
         for k in range(1,len(Jf)-2):
-            if not (Jf[k]>big and Jf[k]>=Jf[k-1] and Jf[k]>Jf[k+1]): continue
+            if not (Jf[k]>big and Jf[k]>=Jf[k-1] and Jf[k]>Jf[k+1]) or abs(Vf[k])>=vmax: continue
             kv=k+1+int(np.argmin(Jf[k+1:]))
             if kv>=len(Jf)-1 or not (Jf[kv]*2.<=Jf[k]) or not (Jf[-1]>Jf[kv]): continue
             sl=np.diff(Jf[k:kv+1])/np.diff(Vf[k:kv+1])
@@ -12115,26 +13070,123 @@ _lib.api3_heat_T.argtypes=[ctypes.POINTER(ctypes.c_double),ctypes.POINTER(ctypes
 _lib.api3_heat_kappa.argtypes=[ctypes.c_int,ctypes.c_double,ctypes.c_double]; _lib.api3_heat_kappa.restype=ctypes.c_int
 _lib.api3_heat_kappa_get.argtypes=[ctypes.c_int,ctypes.c_int]; _lib.api3_heat_kappa_get.restype=ctypes.c_double
 
+# ── heat sinks with layers below them (0.3.4) ──
+# A heat sink's value is its R_th to the ambient (K cm^2/W) or the layers
+# between the contact and that R_th, from the contact down:
+#     Drain=250um Si + 50um solder + 1.5mm Cu + 0.1
+# - the rest of the die's substrate, the die attach, the copper of the
+# package, then 0.1 K cm^2/W to the ambient (left out: the last layer's
+# bottom at the ambient).  The layers store and carry heat but no current:
+# the core solves them as a 1-D chain under the contact's whole area.  Per
+# layer material: kappa_300 (W/m/K), alpha (kappa = kappa_300 (T/300)^-alpha),
+# density (kg/m^3), c300, c1 (J/kg/K), beta (Palankovski's c(T); c1 = 0:
+# constant) - the semiconductors as the core's own materials, the metals
+# from the CRC Handbook, the solders from the NIST solder database, the
+# ceramics from the makers' data (typical values: see SOURCES.md).
+TH_LAYER_MATS={
+    "Si":     ("silicon (the die's substrate)",148.,1.30,2329.,711.,255.,1.85),
+    "SiC":    ("4H-SiC substrate",370.,1.50,3210.,690.,560.,1.6),
+    "GaN":    ("GaN",130.,1.40,6150.,490.,110.,1.6),
+    "GaAs":   ("GaAs",55.,1.25,5317.,322.,50.,1.6),
+    "Ge":     ("germanium",60.,1.25,5326.,360.,130.,1.3),
+    "InP":    ("InP",68.,1.40,4810.,410.,50.,2.05),
+    "Cu":     ("copper (lead frame, base plate, DBC copper)",400.,0.07,8960.,385.,0.,1.),
+    "Al":     ("aluminium",237.,0.,2700.,897.,0.,1.),
+    "Mo":     ("molybdenum",138.,0.,10220.,251.,0.,1.),
+    "Ag":     ("silver",429.,0.,10490.,235.,0.,1.),
+    "solder": ("SAC305 solder (Sn96.5Ag3Cu0.5)",58.,0.,7400.,230.,0.,1.),
+    "SnPb":   ("Sn63Pb37 solder",50.,0.,8400.,176.,0.,1.),
+    "AuSn":   ("Au80Sn20 solder",57.,0.,14500.,150.,0.,1.),
+    "sinter": ("sintered silver die attach",200.,0.,8500.,235.,0.,1.),
+    "AlN":    ("AlN ceramic (DBC substrate)",170.,0.,3260.,740.,0.,1.),
+    "Al2O3":  ("Al2O3 ceramic, 96 % (DBC substrate)",25.,0.,3800.,880.,0.,1.),
+    "Si3N4":  ("Si3N4 ceramic (AMB substrate)",90.,0.,3200.,680.,0.,1.),
+    "grease": ("thermal grease or pad (interface material)",1.,0.,2500.,800.,0.,1.),
+    "FR4":    ("FR4 board, through its thickness",0.3,0.,1850.,1100.,0.,1.),
+}
+TH_LAYER_ALIAS={"4h-sic":"SiC","copper":"Cu","aluminium":"Al","aluminum":"Al","sac":"solder","sac305":"solder",
+                "silver":"Ag","agsinter":"sinter","ag-sinter":"sinter","tim":"grease","pad":"grease",
+                "alumina":"Al2O3","fr-4":"FR4","silicon":"Si","moly":"Mo"}
+_TL_UNIT={"nm":1e-9,"um":1e-6,"µm":1e-6,"μm":1e-6,"mm":1e-3,"mil":25.4e-6,"m":1.}
+_TL_RE=re.compile(r"^([0-9]*\.?[0-9]+(?:[eE]-?[0-9]+)?)\s*(nm|um|µm|μm|mm|mil|m)\s+(\S.*)$")
+
+def tl_key(name):
+    """The layer table's key of a material name (any case, a few aliases), or None."""
+    l=str(name).strip().lower()
+    for k in TH_LAYER_MATS:
+        if k.lower()==l: return k
+    return TH_LAYER_ALIAS.get(l)
+
+def sink_parts(v):
+    """A heat sink's value -> (R_th below its layers in K cm^2/W, [(thickness m,
+    layer material key)]): a number, or 'layer + layer + ... [+ R_th]' with a
+    layer '<thickness><nm|um|mm|mil> <material>'."""
+    if isinstance(v,(int,float,np.floating,np.integer)): return max(0.,float(v)),[]
+    R=0.; Ls=[]
+    for term in str(v).split("+"):
+        t=term.strip()
+        if not t: continue
+        try: R+=float(t); continue
+        except ValueError: pass
+        m=_TL_RE.match(t); key=tl_key(m.group(3)) if m else None
+        if key is None:
+            raise ValueError(f"'{t}': a layer is a thickness and a material, e.g. '250um Si' "
+                             f"({', '.join(TH_LAYER_MATS)}); a bare number is the R_th below the layers (K·cm²/W)")
+        Ls.append((float(m.group(1))*_TL_UNIT[m.group(2)],key))
+    if len(Ls)>8: raise ValueError("at most 8 layers under one heat sink")
+    return max(0.,R),Ls
+
+def _tl_len(t):
+    return f"{t*1e3:.4g}mm" if t>=1e-3 else (f"{t*1e6:.4g}um" if t>=1e-6 else f"{t*1e9:.4g}nm")
+
+def sink_val(v):
+    """A heat sink's value as stored: the R_th (float) or, with layers, the text
+    '250um Si + 50um solder + 1.5mm Cu + 0.1'."""
+    R,Ls=sink_parts(v)
+    if not Ls: return R
+    return " + ".join(f"{_tl_len(t)} {k}" for t,k in Ls)+(f" + {R:g}" if R else "")
+
+def sink_fmt(v):
+    """A heat sink's value for a text field: '0.2' or '250um Si + ... + 0.1'."""
+    v=sink_val(v); return f"{v:g}" if isinstance(v,float) else v
+
+def sink_desc(v):
+    """A heat sink's value in words: '0.2 K·cm²/W' or '250um Si + 50um solder + 1.5mm Cu + 0.1 K·cm²/W'."""
+    R,Ls=sink_parts(v)
+    if not Ls: return f"{R:g} K·cm²/W"
+    return " + ".join(f"{_tl_len(t)} {k}" for t,k in Ls)+(f" + {R:g} K·cm²/W" if R else " (on the ambient)")
+
+def sink_R300(v):
+    """A heat sink's R_th per area at 300 K with its layers (K cm^2/W): R + sum thickness / kappa_300."""
+    R,Ls=sink_parts(v)
+    return R+sum(t/TH_LAYER_MATS[k][1] for t,k in Ls)*1e4
+
 def selfheat_settings(so):
     """The self-heating settings of a device file's solver dict: on, the heat
     sinks {contact label: R_th in K cm^2/W (0: held at the ambient)}, the
     ambient (None: the device's T), feedback (re-solve at the heated
-    temperature)."""
+    temperature), local (0.3.4: the temperature map in the models node by
+    node, selfheat_local, instead of one device temperature)."""
     sh=(so or {}).get("selfheat") or {}
-    sinks={str(k):float(v) for k,v in (sh.get("sinks") or {}).items()}
+    sinks={str(k):sink_val(v) for k,v in (sh.get("sinks") or {}).items()}
     Ta=sh.get("Tamb"); Ta=None if Ta in (None,"") else float(Ta)
-    return dict(on=bool(sh.get("on",False)),sinks=sinks,Tamb=Ta,feedback=bool(sh.get("feedback",True)))
+    return dict(on=bool(sh.get("on",False)),sinks=sinks,Tamb=Ta,feedback=bool(sh.get("feedback",True)),
+                local=bool(sh.get("local",False)))
 
 def parse_sinks(txt,strict=True):
-    """'Drain=0, Bulk=0.5' -> {'Drain': 0.0, 'Bulk': 0.5} (R_th in K cm^2/W; a bare name: 0)."""
+    """'Drain=0, Bulk=0.5' -> {'Drain': 0.0, 'Bulk': 0.5} (R_th in K cm^2/W; a
+    bare name: 0); with layers below a contact (0.3.4) 'Drain=250um Si + 50um
+    solder + 1.5mm Cu + 0.1' -> {'Drain': '250um Si + 50um solder + 1.5mm Cu
+    + 0.1'} (sink_parts)."""
     out={}
     for part in str(txt or "").replace(";",",").split(","):
         part=part.strip()
         if not part: continue
         k,_,v=part.partition("=")
-        try: out[k.strip()]=float(v) if v.strip() else 0.
-        except ValueError:
-            if strict: raise ValueError(f"'{part}': write contact=R_th (K·cm²/W)")
+        try: out[k.strip()]=sink_val(v) if v.strip() else 0.
+        except ValueError as e:
+            if strict: raise ValueError(f"'{part}': write contact=R_th (K·cm²/W) or contact=layers, "
+                                        f"e.g. Drain=250um Si + 50um solder + 1.5mm Cu + 0.1 - {e}")
     return out
 
 def selfheat_text(info):
@@ -12161,7 +13213,7 @@ def selfheat_results_line(info,A_sink=None):
     parts=[f"device {info['T_dev']:.1f} K, hottest node {info['Tmax']:.1f} K (ambient {info['Tamb']:.0f} K)",
            f"power {P:.4g} W per cell"+(f" = {P/A_sink:.4g} W/cm² over the heat sink" if A_sink else "")
            +(f", {(P/P0-1)*100:+.1f} % against the isothermal {P0:.4g} W" if P0==P0 and P0 and info.get("its",0)>1 else ""),
-           "sinks "+", ".join(f"{k} {float(v):g} K·cm²/W" for k,v in rk.items()) if rk else "sinks "+", ".join(info.get("sinks") or []),
+           "sinks "+", ".join(f"{k} {sink_desc(v)}" for k,v in rk.items()) if rk else "sinks "+", ".join(info.get("sinks") or []),
            f"{info['its']} pass{'es' if info['its']!=1 else ''}"+(f", thermal loop gain {g:+.2f} (stable below 1)" if g==g else "")]
     head=("Self-heating - THERMAL RUNAWAY ("+(info.get("runaway_why") or "")+"): " if info.get("runaway") else
           "Self-heating - NOT SETTLED ("+str(info.get("why") or "")+"): " if not info.get("ok",True) else "Self-heating: ")
@@ -12174,12 +13226,7 @@ def heat_map(cons,sinks,Tamb):
     dT_w (power-weighted mean rise), Rth (K/W per simulated cell:
     (T_max - T_amb) / P), T (node temperatures, (Nz, Ny, Nx)), H (W per node))
     or dict(ok=False, why)."""
-    R=[-1.]*len(cons); named=set()
-    for i,c in enumerate(cons):
-        key=getattr(c,"label","") or f"C{i}"
-        for nm,v in (sinks or {}).items():
-            if nm==key or nm==getattr(c,"net","") and nm:
-                R[i]=max(0.,float(v))*1e-4; named.add(nm)          # K cm^2/W -> K m^2/W
+    R,named=heat_sinks_R(cons,sinks)
     if not any(r>=0 for r in R): return dict(ok=False,why="no contact is a heat sink")
     o=(ctypes.c_double*9)()
     rc=_lib.api3_heat_solve((ctypes.c_double*len(R))(*R),float(Tamb),o)
@@ -12234,12 +13281,334 @@ def selfheat_point(t,solver,models,Tamb,graded,cons,flt,vapp,sinks,feedback=True
         gain=(hist[-1][3]-hist[-2][3])/(hist[-1][0]-hist[-2][0])
     info=dict(hm or {}); info.update(T_dev=T,its=len(hist),history=hist,feedback=feedback,runaway=runaway,
                                     runaway_why=rwhy,gain=gain,P_iso=hist[0][1] if hist else float("nan"),
-                                    sink_Rth={str(k):float(v) for k,v in (sinks or {}).items()})
+                                    sink_Rth={str(k):sink_val(v) for k,v in (sinks or {}).items()})
     if not why and not settled and not runaway:
         why=(f"the device temperature did not settle in {maxit} passes (the last moved it by "
              f"{hist[-1][3]-hist[-1][0]:+.2f} K)" if hist else "no pass")
     if why: info.update(why=why,ok=False)     # (a heat map of an earlier pass may be in it)
     return ok,Vx,info
+
+# ── electro-thermal (0.3.4): the lattice temperature map inside the models, in time and at a bias point ──
+# The core puts a temperature per node into the models (thermal bins: every
+# semiconductor node takes a copy of its material at its own temperature,
+# rounded to 0.05 K - band gap, densities of states, n_i, mobility, v_sat,
+# impact ionisation, lifetimes - and the currents between nodes at different
+# temperatures follow J = -q mu n grad(phi_n)), and steps the heat equation
+# with the heat capacity rho c(T) in time.  heat_map / selfheat_point above
+# stay the lumped phase-1 path (one device temperature).
+api_thbegin = _opt("api3_th_begin",I,DP,D,DP,default=0)        # R_th per contact (K m^2/W, < 0 adiabatic), T_amb, start map (NULL: T_amb)
+api_thstep  = _opt("api3_th_step",I,D,DP,default=0)            # dt, out[12]: a trial map from the present heat (see core)
+api_thacc   = _opt("api3_th_accept",I,default=0)               # the trial map into the models
+api_thset   = _opt("api3_th_set",I,DP,default=0)               # a map (node order) into the models directly
+api_thget   = _opt("api3_th_get",I,DP,DP,default=0)            # the map in the models, the last heat (W per node)
+api_thend   = _opt("api3_th_end",V)                            # the models back at the device's temperature
+api_thinfo  = _opt("api3_th_info",I,IP,default=0)              # nodes on material copies (and the copies made)
+api_heatcv  = _opt("api3_heat_cv",I,I,D,D,D,D,default=0)       # mat idx, rho (kg/m^3), c300 (J/kg/K), c1, beta; rho <= 0: the default
+api_heatcvg = _opt("api3_heat_cv_get",D,I,I,default=float("nan"))   # mat idx, 0 rho, 1 c300, 2 c1, 3 beta
+api_heatzth = _opt("api3_heat_zth",I,DP,D,I,DP,DP,DP,DP,default=0)  # R_th, T_amb, nt, t, T_max, mean rise, heat out
+api_heatlay = _opt("api3_heat_layers",I,I,I,DP,D,default=-1)        # contact, n layers, 7 numbers each, first sub-layer (m)
+api_heatlayT= _opt("api3_heat_layers_T",I,I,I,DP,DP,default=0)      # contact, 0 heat map / 1 map in time, T, depth
+TH_DTMAX=2.0          # K: the largest change of a node's temperature in one time step (default)
+TH_STARTS=[("ambient","cold (the ambient)"),("steady","heated (steady at t = 0)")]   # the heat in time's start
+TH_TMAX_STOP=1500.    # K: a run whose hottest node passes this stops (thermal runaway - the models end there)
+
+def th_available():
+    """Whether the core has the electro-thermal transient (0.3.4)."""
+    return hasattr(_lib,"api3_th_begin")
+
+def heat_sinks_R(cons,sinks):
+    """The core's heat sinks: R_th of every contact (K m^2/W, -1 adiabatic)
+    from {contact label or net: R_th in K cm^2/W, or layers + R_th (sink_parts)},
+    and the names that matched; the layers go into the core with them (every
+    other contact's are cleared)."""
+    R=[-1.]*len(cons); named=set(); lay=[[] for _ in cons]
+    for i,c in enumerate(cons):
+        key=getattr(c,"label","") or f"C{i}"
+        for nm,v in (sinks or {}).items():
+            if nm==key or nm==getattr(c,"net","") and nm:
+                r,Ls=sink_parts(v); R[i]=r*1e-4; lay[i]=Ls; named.add(nm)     # K cm^2/W -> K m^2/W
+    if hasattr(_lib,"api3_heat_layers"):
+        for i,Ls in enumerate(lay):
+            if Ls and R[i]>=0.:
+                q=[x for t,k in Ls for x in (t,)+TH_LAYER_MATS[k][1:]]
+                if api_heatlay(i,len(Ls),(D*len(q))(*q),0.)<0: raise ValueError(f"the layers under {cons[i].label} do not fit the core")
+            else: api_heatlay(i,0,None,0.)
+    elif any(lay): raise ValueError("this core has no layers under heat sinks - rebuild it (python3 semibuild.py)")
+    return R,named
+
+def heat_layers_T(cons,label,which=0):
+    """The temperatures below a heat sink's contact through its layers: which 0
+    the last heat map (heat_map, the end of a Z_th), 1 the map in time ->
+    (depth m, T K) arrays or None."""
+    for i,c in enumerate(cons):
+        if c.label==label or (getattr(c,"net","") and c.net==label):
+            T=(D*192)(); z=(D*192)(); n=api_heatlayT(i,int(which),T,z)
+            if n>0: return np.array(z[:n]),np.array(T[:n])
+    return None
+
+def _sink_dict(x):
+    if isinstance(x,dict): return {str(k):sink_val(v) for k,v in x.items()}
+    return parse_sinks(x or "")
+
+def th_map():
+    """The temperature map in the models now (K, flat in node order) and the
+    last heat (W per node), or (None, None) when there is none."""
+    N=api_Nx()*api_Ny()*api_Nz(); T=(D*N)(); H=(D*N)()
+    if not api_thget(T,H): return None,None
+    return np.frombuffer(T,dtype=np.float64).copy(),np.frombuffer(H,dtype=np.float64).copy()
+
+def th_put(T):
+    """A temperature map (any shape, node order) into the models; None ends it (the device's own T)."""
+    if T is None: api_thend(); return True
+    a=np.ascontiguousarray(np.asarray(T,np.float64).ravel())
+    if a.size!=api_Nx()*api_Ny()*api_Nz(): return False
+    return api_thset(a.ctypes.data_as(DP))>0
+
+def pull_heated(T):
+    """pull() of the present state with the temperature map T (node order)
+    in the models, its 'Tlat' set; the models are back at the device's
+    temperature afterwards.  T None: a plain pull()."""
+    if T is None or not th_available(): return pull()
+    try:
+        th_put(T); s=pull()
+    finally: api_thend()
+    if s is not None and s.get("mesh")!="tri":
+        s["Tlat"]=np.asarray(T,np.float64).reshape(api_Nz(),api_Ny(),api_Nx())
+    return s
+
+def set_state_heated(st,T):
+    """set_state with the map T (node order) in the models while the state
+    goes in (its densities then fit the moment's temperatures); the models
+    stay heated - end with api_thend() after reading it."""
+    if T is not None and th_available(): th_put(T)
+    return set_state(st)
+
+class HeatRun:
+    """The electro-thermal side of a transient (0.3.4): the lattice heat
+    equation stepped with the device and its map in the models.  heat =
+    dict(sinks {contact: R_th K cm^2/W} (or 'Drain=0, ...'), Tamb (K; None:
+    the device's T), dTmax (K: the largest change of a node's temperature in
+    one step - longer steps are cut), start 'ambient' (T_amb everywhere at
+    t = 0: a pulse into a cold device) or 'steady' (the t = 0 state's own
+    steady map: a device biased long before), T0 (a start map, node order,
+    instead)).  The driver (run_transient, run_netlist): begin() once the
+    t = 0 state is solved; every time level that passed its accuracy check
+    then trial(h) - one backward-Euler step of the heat equation from the
+    last map with that level's heat - and accept() with the level (the new
+    map goes into the models for the next level: a staggered coupling,
+    first order, kept close by dTmax); end() in every case."""
+    def __init__(self,cons,heat,Tdev):
+        if not th_available(): raise ValueError("this core has no electro-thermal transient - rebuild it (python3 semibuild.py)")
+        if _PRISM is not None or api_isgraph(): raise ValueError("the heat in time works on the rectangular mesh only")
+        h=dict(heat or {}); self.sinks=_sink_dict(h.get("sinks"))
+        self.R,named=heat_sinks_R(cons,self.sinks)
+        if not any(r>=0 for r in self.R): raise ValueError("the heat in time needs a heat sink: name a contact (e.g. Drain=0)")
+        self.named=sorted(named)
+        self.Tamb=float(h["Tamb"]) if h.get("Tamb") not in (None,"") else float(Tdev)
+        self.dT=max(float(h.get("dTmax",TH_DTMAX) or TH_DTMAX),0.05)
+        self.Tstop=min(float(h.get("Tstop") or TH_TMAX_STOP),TH_TMAX_STOP)    # (heat.Tstop: an earlier stop, K)
+        self.start=str(h.get("start","ambient") or "ambient"); self.T0=h.get("T0")
+        self.Rb=(D*len(self.R))(*self.R); self.o=(D*12)()
+        self.E=0.; self.Ein=0.; self.Eout=0.; self.last=None; self.Tsnap=[]; self.runaway=False
+        self.stats=dict(heat_cut=0,heat_noconv=0,copies_full=0,picard=0,cg=0)
+    def begin(self,T0=None):
+        T0=self.T0 if T0 is None else T0
+        if T0 is not None:
+            self._T0=np.ascontiguousarray(np.asarray(T0,np.float64).ravel()); p=self._T0.ctypes.data_as(DP)
+        else: p=None
+        if not api_thbegin(self.Rb,self.Tamb,p):
+            raise RuntimeError("the electro-thermal transient cannot start (no DC solution at t = 0, or no memory)")
+    def probe(self):
+        """The heat of the present state without a step (a tiny one, not kept): the t = 0 record."""
+        rc,o=self.trial(1e-30)
+        T,_=th_map()
+        if T is not None: o[0]=float(np.max(T)); o[2]=0.
+        return o
+    def trial(self,h):
+        rc=api_thstep(float(h),self.o); return rc,list(self.o)
+    def accept(self,h,o):
+        api_thacc(); self.E+=o[7]; self.Ein+=h*(o[3]+o[4]); self.Eout+=h*o[6]; self.last=o
+        self.stats["picard"]+=int(o[8]); self.stats["cg"]+=int(o[9])
+        if o[11]>0: self.stats["copies_full"]=max(self.stats["copies_full"],int(o[11]))
+        if o[0]>self.Tstop: self.runaway=True
+    def rec(self,o):
+        """The record's heat values of a level: T_max (K), Tw (heat-weighted mean rise, K), Ph (heat made, W),
+        Pout (into the sinks, W), Eth (stored heat since t = 0, J) - per simulated cell."""
+        return dict(Tmax=float(o[0]),Tw=float(o[10]),Ph=float(o[3]+o[4]),Pout=float(o[6]),Eth=float(self.E))
+    def snap(self):
+        T,_=th_map(); self.Tsnap.append(None if T is None else T.astype(np.float32))
+    def end(self):
+        api_thend()
+    def info(self):
+        return dict(sinks=self.sinks,named=self.named,Tamb=self.Tamb,dTmax=self.dT,start=self.start,Tstop=self.Tstop,E_stored=self.E,
+                    E_in=self.Ein,E_out=self.Eout,runaway=self.runaway,**self.stats)
+
+def th_steady_map(cons,sinks,Tamb,solve,tol=0.05,maxit=40,log=None,job=None,T0=None):
+    """A bias point with its own temperature map in the models (0.3.4): the
+    steady heat map of the solution goes into the models node by node, the
+    device is solved again (solve(): True when it converged), until no node
+    moves by more than tol K.  A loop gain above one (each pass heats more
+    than the last) or a hottest node past T_amb + 600 K is thermal runaway.
+    The map stays in the models (the caller ends it, api_thend, or starts a
+    transient from it).  -> (ok, info): info = the last heat map (heat_map)
+    plus T (node order, flat), its, history [(T_max, largest change)],
+    runaway, why."""
+    log=log or (lambda *a:None); hist=[]; why=""; runaway=False; ok=False; hm={}
+    Tm=None if T0 is None else np.asarray(T0,np.float64).ravel().copy()
+    om=1.; lastd=None
+    for it in range(1,maxit+1):
+        if job is not None and job.stop: why="stopped"; break
+        hm=heat_map(cons,sinks,Tamb)
+        if not hm.get("ok"): why=hm.get("why") or "the heat equation did not converge"; break
+        Tn=np.asarray(hm["T"],np.float64).ravel()
+        if Tm is None: Tm=np.full_like(Tn,float(Tamb))
+        dlt=Tn-Tm; dmax=float(np.max(np.abs(dlt))) if dlt.size else 0.
+        hist.append((float(hm["Tmax"]),dmax)); log(f"temperature map {it}: T_max = {hm['Tmax']:.2f} K, moved {dmax:.3g} K")
+        if dmax<tol: ok=True; break
+        if not np.isfinite(hm["Tmax"]) or hm["Tmax"]>Tamb+600.:
+            runaway=True; why="the hottest node passed T_amb + 600 K (thermal runaway)"; break
+        if len(hist)>=4 and hist[-1][1]>hist[-2][1]>hist[-3][1]>1.:
+            runaway=True; why="each pass heated the device more than the one before (thermal loop gain above 1)"; break
+        if lastd is not None:
+            # a pass that swings back (the changes change sign where the most moved): damp
+            k=int(np.argmax(np.abs(dlt)))
+            if dlt[k]*lastd[k]<0: om=max(0.25,om*0.6)
+        lastd=dlt; Tm=Tm+om*dlt
+        if not th_put(Tm): why="the map does not fit the device"; break
+        if not solve(): why=f"the bias point did not converge with the temperature map of pass {it}"; break
+    info=dict(hm); info.update(its=len(hist),history=hist,runaway=runaway,why=why,ok=ok and not why,
+                               T=None if Tm is None else Tm.copy(),Tamb=float(Tamb))
+    return ok and not why,info
+
+def selfheat_local(t,solver,models,Tamb,graded,cons,flt,vapp,sinks,tol=0.05,maxit=40,log=None,job=None):
+    """A self-heated bias point with the temperature map in the models node
+    by node (0.3.4, Solver page → Self-heating → 'map in the models'): set
+    up and solve at T_amb, then th_steady_map.  -> (ok, Vx, info) as
+    selfheat_point (T_dev = T_amb + the heat-weighted mean rise); the map
+    stays in the models until the next set-up or api_thend."""
+    setup_device(t,solver=solver,models=models,T=Tamb,graded=graded)
+    ok,Vx=run_point(cons,flt,None,vapp)
+    if not ok: return False,Vx,dict(Tmax=None,why=f"the bias point did not converge at {Tamb:.1f} K")
+    P0=float("nan")
+    box=[Vx]
+    def solve():
+        ok_,Vx_=run_point(cons,flt,job,vapp); box[0]=Vx_; return ok_
+    hm0=heat_map(cons,sinks,Tamb)
+    if hm0.get("ok"): P0=hm0["P_VI"]
+    ok,info=th_steady_map(cons,sinks,Tamb,solve,tol=tol,maxit=maxit,log=log,job=job)
+    hm=heat_map(cons,sinks,Tamb) if ok else {}
+    if hm.get("ok"): info.update({k:v for k,v in hm.items() if k!="T"})
+    info.update(T_dev=Tamb+float(info.get("dT_w",0.) or 0.),feedback=True,local=True,P_iso=P0,gain=float("nan"),
+                runaway_why=info.get("why") if info.get("runaway") else "",
+                sink_Rth={str(k):sink_val(v) for k,v in (sinks or {}).items()})
+    if info.get("T") is not None: info["T"]=np.asarray(info["T"]).reshape(api_Nz(),api_Ny(),api_Nx())
+    if not ok and not info.get("why"): info["why"]=f"the temperature map did not settle in {maxit} passes"
+    return ok,box[0],info
+
+def _nnls(A,b,maxit=None):
+    """Non-negative least squares, min |A x - b| with x >= 0 (Lawson-Hanson)."""
+    A=np.asarray(A,float); b=np.asarray(b,float); m,n=A.shape
+    x=np.zeros(n); P=np.zeros(n,bool); w=A.T@(b-A@x); maxit=maxit or 3*n
+    for _ in range(maxit):
+        if P.all() or not np.any(w[~P]>1e-12*max(np.abs(w).max(),1e-300)): break
+        j=int(np.argmax(np.where(P,-np.inf,w))); P[j]=True
+        while True:
+            z=np.zeros(n); z[P]=np.linalg.lstsq(A[:,P],b,rcond=None)[0]
+            if np.all(z[P]>0): x=z; break
+            q=P&(z<=0); al=np.min(x[q]/np.maximum(x[q]-z[q],1e-300)); x=x+al*(z-x)
+            P&=x>1e-15*max(np.abs(x).max(),1e-300); x[~P]=0.
+        w=A.T@(b-A@x)
+    return x
+
+def foster_fit(t,Z,per_decade=2):
+    """A Foster network for a thermal step response Z(t) = sum R_i (1 -
+    exp(-t / tau_i)): tau_i fixed on a log grid (per_decade a decade, over
+    the times), R_i >= 0 by non-negative least squares; the terms that carry
+    no resistance are dropped.  -> (R list K/W, tau list s, the largest
+    error relative to the end value)."""
+    t=np.asarray(t,float); Z=np.asarray(Z,float); ok=(t>0)&np.isfinite(Z)
+    t,Z=t[ok],Z[ok]
+    if len(t)<3 or not Z[-1]>0: return [],[],float("nan")
+    lo,hi=math.log10(t[0])-0.5,math.log10(t[-1])+0.3
+    tau=10.**np.arange(lo,hi+1e-9,1./per_decade)
+    A=1.-np.exp(-t[:,None]/tau[None,:]); wt=1./np.maximum(Z,1e-3*Z[-1])          # (relative errors)
+    Rr=_nnls(A*wt[:,None],Z*wt)
+    keep=Rr>1e-6*Rr.sum(); Rr,tau=Rr[keep],tau[keep]
+    fit=(1.-np.exp(-t[:,None]/tau[None,:]))@Rr
+    return [float(x) for x in Rr],[float(x) for x in tau],float(np.max(np.abs(fit-Z))/Z[-1])
+
+def zth_curve(cons,sinks,Tamb,t=None,t0=1e-9,t1=None,nt=61):
+    """The thermal impedance of the present bias point: its heat held from
+    t = 0 into the device at T_amb - Z_th(t) = (T_max(t) - T_amb) / P (the
+    hottest node), the heat-weighted mean rise over P, and the heat into the
+    sinks over P; Z_th(inf) = the steady R_th (heat_map).  t: the times (s),
+    default nt log-spaced from t0 to t1 (default: past the slowest time
+    constant).  -> dict(ok, t, Zth, Zw, Pout_rel, P, Rth, foster (R, tau,
+    err), why) per simulated cell."""
+    hm=heat_map(cons,sinks,Tamb)
+    if not hm.get("ok"): return dict(ok=False,why=hm.get("why") or "no heat map")
+    P=hm["P_joule"]+hm["P_rec"]
+    if not P>0: return dict(ok=False,why="the bias point makes no heat (P = 0)")
+    R,_=heat_sinks_R(cons,sinks); Rb=(D*len(R))(*R)
+    if t is None:
+        if t1 is None:
+            # the slowest time constant ~ the heat's way to the sink: rho c L^2 / kappa over the device's length,
+            # and its sinks' R_th rho c L - past ten of them
+            L=max(api_xs(api_Nx()-1)-api_xs(0),api_ys(api_Ny()-1)-api_ys(0),api_zs(api_Nz()-1)-api_zs(0))
+            rc_=1.66e6; t1=max(10.*rc_*L*L/30.,10.*rc_*L*max([r for r in R if r>=0]+[0.]),100.*t0)
+            for v in (sinks or {}).values():          # (layers below a sink: their heat capacity behind their R_th)
+                Rx,Ls=sink_parts(v)
+                if not Ls: continue
+                Cl=rc_*L+sum(TH_LAYER_MATS[k][3]*TH_LAYER_MATS[k][4]*x for x,k in Ls)
+                Rl=Rx*1e-4+sum(x/TH_LAYER_MATS[k][1] for x,k in Ls)
+                td=sum(TH_LAYER_MATS[k][3]*TH_LAYER_MATS[k][4]*x*x/TH_LAYER_MATS[k][1] for x,k in Ls)
+                t1=max(t1,10.*(Cl*Rl+td))
+            t1=min(t1,1e3)
+        t=np.logspace(math.log10(t0),math.log10(t1),int(nt))
+    t=np.ascontiguousarray(np.asarray(t,np.float64)); n=len(t)
+    Tm=(D*n)(); Tw=(D*n)(); Po=(D*n)()
+    rc=api_heatzth(Rb,float(Tamb),n,t.ctypes.data_as(DP),Tm,Tw,Po)
+    if rc==0: return dict(ok=False,why="the core cannot step the heat equation here (no solution, or a prism mesh)")
+    Z=(np.frombuffer(Tm,dtype=np.float64).copy()-Tamb)/P
+    Zw=np.frombuffer(Tw,dtype=np.float64).copy()/P; Pr=np.frombuffer(Po,dtype=np.float64).copy()/P
+    Rf,tf,ef=foster_fit(t,Z)
+    return dict(ok=rc==1,why="" if rc==1 else "a heat step did not converge",t=t,Zth=Z,Zw=Zw,Pout_rel=Pr,P=P,
+                Rth=hm["Rth"],Tmax_ss=hm["Tmax"],foster=dict(R=Rf,tau=tf,err=ef),Tamb=float(Tamb),sinks=hm.get("sinks"))
+
+def zth_text(z,m=1.):
+    """Lines on a Z_th curve (per simulated cell; m cells make the die: Z of the die = Z / m)."""
+    if not z.get("ok") and z.get("t") is None: return "Z_th: "+str(z.get("why"))
+    def at(x): return float(np.interp(math.log10(x),np.log10(z["t"]),z["Zth"]))
+    ts=[x for x in (1e-6,1e-5,1e-4,1e-3,1e-2) if z["t"][0]<=x<=z["t"][-1]]
+    f=z.get("foster") or {}
+    q=[f"Z_th(t) of the hottest node, P = {z['P']*m:.4g} W"+(" (die)" if m!=1. else " (cell)")+
+       f": steady R_th = {z['Rth']/m:.4g} K/W"]
+    if ts: q.append("  "+", ".join(f"{fmt_time(x)}: {at(x)/m:.4g} K/W" for x in ts))
+    if f.get("R"):
+        q.append(f"  Foster network ({len(f['R'])} RC, fit within {f['err']*100:.2g} %): "+
+                 ", ".join(f"{r/m:.3g} K/W · {fmt_time(tt)}" for r,tt in zip(f["R"],f["tau"])))
+    if not z.get("ok"): q.append("  (a heat step did not converge: "+str(z.get("why"))+")")
+    return "\n".join(q)
+
+def tr_snap_T(R,k):
+    """The temperature map (node order) of snapshot k of a transient with the heat in time, else None."""
+    ts=R.get("Tsnap") or []
+    if 0<=k<len(ts) and ts[k] is not None and len(ts)==len(R.get("snaps") or []): return np.asarray(ts[k],np.float64)
+    return None
+
+def tr_heat_metrics(R):
+    """The heat numbers of an electro-thermal transient (die values: x m)."""
+    t=np.asarray(R["t"],float); m=float(R.get("m",1.)); Tm=np.asarray(R["Tmax"],float)
+    hi=R.get("heat") or {}; Ta=float(hi.get("Tamb",Tm[0] if len(Tm) else 300.))
+    k=int(np.nanargmax(Tm)) if len(Tm) else 0
+    trap=getattr(np,"trapezoid",None) or np.trapz
+    out=dict(Tpk=float(Tm[k]),t_Tpk=float(t[k]),dTpk=float(Tm[k]-Ta),Tend=float(Tm[-1]),Tamb_heat=Ta)
+    if R.get("Ph") is not None and len(R["Ph"])==len(t):
+        out["Eheat"]=float(trap(np.asarray(R["Ph"],float),t))*m
+        Ph=np.asarray(R["Ph"],float); out["Phpk"]=float(np.max(Ph))*m
+    if R.get("Eth") is not None and len(R["Eth"]): out["Estored"]=float(np.asarray(R["Eth"])[-1])*m
+    if hi.get("runaway"): out["runaway"]=True
+    return out
 
 def cap_matrix_ac(groups,f):
     """The capacitance matrix at the frequency f (Hz) from small-signal AC at
@@ -12749,7 +14118,9 @@ def device_signature(t,solver,models,T,graded):
                  repr(sorted((k,sorted(v)) for k,v in (t.get("amr") or {}).items())),
                  repr(sorted(SO.light_settings(t["light"]).items())) if (t.get("light") or {}).get("on") else "",
                  repr([layer_dict(l) for l in (t.get("layers") or [])]),repr(t.get("strain")),
-                 repr(sorted((t.get("stored") or {}).items())),repr(sorted(ii_nonlocal(t).items()))))
+                 repr(sorted((t.get("stored") or {}).items())),repr(sorted(ii_nonlocal(t).items())),
+                 repr([g.to_dict() for g in grains_of(t)]),
+                 repr(var_settings(t["variability"]) if t.get("variability") else None)))
 
 # ══════════════════════════════════════════════════════════════
 #  GUI TOOLKIT: fonts, two-way scrolling pages, tooltips, help text
@@ -12758,7 +14129,7 @@ import queue, json, copy, textwrap
 import tkinter.font as tkfont
 from matplotlib.ticker import FuncFormatter
 
-VERSION="0.3.3"
+VERSION="0.3.4"
 # the settings file: SEMISIM_SETTINGS (a file path) wins - the tests use it;
 # on Windows os.path.expanduser ignores HOME, so HOME cannot redirect it there
 SETTINGS_FILE=os.environ.get("SEMISIM_SETTINGS") or os.path.join(os.path.expanduser("~"),".semisim3d.json")
@@ -12965,7 +14336,7 @@ Typical workflow for a new design: load the closest template, change regions and
 ("Status and terms", f"""
 # Status and terms
 SemiSim 3D {VERSION} is an early public version - a test version: it is still being tested, so read its results with care.
-- The physics is checked against textbook theory (`validate.py`, 522 checks), not yet against measurements of real devices. How the simulator works - the equations, the numerics, the checks - is explained with animations in `docs/PHYSICS.md`.
+- The physics is checked against textbook theory (`validate.py`, 552 checks), not yet against measurements of real devices. How the simulator works - the equations, the numerics, the checks - is explained with animations in `docs/PHYSICS.md`.
 - Results can be wrong, and some effects are not modelled at all (see Limitations). Check anything important against measurements, the literature or an established simulator.
 - The `RW:` templates are modelled on the device class and ratings of real parts, not on their real dies; currents are per simulated cell.
 - macOS support, native Windows support (new in 0.2.5), the WSL2 full-screen workaround and the light theme (new in 0.2.6) are new and have been tried on few computers so far.
@@ -13100,10 +14471,11 @@ The `Defects` page puts defects into any device. A defect is a physical effect f
 - Radiation damage: neutron fluence (Perugia), ionizing dose.
 - Interfaces: Si/SiO2 D_it, 4H-SiC/SiO2 (D_it + near-interface acceptor traps), oxide fixed charge, volume charge.
 - Extended defects: dislocation (Si), threading dislocation (GaN), stacking fault (4H-SiC), grain boundary (poly-Si).
+- Process defects (0.3.4): epitaxial spike (the n+ substrate's dopant up into the epitaxial layer: a cone), doping spike (p+), diffusion pipe (emitter dopant down a dislocation), seam (a sheet of states where growth fronts meet), keyhole void (left in a trench fill). A doped defect sets its own doping in place of the host's.
 - SiC · GaN · GaAs: Z1/2 and EH6/7 (SiC lifetime killers), C_N and Fe_Ga (semi-insulating GaN buffers), EL2 (GaAs).
 The description under the selection gives each value and its source. Measured capture cross sections scatter by up to 10x (much more for Pt), so treat them as starting points.
 ## Shapes and placement
-- `sphere` (diameter), `box` (dx, dy, dz), `cylinder` (diameter, and length along its axis - 0 = through the device), `slab` (thickness along its normal axis and two widths - 0 = across the device), `everywhere` (the whole host material).
+- `sphere` (diameter), `box` (dx, dy, dz), `cylinder` (diameter, and length along its axis - 0 = through the device), `slab` (thickness along its normal axis and two widths - 0 = across the device), `cone` (base diameter, height along its axis - negative: the tip towards −axis - and tip diameter), `ellipsoid` (three diameters), `everywhere` (the whole host material).
 - Centre in nm; `centre` puts it in the middle of the device. `Host`: the semiconductor the defect lives in (`any` = every semiconductor). `Level`: type, energy (below Ec, above Ev or from midgap Ei) and σn/σp; editing it replaces the first level of the preset.
 - Manual: fill the form, `+ Add`; select a row to load it, `✎ Update`. Later rows override earlier ones where inclusions overlap.
 - Random: `Random scatter` places copies of the form's defect at random centres in a box - a number, or a density (per cm³ of the box; per cm² for lines through the device, e.g. a threading-dislocation density), a seed (the same seed gives the same layout) and a size spread. The copies form a group that `Remove group` deletes at once.
@@ -13118,6 +14490,8 @@ The number of states is exact on any mesh: deep levels in a shape smaller than t
 ## Templates
 - `Defects: leaky p-n junction (particle, void, dislocation)`: a NiSi precipitate in the depletion region raises the reverse leakage and the low-bias recombination current by three orders of magnitude; the void and the dislocation add their own recombination.
 - `Defects: NMOS after irradiation (oxide charge + D_it)`: the threshold shift and swing of a total-ionizing-dose damaged MOSFET.
+- `Process defects: p+n diode with an epitaxial spike`: see Grains and variability.
+Below the defect list the page has two more parts, Grains and Variability: see Grains and variability.
 ## Validation (validate.py, section 15)
 Compensation of n-Si by a deep acceptor against charge neutrality (exact); the forward current of a p+/n diode whose lifetime comes from a trap level against Shockley's long-base theory (within 0.7 %, also with no background SRH); the swing increase from D_it against kT/q ln10 C_it/C_ox (1 %) and the threshold shift from oxide charge against −qQ/C_ox (0.02 %) on the NMOS; a void defect against the same box as a region; a NiSi particle pinning the Fermi level at 0.65 eV; and the exact number of states of lines, spheres and void surfaces on both mesh types, resolved and below the mesh size.
 """),
@@ -13419,7 +14793,7 @@ For an abrupt switch-off from I_F to a reverse current I_R, Kingston (1954) give
 ## Templates
 `Transient: Si PiN rectifier vs frequency` (a 600 V, 10 mm² PiN diode on a ±100 V sine through 10 Ω), `Transient: Si PiN reverse recovery (t_rr)` (10 A forward, then the source ramps to −300 V: about −50 A/µs) and `Transient: Si PiN half-wave rectifier with capacitor` (the same diode on a ±100 V, 100 kHz sine through 5 Ω into 5 µF ∥ 200 Ω, stabilized cycles: about 79 V with 0.9 V of ripple after ~15 cycles, where plain cycling needs ~80; each turn-off's Q_rr is drawn back out of the capacitor). `semiagent.py transient` runs the same from the command line (`--C`, `--Rload`, `--stabilize`).
 Several terminals in a real circuit - a double-pulse test, a motor drive, a gate driver: the `circuit netlist` circuit (Help → Circuit netlist).
-The run is isothermal: self-heating (since 0.3.0, Solver page) heats the bias point only.
+With `Heat in time` (0.3.4) the temperature map is stepped with the device (Help → The heat in time); without it the run is isothermal.
 """),
 ("Switching and gate charge", """
 # Switching and gate charge: a gate-driven device in a circuit
@@ -13473,14 +14847,57 @@ Solver page → `Fermi-Dirac statistics` (device files: `solver.fermi_dirac`; of
 - validate.py section 39 checks F_1/2 against quadrature and Joyce-Dixon, the non-degenerate limit, the n++/n built-in potential and a degenerate bar's current.
 """),
 ("Self-heating", """
-# Self-heating (phase 1)
+# Self-heating of the bias point
 Solver page → `Self-heating of the bias point (Run)` and `Heat sinks`: the contacts that sit on a heat sink, each with its thermal resistance per area to the ambient in K·cm²/W (`Drain=0` holds the drain at the ambient; `Drain=0.5, Gate=20` adds a package and a weak path through the gate). The ambient is the Solver page's temperature. Device files: `solver.selfheat = {"on": true, "sinks": {"Drain": 0}}`; agent: `run DEVICE --selfheat "Drain=0"`.
 - After the bias point converges, the lattice heat equation −∇·(κ(T)∇T) = H is solved on the device's mesh. H is the Joule heat of the electron and hole currents along their quasi-Fermi levels plus the recombination heat q·U·(φ_p − φ_n) - together exactly the power ΣV·I the contacts deliver (Wachutka 1990, without the Peltier and Thomson terms). κ(T) = κ_300 (T/300)^−α per material: Si 148 W/m·K and α 1.3 (Glassbrenner & Slack), 4H-SiC 370, GaN 130, GaAs 55, SiO2 1.4 W/m·K.
-- Then the whole device is solved again at the ambient plus the power-weighted mean temperature rise, until that temperature settles (usually 2-4 solves). This is a lumped feedback: every electrical model sees one temperature, not yet the map itself. Above T_amb + 600 K the run stops as a thermal runaway.
+- Then the whole device is solved again at the ambient plus the power-weighted mean temperature rise, until that temperature settles (usually 2-4 solves). This is a lumped feedback: every electrical model sees one temperature (the map itself with the check box below, 0.3.4). Above T_amb + 600 K the run stops as a thermal runaway.
 - Results: the log line gives P, T_max, the device temperature and R_th = (T_max − T_amb)/P per simulated cell; the map is in the 3D Slicer (quantity `lattice T`); the Results tab adds the thermal loop gain (below 1: stable). Devices → Self-heating (bias point) holds five examples.
 - The cell is a slice of the die: lateral heat spreading across the die and the package are not in it - put them into the sinks' R_th (an R_th per area of the whole die's value works when the cell is a representative piece of it). A tiny cell with a package-sized R_th per area runs away: its power density is that of the cell, not of a die with spacing between devices.
-- Sweeps, transients and snapback stay isothermal; thermal transients (Z_th), a temperature map in the electrical models and the coupled electro-thermal Newton are phase 2.
+- Sweeps and snapback stay isothermal; transients heat in time with Transient → Heat in time (0.3.4, Help → The heat in time).
+- Since 0.3.4 the check box `temperature map in the models (each node at its own T)` puts the map itself into the electrical models: Run solves the bias point, puts its heat map into the models node by node and solves again, until no node moves by more than 0.05 K. Each semiconductor node then takes its material at its own temperature (band gap, densities of states, n_i, mobility, saturation velocity, impact ionisation, lifetimes), and the current between two nodes at different temperatures follows the quasi-Fermi levels. Device files: `solver.selfheat.local = true`.
+- A heat sink can list the layers below its contact - the rest of the die, the die attach, the package - then the R_th below the last one: `Drain=248um Si + 50um solder + 1.27mm Cu + 0.14` (Help → The heat in time).
 - validate.py section 40: uniform Joule heating of a bar against the exact parabola, a slab's thermal resistance, a heat sink's R_th, κ(T) against the Kirchhoff-transform solution, the energy balance of a diode and an NMOS, and the feedback (the self-heated current is the isothermal current at the device temperature).
+"""),
+("The heat in time", """
+# The heat in time (electro-thermal transient, 0.3.4)
+Sweep page → Transient → `Heat in time`: the lattice temperature map is stepped with the device. After each time level that passes its accuracy check, the heat of that level drives one step of the heat equation ρc(T) ∂T/∂t − ∇·(κ(T)∇T) = H from the last map, and the new map goes into the models for the next level. A step that would change a node by more than `max ΔT/step` (default 2 K) is cut and taken again. The heat sinks are the Solver page's; the ambient is the Solver page's temperature. Device files: `transient.heat = {"on": true, "sinks": {"Drain": "248um Si + 0.14"}, "dTmax": 2, "start": "ambient"}`; agent: `transient DEVICE --heat "Drain=..." [--heat-dt K] [--heat-start steady] [--heat-stop K]`.
+- The start: `cold (the ambient)` - a pulse into a device at the ambient - or `heated (steady at t = 0)` - the t = 0 bias point with its own steady temperature map (not with a netlist).
+- ρc(T): Palankovski's law c(T) = c_300 + c_1 ((T/300)^β − 1)/((T/300)^β + c_1/c_300) times the density (Si, Ge, GaAs, InP, SiO2, Si3N4 from his thesis; 4H-SiC and GaN fitted); κ(T) as for self-heating.
+- Each semiconductor node takes a copy of its material at its own temperature, rounded to 0.05 K; the currents between nodes at different temperatures follow the quasi-Fermi levels (no current at equilibrium in a temperature gradient).
+- The Transient tab's `Temperature` panel: the hottest node and the heat-weighted mean rise over the ambient, the heat made on a second axis; the summary line adds T_max and when. The time slider shows each snapshot's map (3D Slicer, `lattice T`). The run stops when the hottest node passes 1500 K (or `heat.Tstop`, `--heat-stop`) and says the device runs away.
+## Layers below a heat sink
+The cell is cut a few µm below its junction; a real die goes on for a few hundred µm, then the die attach, then the package's copper. A heat sink's value lists them from the contact down, then the R_th below the last one (left out: the last layer's bottom at the ambient): `Drain=248um Si + 50um solder + 1.27mm Cu + 0.14`. They store and carry heat but no current - a 1-D chain of sub-layers under the contact's whole area (0.1 µm at the contact, each next 1.25x thicker) - in the steady heat map, the self-heated bias point, the heat in time and Z_th. Thickness in nm, um, mm or mil. Materials: Si, SiC, GaN, GaAs, Ge, InP (as the device's own), Cu 400, Al 237, Mo 138, Ag 429, solder (SAC305) 58, SnPb 50, AuSn 57, sinter 200, AlN 170, Al2O3 25, Si3N4 90, grease 1, FR4 0.3 (κ_300 in W/m·K). Without layers the heat of a 10 µs pulse stays in the cell's few µm and a sink right below them.
+## Thermal impedance Z_th
+Analysis → `Thermal impedance Z_th at this bias`: the present solution's heat switched on at t = 0 in the device at the ambient - the hottest node's rise over the power in time, the datasheet's single-pulse Z_th curve - on a log-log plot with the heat-weighted mean rise, the steady R_th and a Foster RC network fitted to it (R_i ≥ 0, time constants two per decade); Copy CSV. Die values when the Sweep page names a power device area. Agent: `zth DEVICE --sinks "Drain=..."`.
+## Templates (Devices → Electro-thermal (heat in time))
+- `MOSFET short circuit (25 V, 10 µs)`: the IRLZ44N-like cell, gate on, 25 V for 10 µs (84 A for a 5 mm² die): 386 K at the end of the pulse, the current 16 % down (a few minutes).
+- `PiN diode surge current (10 ms)`: a 300 A half-sine through a 10 mm² die: 422 K at 6.5 ms, after the current's peak (seconds).
+- `NPN thermal runaway in time` and `NPN on a good heat sink, in time`: V_BE fixed at 0.60 V on 0.4 or 0.1 K·cm²/W below a 250 µm die - the first warms for 30 ms, then runs from 400 to 900 K in 12 µs; the second settles at 304 K.
+- `Z_th of a power MOSFET die (TO-220)`: Run, then Analysis → Thermal impedance: 4.15 K/W steady, 0.46 K/W at 1 ms.
+Limits: every cell of the die as hot as the simulated one (no current crowding between cells, no filaments); the layers are 1-D (no spreading in the solder and the copper); the coupling is staggered (first order in the step, kept close by max ΔT/step); no Peltier and Thomson heat; above ~600 K most models leave their fitted range. validate.py section 50 checks it.
+"""),
+("Grains and variability", """
+# Grains, variability and the Monte-Carlo (0.3.4)
+Real devices are not perfect copies of their drawing: metal gates and poly-silicon are made of grains, and at tens of nanometres every transistor has its own number of dopants and its own edges. The Defects page has two parts for this below the defect list; everything random comes from a seed, so the same seed gives the same device.
+## Grains (polycrystalline films)
+A film is the metal of a contact or a semiconductor region, cut into Voronoi grains of a mean size (`Grain size`; `Columns along` x, y or z: grains that run through the film along that axis; equiaxed: cut along every axis the film resolves).
+- Metal: each grain takes a work function - from a set of orientations (`TiN` 4.6 eV 60 % / 4.4 eV 40 %, `TaN`, `MoN`, after Dadgour et al. 2010), your own list `4.6:60, 4.4:40` (eV:share %), or `spread σ`: a Gaussian spread (σ in meV) around the contact's own work function, the barrier patches of a Schottky contact. It is used wherever the contact's work function is: the gate's flat band, a Schottky barrier, tunnelling. A gate of a few grains moves V_th from device to device; an ohmic contact ignores it.
+- Semiconductor: the region's grain boundaries carry gap states - `Boundary D_it` (cm⁻²eV⁻¹ across the gap) or `N_t at midgap` (cm⁻²: an acceptor and a donor level; they trap the majority carriers and raise a barrier at each boundary, Seto 1975). The states sit on each boundary's true area on any mesh.
+`+ Add`, `✎ Update`, `✕ Delete` edit the list; the run log says what each film drew (the grains, the work-function shares, the boundary area and its states).
+## Variability
+- `Random dopants`: every control volume of the chosen regions (labels; blank = every doped semiconductor) holds a Poisson number of dopants, each spread over a charge cloud (0 = half the mean dopant spacing, 0.5-20 nm): drift-diffusion takes only the long-range part of a dopant's potential (Sano et al. 2002). The number of dopants is kept exactly.
+- `Rough gate edges (LER)`: both edges of a face gate wander along its length axis (`along`; auto = the axis the gate covers less of) with an rms and a correlation length (Gaussian), and with `source/drain doping follows` the junctions move with them.
+- `Rough gate oxide`: the oxide thickness under the gate as a correlated field: each node's gate capacitance scales with t_ox / (t_ox + Δt).
+The line below the form lists what is random and any problem. Rough edges and oxides need a face gate on the rectangular mesh.
+## Monte-Carlo over seeds
+Analysis → `Monte-Carlo over seeds (grains, variability)…` or the button below the form: the device in a comparison grid, one cell per seed (`Seeds`, 2-36): cell i moves every seed on by i, cell 0 is the device itself. `Run missing` runs each cell's sweep (set the Sweep page first); Show → `Spread over seeds` draws histograms of V_th, SS, I_on and I_off (in decades), BV or R_on, with the mean, σ and the range in the status line. 16 seeds give σ to about ±18 %. More seeds: the agent's `mc DEVICE --seeds 100`.
+## Templates (Devices → Grains, process defects & variability)
+- `Variability: 45nm NMOS, TiN gate grains`: about 16 grains of 4.23 or 4.03 eV over the gate; 16 seeds: V_th 0.326 V, σ 25 mV (Dadgour's estimate 24.5 mV), I_off spreads 0.49 decades. B: a uniform gate.
+- `Variability: 45nm NMOS, random dopants + rough edges`: 16 seeds: V_th 0.288 V, σ 18 mV - the mean 12 mV below the smooth device (B).
+- `Grains: poly-Si resistor (grain-boundary barriers)`: 3.7 MΩ at 50 mV against 22 kΩ for single-crystal silicon (B): a barrier at every boundary.
+- `Grains: Schottky diode on a patchy metal`: barrier patches of σ 0.1 eV: J0 200 times higher and ideality 1.61 against 1.11 (B).
+- `Process defects: p+n diode with an epitaxial spike`: an n+ spike 3 µm up into the 4 µm drift layer: BV 36.0 V against 51.9 V without it (B); past the knee the current crowds into the spike and snaps back (avalanche injection).
+Limits: a metal's grains are a pattern of work functions on its nodes; grain boundaries are sheets of states in drift-diffusion (no emission across their barriers beyond it); random dopants are smoothed charges (no atomistic quantum effects). validate.py section 51 checks it.
 """),
 ("Agent toolkit", """
 # Agent toolkit: design, check, run and judge devices from the command line
@@ -13493,7 +14910,7 @@ Solver page → `Self-heating of the bias point (Run)` and `Heat sinks`: the con
 - `diagnose DEVICE` - why it does not converge: one remedy at a time (smaller steps, gates first, one model off, a finer mesh, a shorter lifetime) until one works.
 - `grid DEVICE --vary "regs[1].doping=1e15,1e16,1e17" --run` - a comparison grid for Analysis → Compare devices, solved in the background (overnight).
 - `transient DEVICE` - the time-domain run of the device's Transient settings (Sweep page), or of a source given on the command line (`--shape sine --freq 1e6 --R 10`, `--tau 1e-7` for the lifetime): the results file with the time slider, the waveforms as CSV, a plot and the numbers (I_RM, t_rr, Q_rr, softness; η and the power of a periodic source). `assess` judges them: Q_rr against the plasma stored at the zero crossing, I_RM against di/dt·t_a, Kingston's storage time for an abrupt switch, the half period against the lifetime, typical t_rr of diode classes.
-- `ac DEVICE --in Gate --out-terminal Drain --f0 1e6 --f1 1e11` - small-signal AC at the device's bias: Y(f), f_T, f_max, g_m, the capacitances (`--out-terminal none`: a one-port); `run DEVICE --cap --cap-f 1e6` - a high-frequency C-V; `run DEVICE --selfheat "Drain=0"` - the self-heated bias point.
+- `ac DEVICE --in Gate --out-terminal Drain --f0 1e6 --f1 1e11` - small-signal AC at the device's bias: Y(f), f_T, f_max, g_m, the capacitances (`--out-terminal none`: a one-port); `run DEVICE --cap --cap-f 1e6` - a high-frequency C-V; `run DEVICE --selfheat "Drain=0"` - the self-heated bias point; `transient DEVICE --heat "Drain=248um Si + 0.14"` - the heat in time; `zth DEVICE --sinks "Drain=..."` - the thermal impedance Z_th(t) with its Foster network; `mc DEVICE --seeds 16` - a Monte-Carlo over the seeds of its grains and variability.
 - `waveform DEVICE --terminal Anode --shape sine --amplitude 0.7 --freq 50` - the quasi-static response, I(t) = I_DC(V(t)) + dQ/dt, with the frequency up to which that picture holds (a quick sketch; `transient` is the real thing).
 The checks are estimates from closed-form theory (the depletion approximation, the 1-D ionisation integral, long-channel MOS formulas) computed with the same material parameters as the core - a guide for setting up a run and reading its results, not a replacement for either. `tests/test_agent.py` checks the toolkit against the core. For Claude, the repository has an agent (`.claude/agents/semisim-device-engineer.md`) and a skill (`.claude/skills/semisim-device-design`); see docs/AGENT.md.
 """),
@@ -13588,6 +15005,23 @@ def defect_section(d, H, Vv, N, pos, L3, tol=1e-6):
         return cut,"circle",(c[ih],c[iv],float(np.sqrt(max(r*r-dn*dn,0.))) if cut else r)
     if d.shape=="box":
         return lo[inn]-tol<=pos<=hi[inn]+tol,"rect",(lo[ih],lo[iv],hi[ih],hi[iv])
+    if d.shape=="ellipsoid":                             # 0.3.4: kind 'poly', geom an (n, 2) outline
+        R=0.5*np.array([d.a,d.b,d.c],float); cut=abs(dn)<=R[inn]+tol
+        f=float(np.sqrt(max(1.-(dn/max(R[inn],1e-30))**2,0.))) if cut else 1.
+        th=np.linspace(0,2*np.pi,49)
+        return cut,"poly",np.column_stack([c[ih]+f*R[ih]*np.cos(th),c[iv]+f*R[iv]*np.sin(th)])
+    if d.shape=="cone":                                  # base (diameter a) at the centre, tip (c) at height b
+        q="xyz".index(d.axis); r0,r1=0.5*d.a,0.5*d.c; s0,s1=c[q],c[q]+d.b
+        if q==inn:
+            fr=(pos-s0)/(s1-s0) if s1!=s0 else 0.; cut=-tol<=fr*abs(s1-s0)<=abs(s1-s0)+tol
+            return cut,"circle",(c[ih],c[iv],r0+min(max(fr,0.),1.)*(r1-r0) if cut else max(r0,r1))
+        o=ih if q==iv else iv; ss=np.linspace(s0,s1,25); rr=r0+(ss-s0)/(s1-s0 if s1!=s0 else 1.)*(r1-r0)
+        cut=abs(dn)<=max(r0,r1)+tol
+        w=np.sqrt(np.maximum(rr*rr-(dn*dn if cut else 0.),0.)); m=w>0
+        if not m.any(): w=rr; m=w>=0
+        ax_=np.concatenate([ss[m],ss[m][::-1]]); cr=np.concatenate([c[o]+w[m],(c[o]-w[m])[::-1]])
+        P=np.column_stack([ax_,cr]) if q==ih else np.column_stack([cr,ax_])
+        return cut,"poly",P
     ax="xyz".index(d.axis)
     if d.shape=="cylinder":
         if ax==inn:
@@ -14079,6 +15513,7 @@ class App(tk.Tk):
         self.m_fd=tk.BooleanVar(value=False)          # Fermi-Dirac statistics
         self.sh_on=tk.BooleanVar(value=False)         # self-heating of the bias point (0.3.0)
         self.sh_sinks=tk.StringVar(value="")          # heat sinks: "Drain=0, Bulk=0.5" (contact = R_th K cm²/W)
+        self.sh_local=tk.BooleanVar(value=False)      # 0.3.4: Run's self-heating with the temperature map in the models
         # light (Solver page): semioptics' settings
         self.lt_on=tk.BooleanVar(value=False); self.lt_spec=tk.StringVar(value="AM1.5G")
         self.lt_suns=tk.DoubleVar(value=1.0); self.lt_wl=tk.DoubleVar(value=850.); self.lt_P=tk.DoubleVar(value=10.)
@@ -14116,6 +15551,8 @@ class App(tk.Tk):
         self.tr_C=tk.DoubleVar(value=0.); self.tr_Rp=tk.DoubleVar(value=0.)      # load capacitor in series, R across it
         self.tr_ss=tk.BooleanVar(value=False); self.tr_ss_tol=tk.DoubleVar(value=1e-3)   # stabilized cycles
         self.tr_lp=tk.BooleanVar(value=False); self.tr_lp_t=tk.StringVar(value="1e-9, 1e-11, 5e-9, 1e-11")  # light pulse
+        self.tr_heat=tk.BooleanVar(value=False); self.tr_heat_dT=tk.DoubleVar(value=2.)   # 0.3.4: heat in time, max ΔT per step
+        self.tr_heat_start=tk.StringVar(value=TH_STARTS[0][1])
         self.tr_ss_max=tk.IntVar(value=100); self.tr_ss_out=tk.IntVar(value=1)
         self.tr_onlyss=tk.BooleanVar(value=False)       # Transient tab: only the stabilized cycles
         self.trd=None                                  # the last transient (run_transient_dev dict + display state)
@@ -14950,6 +16387,7 @@ class App(tk.Tk):
         an.add_separator()
         an.add_command(label="Capacitances at this bias…",command=self._cap_here)
         an.add_command(label="On-resistance by region…",command=self._ron_here)
+        an.add_command(label="Thermal impedance Z_th at this bias…",command=self._zth_here)
         an.add_command(label="Hot carriers: gate current and ageing…",command=self._hot_win)
         an.add_command(label="Memory cell: program, erase, retention, SRAM margins…",command=self._mem_win)
         an.add_command(label="Light: where it enters and what it makes…",command=self._light_win)
@@ -14958,6 +16396,7 @@ class App(tk.Tk):
         an.add_command(label="BJT design: crowding, Kirk, Early, breakdown…",command=self._cmp_bjt_open)
         an.add_command(label="Halo: V_th roll-off (65 nm NMOS)…",command=self._cmp_halo_open)
         an.add_command(label="Compare devices (your own grid)…",command=self._cmp_win)
+        an.add_command(label="Monte-Carlo over seeds (grains, variability)…",command=self._mc_open)
         mb.add_cascade(label="Analysis",menu=an)
         vm=tk.Menu(mb,**mkw)
         vm.add_command(label="Show / hide editor panel",accelerator=f"{MOD}+E",command=A("drawer",self._toggle_drawer))
@@ -15681,6 +17120,253 @@ class App(tk.Tk):
             e.configure(disabledbackground=C["panel"],disabledforeground=C["disfg2"])
         self._def_cat_changed(); self._def_kind_changed()
         self._def_sc_unit()
+        self._page_grains(p)
+
+    # ─── GRAINS AND VARIABILITY (0.3.4) ────────────────────────
+    _GR_WF_OWN="own list"; _GR_WF_SIG="spread σ"
+    def _page_grains(self,p):
+        """Defects page, 0.3.4: polycrystalline films (grains with their own work
+        function in a contact's metal, grain boundaries with gap states in a
+        semiconductor region) and variability (random dopants, rough gate edges,
+        a rough gate oxide), each drawn from a seed; Monte-Carlo over seeds."""
+        V=tk.StringVar; B=tk.BooleanVar
+        self.gr_kind=V(value="metal"); self.gr_target=V(); self.gr_size=V(value="10"); self.gr_seed=V(value="1")
+        self.gr_col=V(value="(equiaxed)"); self.gr_wfset=V(value="TiN"); self.gr_wf=V(value="4.6:60, 4.4:40")
+        self.gr_sigma=V(value="50"); self.gr_dit=V(value="0"); self.gr_nt=V(value="1e12"); self.gr_lbl=V()
+        fr=self._sec(p,"Grains (polycrystalline films)")
+        tf,self.gtree=self._tree(fr,("#","Label","Film","Grains","Effect"),[34,170,120,150,260],height=4)
+        tf.pack(fill=tk.BOTH,expand=True,padx=4,pady=4)
+        self.gtree.bind("<<TreeviewSelect>>",lambda _:self._gr_load())
+        fm=tk.Frame(fr,bg=C["panel"]); fm.pack(fill=tk.X,padx=4,pady=4)
+        rf=tk.Frame(fm,bg=C["panel"]); rf.grid(row=0,column=0,columnspan=5,sticky="w")
+        for v,lab in (("metal","metal of a contact: a work function per grain"),
+                      ("semi","semiconductor region: gap states on the grain boundaries")):
+            ttk.Radiobutton(rf,text=lab,variable=self.gr_kind,value=v,command=self._gr_kind_changed).pack(side=tk.LEFT,padx=4)
+        self._L(fm,"Film",1,0); self.gr_target_cb=self._CB(fm,self.gr_target,[],1,1,w=18,columnspan=2)
+        self._L(fm,"Grain size (nm)",2,0); self._E(fm,self.gr_size,2,1,8)
+        self._L(fm,"Columns along",2,2); self._CB(fm,self.gr_col,["(equiaxed)","x","y","z"],2,3,w=9)
+        self._L(fm,"Seed",3,0); self._E(fm,self.gr_seed,3,1,8)
+        self._L(fm,"Work functions",4,0)
+        cb=self._CB(fm,self.gr_wfset,list(SD.WF_SETS)+[self._GR_WF_OWN,self._GR_WF_SIG],4,1,w=9)
+        cb.bind("<<ComboboxSelected>>",lambda e:self._gr_wf_changed())
+        self.gr_wf_e=self._E(fm,self.gr_wf,4,2,24,columnspan=3)
+        self._L(fm,"σ (meV)",5,0); self.gr_sig_e=self._E(fm,self.gr_sigma,5,1,8)
+        self._L(fm,"Boundary D_it (cm⁻²eV⁻¹)",6,0); self.gr_dit_e=self._E(fm,self.gr_dit,6,1,9)
+        self._L(fm,"or N_t at midgap (cm⁻²)",6,2); self.gr_nt_e=self._E(fm,self.gr_nt,6,3,9)
+        self._L(fm,"Label",7,0); self._E(fm,self.gr_lbl,7,1,30,columnspan=4)
+        bf=tk.Frame(fr,bg=C["panel"]); bf.pack(fill=tk.X,padx=4,pady=4)
+        self._btn_grid(bf,[("+ Add",self._gr_add,"#0a8f5a"),("✎ Update",self._gr_edit,C["accent"]),
+                           ("✕ Delete",self._gr_del,"#a3243b")],3)
+        self._hint(fr,"Metal: the contact's metal (a gate or a Schottky contact) is cut into Voronoi grains of the "
+                      "mean size; each grain takes a work function from the orientations' list (eV:share %, e.g. TiN "
+                      f"4.6 eV 60 %, 4.4 eV 40 % - {SD.WF_SETS_SRC}) or, with 'spread σ', a Gaussian spread around "
+                      "the contact's own (Schottky barrier patches). A gate of a few grains spreads V_th from device "
+                      "to device. Semiconductor: the region (poly-Si) is cut into grains whose boundaries carry gap "
+                      "states - D_it across the gap, or N_t cm⁻² of an acceptor and a donor at midgap (Seto: "
+                      "they trap the majority carriers and raise a barrier at each boundary). Columns: grains that "
+                      "run through the film along one axis (columnar growth). The same seed gives the same grains.")
+        self.vr_seed=V(value="1"); self.vr_rdf=B(value=False); self.vr_rdf_regs=V(); self.vr_rdf_sm=V(value="0")
+        self.vr_ler=B(value=False); self.vr_ler_con=V(); self.vr_ler_rms=V(value="1.5"); self.vr_ler_corr=V(value="20")
+        self.vr_ler_ax=V(value="(auto)"); self.vr_ler_fol=B(value=True)
+        self.vr_tox=B(value=False); self.vr_tox_con=V(); self.vr_tox_rms=V(value="0.1"); self.vr_tox_corr=V(value="10")
+        self.mc_n=V(value="16")
+        fr=self._sec(p,"Variability (random, from a seed)")
+        fm=tk.Frame(fr,bg=C["panel"]); fm.pack(fill=tk.X,padx=4,pady=4)
+        self._L(fm,"Seed",0,0); self._E(fm,self.vr_seed,0,1,8)
+        cf=tk.Frame(fm,bg=C["panel"]); cf.grid(row=1,column=0,columnspan=5,sticky="w")
+        self._check(cf,"Random dopants",self.vr_rdf,self._var_changed)
+        self._L(fm,"regions (labels, blank = all)",2,0); self._E(fm,self.vr_rdf_regs,2,1,22,columnspan=2)
+        self._L(fm,"charge cloud (nm, 0 = auto)",2,3); self._E(fm,self.vr_rdf_sm,2,4,6)
+        cf=tk.Frame(fm,bg=C["panel"]); cf.grid(row=3,column=0,columnspan=5,sticky="w")
+        self._check(cf,"Rough gate edges (LER)",self.vr_ler,self._var_changed)
+        self._check(cf,"source/drain doping follows",self.vr_ler_fol,self._var_changed)
+        self._L(fm,"gate",4,0); self.vr_ler_cb=self._CB(fm,self.vr_ler_con,[],4,1,w=14)
+        self._L(fm,"along",4,2); self._CB(fm,self.vr_ler_ax,["(auto)","x","y","z"],4,3,w=7)
+        self._L(fm,"rms / correlation (nm)",5,0); self._E(fm,self.vr_ler_rms,5,1,6); self._E(fm,self.vr_ler_corr,5,2,6)
+        cf=tk.Frame(fm,bg=C["panel"]); cf.grid(row=6,column=0,columnspan=5,sticky="w")
+        self._check(cf,"Rough gate oxide (thickness)",self.vr_tox,self._var_changed)
+        self._L(fm,"gate",7,0); self.vr_tox_cb=self._CB(fm,self.vr_tox_con,[],7,1,w=14)
+        self._L(fm,"rms / correlation (nm)",8,0); self._E(fm,self.vr_tox_rms,8,1,6); self._E(fm,self.vr_tox_corr,8,2,6)
+        self.var_sum=tk.Label(fr,text="",bg=C["panel"],fg=C["green"],font=self.F["small"],justify="left",anchor="w",
+                              wraplength=self._hint_wrap())
+        self.var_sum.pack(fill=tk.X,padx=8,pady=(0,4)); self._hints.append(self.var_sum)
+        bf=tk.Frame(fr,bg=C["panel"]); bf.pack(fill=tk.X,padx=4,pady=4)
+        tk.Label(bf,text="Seeds",bg=C["panel"],fg=C["sub"],font=self.F["ui"]).pack(side=tk.LEFT,padx=(4,2))
+        tk.Entry(bf,textvariable=self.mc_n,bg=C["field"],fg=C["text"],insertbackground=C["text"],relief="flat",
+                 font=self.F["mono"],width=5,highlightbackground=C["border"],highlightcolor=C["accent"],
+                 highlightthickness=1).pack(side=tk.LEFT,padx=2)
+        self._btn(bf,"▦ Monte-Carlo over seeds…",self._mc_open,bg="#7a3fc4").pack(side=tk.LEFT,padx=6)
+        self._hint(fr,"Random dopants: the doping of each control volume becomes a Poisson count of discrete "
+                      "dopants, each spread over a charge cloud (half the mean dopant spacing, 0.5-20 nm; Sano et al. "
+                      "2002). Rough gate edges: both edges of a face gate wander with the rms and correlation length "
+                      "(Gaussian autocorrelation; 1-2 nm and 20-30 nm are typical, Asenov 2003); the source and drain "
+                      "follow them. Rough oxide: the oxide thickness under the gate varies with the rms (0.1-0.2 nm, "
+                      "about one atomic step; Asenov 2002). Rectangular mesh only for the edges and the oxide. "
+                      "Monte-Carlo: the device's own sweep run once per seed (seed, seed + 1, ...) in a comparison "
+                      "grid of up to 36 cells; 'Spread over seeds' gives the mean, σ and range of V_th, SS, I_on and "
+                      "I_off.")
+        for v in (self.vr_seed,self.vr_rdf_regs,self.vr_rdf_sm,self.vr_ler_con,self.vr_ler_rms,self.vr_ler_corr,
+                  self.vr_ler_ax,self.vr_tox_con,self.vr_tox_rms,self.vr_tox_corr):
+            v.trace_add("write",lambda *_:self._var_changed())
+        self._gr_kind_changed(); self._gr_wf_changed()
+    def _gr_targets(self):
+        if self.gr_kind.get()=="metal":
+            return list(dict.fromkeys([c.label for c in self.cons]+[c.net for c in self.cons if getattr(c,"net","")]))
+        return list(dict.fromkeys(r.label for r in self.regs if r.mat in SEMIS))
+    def _gr_kind_changed(self):
+        vals=self._gr_targets(); self.gr_target_cb.configure(values=vals)
+        if self.gr_target.get() not in vals: self.gr_target.set(vals[0] if vals else "")
+        m=self.gr_kind.get()=="metal"
+        for e in (self.gr_wf_e,self.gr_sig_e): e.configure(state="normal" if m else "disabled")
+        for e in (self.gr_dit_e,self.gr_nt_e): e.configure(state="disabled" if m else "normal")
+        if m: self._gr_wf_changed()
+    def _gr_wf_changed(self):
+        s=self.gr_wfset.get()
+        if s in SD.WF_SETS: self.gr_wf.set(", ".join(f"{w:g}:{100*q:g}" for w,q in SD.WF_SETS[s]))
+        if self.gr_kind.get()=="metal":
+            self.gr_wf_e.configure(state="disabled" if s==self._GR_WF_SIG else "normal")
+            self.gr_sig_e.configure(state="normal" if s==self._GR_WF_SIG else "disabled")
+    def _gr_from_form(self):
+        try:
+            k=self.gr_kind.get(); wf=[]; sig=0.
+            if k=="metal":
+                if self.gr_wfset.get()==self._GR_WF_SIG: sig=float(self.gr_sigma.get())*1e-3
+                else:
+                    for part in self.gr_wf.get().replace(";",",").split(","):
+                        if not part.strip(): continue
+                        w,_,q=part.partition(":"); wf.append((float(w),float(q or 0.)/100.))
+            g=SD.Grains(kind=k,target=self.gr_target.get(),size=float(self.gr_size.get()),seed=int(float(self.gr_seed.get())),
+                        columnar="" if self.gr_col.get().startswith("(") else self.gr_col.get(),wf=wf,sigma=sig,
+                        dit=0. if k=="metal" else float(self.gr_dit.get() or 0.),
+                        nt=0. if k=="metal" else float(self.gr_nt.get() or 0.),label=self.gr_lbl.get().strip())
+        except ValueError as e:
+            messagebox.showerror("Grains",f"Check the numbers: {e}"); return None
+        bad=g.problems()
+        if bad: messagebox.showerror("Grains","\n".join(bad)); return None
+        return g
+    def _gr_list(self): return [SD.Grains.from_dict(x) for x in (self.tmeta.get("grains") or [])]
+    def _gr_store(self,gs):
+        self.tmeta["grains"]=[g.to_dict() for g in gs] or None; self._rfg(); self._geometry_changed()
+    def _gr_add(self):
+        g=self._gr_from_form()
+        if g: gs=self._gr_list(); gs.append(g); self._gr_store(gs); self._select(self.gtree,len(gs)-1,False)
+    def _gr_edit(self):
+        i=self._sel_idx(self.gtree)
+        if i is None: messagebox.showinfo("Grains","Select a film in the table first."); return
+        g=self._gr_from_form()
+        if g: gs=self._gr_list(); gs[i]=g; self._gr_store(gs)
+    def _gr_del(self):
+        i=self._sel_idx(self.gtree)
+        if i is None: return
+        gs=self._gr_list(); gs.pop(i); self._gr_store(gs)
+    def _gr_load(self):
+        if getattr(self,"_noload",False): return
+        i=self._sel_idx(self.gtree); gs=self._gr_list()
+        if i is None or i>=len(gs): return
+        g=gs[i]; self.gr_kind.set(g.kind); self._gr_kind_changed(); self.gr_target.set(g.target)
+        self.gr_size.set(f"{g.size:g}"); self.gr_seed.set(str(g.seed)); self.gr_col.set(g.columnar or "(equiaxed)")
+        if g.kind=="metal":
+            hit=next((n for n,v in SD.WF_SETS.items() if [tuple(map(float,x)) for x in v]==[tuple(x) for x in g.wf]),None)
+            self.gr_wfset.set(hit or (self._GR_WF_SIG if g.sigma>0 and not g.wf else self._GR_WF_OWN))
+            self.gr_wf.set(", ".join(f"{w:g}:{100*q:g}" for w,q in g.wf)); self.gr_sigma.set(f"{1e3*g.sigma:g}")
+            self._gr_wf_changed()
+        else: self.gr_dit.set(f"{g.dit:g}"); self.gr_nt.set(f"{g.nt:g}")
+        self.gr_lbl.set(g.label)
+    def _rfg(self):
+        """The grains table and the variability form from the device (tmeta)."""
+        if not hasattr(self,"gtree"): return
+        tv=self.gtree; tv.delete(*tv.get_children())
+        for k,g in enumerate(self._gr_list()):
+            eff=g.describe().split(", ",1)[-1].rsplit(", seed",1)[0]
+            tv.insert("","end",values=(k,g.label,g.target,f"{g.size:g} nm"+(f" ∥{g.columnar}" if g.columnar else "")
+                                       +f", seed {g.seed}",eff))
+        self._gr_kind_changed()
+        gates=[c.label for c in self.cons if c.bc==2 and c.face<=5]
+        for cb in (self.vr_ler_cb,self.vr_tox_cb): cb.configure(values=["(first gate)"]+gates)
+        self._var_load(self.tmeta.get("variability"))
+    def _var_load(self,v):
+        self._var_busy=True
+        try:
+            s=var_settings(v)
+            self.vr_seed.set(str(s["seed"])); self.vr_rdf.set(s["rdf"]["on"]); self.vr_rdf_regs.set(", ".join(s["rdf"]["regions"]))
+            self.vr_rdf_sm.set(f"{s['rdf']['smooth']:g}")
+            self.vr_ler.set(s["ler"]["on"]); self.vr_ler_con.set(s["ler"]["contact"] or "(first gate)")
+            self.vr_ler_rms.set(f"{s['ler']['rms']:g}"); self.vr_ler_corr.set(f"{s['ler']['corr']:g}")
+            self.vr_ler_ax.set(s["ler"]["axis"] or "(auto)"); self.vr_ler_fol.set(s["ler"]["follow"])
+            self.vr_tox.set(s["tox"]["on"]); self.vr_tox_con.set(s["tox"]["contact"] or "(first gate)")
+            self.vr_tox_rms.set(f"{s['tox']['rms']:g}"); self.vr_tox_corr.set(f"{s['tox']['corr']:g}")
+        finally: self._var_busy=False
+        self._var_summary()
+    def _var_form(self):
+        """The variability settings of the form (None: nothing random); a number
+        that does not read keeps its default."""
+        if not hasattr(self,"vr_seed"): return copy.deepcopy(self.tmeta.get("variability"))
+        f=lambda v,d: self._fnum(v,d)
+        c=lambda v: "" if v.get().startswith("(") else v.get()
+        v=dict(seed=int(f(self.vr_seed,1)),
+               rdf=dict(on=bool(self.vr_rdf.get()),regions=[x.strip() for x in self.vr_rdf_regs.get().split(",") if x.strip()],
+                        smooth=f(self.vr_rdf_sm,0.)),
+               ler=dict(on=bool(self.vr_ler.get()),contact=c(self.vr_ler_con),rms=f(self.vr_ler_rms,1.5),
+                        corr=f(self.vr_ler_corr,20.),axis=c(self.vr_ler_ax),follow=bool(self.vr_ler_fol.get())),
+               tox=dict(on=bool(self.vr_tox.get()),contact=c(self.vr_tox_con),rms=f(self.vr_tox_rms,0.1),
+                        corr=f(self.vr_tox_corr,10.)))
+        v=var_settings(v)
+        return v if any(v[k]["on"] for k in ("rdf","ler","tox")) else None
+    def _var_changed(self):
+        if getattr(self,"_var_busy",False): return
+        self.tmeta["variability"]=self._var_form(); self._var_summary()
+    def _var_summary(self):
+        if not hasattr(self,"var_sum"): return
+        try: t=self._device_dict(deep=False)
+        except Exception: return
+        parts=random_parts(t); bad=grains_check(t)
+        txt=("random: "+", ".join(parts)) if parts else "nothing random (grains and variability off)"
+        if bad: txt+="\n⚠ "+"\n⚠ ".join(bad)
+        self.var_sum.config(text=txt,fg=C["yellow"] if bad else C["green"])
+    # ─── MONTE-CARLO OVER SEEDS (0.3.4) ────────────────────────
+    def _cmp_is_mc(self): return self._cmp.get("kind")=="mc"
+    def _mc_open(self):
+        """Analysis → Monte-Carlo over seeds: the editor's device in a comparison
+        grid, one cell per seed (seed + 0, + 1, ...)."""
+        if self.busy: return
+        try: self._snapshot()
+        except ValueError as e: messagebox.showerror(MC_TITLE,str(e)); return
+        js=json.loads(json.dumps(self._device_json()))
+        if not mc_random(js):
+            messagebox.showinfo(MC_TITLE,"Nothing in this device is random: add grains or variability on the Defects "
+                                "page first (a Monte-Carlo moves their seeds on from run to run)."); return
+        if not (js.get("sweep") or {}).get("tgt"):
+            messagebox.showinfo(MC_TITLE,"Set up the sweep of this device on the Sweep page first: every seed runs it."); return
+        try: n=int(float(self.mc_n.get()))
+        except (ValueError,AttributeError): n=16
+        n=max(2,min(n,MC_MAX))
+        self._cmp_win()
+        if not self._cmp_keep_going(): return
+        self._cmp_set(mc_comparison(js,n,self.tname or "device"))
+        self.cmp_view.set("curves"); self._cmp_bars(); self._cmp_draw()
+        self._cmp_msg(f"{n} seeds of '{self.tname or 'device'}': Run missing computes them; Show → 'Spread over seeds'")
+    def _mc_draw_into(self,fig,st,title=""):
+        """The Monte-Carlo grid's 'Spread over seeds' view: histograms of the
+        cells' numbers (V_th in mV around the mean, currents in decades)."""
+        fig.clear()
+        keys=[k for k,_,_,_ in MC_QTY if k in st and st[k]["n"]>=2][:4]
+        if not keys:
+            fig.text(0.5,0.5,"No numbers yet: Run missing computes the cells (a transfer curve gives V_th, SS, I_on, "
+                     "I_off).",ha="center",va="center",color=C["sub"],fontsize=10); return
+        gs=fig.add_gridspec(2 if len(keys)>2 else 1,2,left=0.07,right=0.985,top=0.86,bottom=0.1,wspace=0.22,hspace=0.45)
+        names={k:(nm,u,lg) for k,nm,u,lg in MC_QTY}
+        for q,k in enumerate(keys):
+            a=fig.add_subplot(gs[q//2,q%2]); s=st[k]; nm,u,lg=names[k]; v=np.asarray(s["vals"],float)
+            if lg and "lmean" in s:
+                x=np.log10(v[v>0]); a.set_xlabel(f"log₁₀ {nm} ({u})"); lab=f"σ {s['lsd']:.3f} dec"
+            elif k=="Vth":
+                x=1e3*(v-s["mean"]); a.set_xlabel(f"{nm} − {s['mean']:.4f} V (mV)"); lab=f"σ {1e3*s['sd']:.2f} mV"
+            else:
+                x=v; a.set_xlabel(f"{nm} ({u})"); lab=f"σ {s['sd']:.3g} {u}"
+            a.hist(x,bins=max(5,min(20,len(x)//2)),color=C["accent"],alpha=0.85,edgecolor=C["panel"])
+            a.set_ylabel("seeds"); a.grid(True,alpha=0.25)
+            a.set_title(f"{nm}: {lab} ({s['n']} seeds)",fontsize=10,color=C["text"])
+        fig.suptitle(title or MC_TITLE,fontsize=11,color=C["text"])
 
     # ─── DEFECT CRUD ───────────────────────────────────────────
     def _def_cat_changed(self):
@@ -15707,7 +17393,8 @@ class App(tk.Tk):
         p=SD.LIB.get(self.df_kind.get())
         if p is None: return
         g=p["geom"]
-        shapes={"inclusion":["sphere","box","cylinder"],"line":["cylinder"],"plane":["slab"]}.get(g,SD.SHAPES)
+        shapes={"inclusion":["sphere","box","cylinder","ellipsoid","cone"],"line":["cylinder"],"plane":["slab"],
+                "doped":["cone","cylinder","ellipsoid","sphere","box","slab"]}.get(g,SD.SHAPES)
         self.df_shape_cb.configure(values=shapes)
         if self.df_shape.get() not in shapes: self.df_shape.set(shapes[0])
         sh=self.df_shape.get()
@@ -15716,8 +17403,8 @@ class App(tk.Tk):
         for e,l in zip(self.df_se,labs): st(e,bool(l))
         self.df_sz_txt.config(text=" / ".join(l for l in labs if l) if any(labs) else "(whole host material)")
         for e in self.df_ce: st(e,sh!="everywhere")
-        st(self.df_axis_cb,sh in ("cylinder","slab"),True)
-        dens_on=g in ("volume","uniform","fluence","line") or (g=="plane" and bool(p["levels"]))
+        st(self.df_axis_cb,sh in ("cylinder","slab","cone"),True)
+        dens_on=g in ("volume","uniform","fluence","line","doped") or (g=="plane" and bool(p["levels"]))
         st(self.df_dens_e,dens_on)
         self.df_dens_u.config(text=SD.DENSITY_UNIT.get(g,"") if dens_on else "")
         st(self.df_dit_e,(g=="inclusion" and not p["pin"]) or g=="interface" or (g=="plane" and p["dit"]>0))
@@ -15764,8 +17451,10 @@ class App(tk.Tk):
             messagebox.showerror("Defect","Centre, size, density, D_it, charge and level fields must be numbers."); return None
         sh=self.df_shape.get(); labs=SD.SIZE_LABELS.get(sh,("","",""))
         if labs[0] and a<=0: messagebox.showerror("Defect",f"The {labs[0]} must be larger than 0 nm."); return None
-        if sh=="box" and min(b,c)<=0: messagebox.showerror("Defect","A box needs dx, dy and dz > 0 nm."); return None
-        if min(b,c)<0 or dens<0 or dit<0:
+        if sh in ("box","ellipsoid") and min(b,c)<=0:
+            messagebox.showerror("Defect",f"{'A box' if sh=='box' else 'An ellipsoid'} needs dx, dy and dz > 0 nm."); return None
+        if sh=="cone" and b==0: messagebox.showerror("Defect","A cone needs a height (− points it the other way)."); return None
+        if (c<0 or (b<0 and sh!="cone")) or dens<0 or dit<0:
             messagebox.showerror("Defect","Sizes, densities and D_it cannot be negative."); return None
         level=None
         if p["levels"]:
@@ -15875,7 +17564,7 @@ class App(tk.Tk):
             if d.group and d.group not in groups: groups.append(d.group)
         self.sc_grp_cb.configure(values=groups)
         if self.sc_grp.get() not in groups: self.sc_grp.set(groups[-1] if groups else "")
-        self._def_summary()
+        self._def_summary(); self._rfg()
         if redraw: self._geometry_changed()
     def _def_summary(self,notes=None):
         if not self.defects: txt="no defects"
@@ -15913,6 +17602,9 @@ class App(tk.Tk):
             else: kw=dict(facecolor="none",edgecolor=col,alpha=0.5,lw=0.9,ls=":",zorder=4)
             if kind=="circle":
                 ax.add_patch(Circle((g[0],g[1]),max(g[2],0.5*thin),**kw))
+            elif kind=="poly":
+                from matplotlib.patches import Polygon
+                ax.add_patch(Polygon(np.asarray(g,float),closed=True,**kw))
             else:
                 h0,v0,h1,v1=g
                 if h1-h0<thin: m=0.5*(h0+h1); h0,h1=m-0.5*thin,m+0.5*thin
@@ -15925,10 +17617,10 @@ class App(tk.Tk):
         for d in defects[:self._DEF_DRAW_MAX]:
             if d.shape=="everywhere": continue
             col=self._def_color(d); lo,hi=d.extent(L3)
-            if d.shape in ("sphere","box"):
+            if d.shape in ("sphere","box","ellipsoid"):
                 xs.append(d.x); zs.append(d.z); ys.append(-d.y); cs.append(col)
                 ss.append(float(np.clip((float(np.max(hi-lo))/Lm*260.)**2,6.,500.)))
-            elif d.shape=="cylinder":
+            elif d.shape in ("cylinder","cone"):
                 q="xyz".index(d.axis); a=np.array([d.x,d.y,d.z]); b=a.copy(); a[q]=lo[q]; b[q]=hi[q]
                 a3.plot([a[0],b[0]],[a[2],b[2]],[-a[1],-b[1]],color=col,lw=1.6,alpha=0.9)
             else:
@@ -15960,6 +17652,9 @@ class App(tk.Tk):
             _,kind,g=sec
             if kind=="circle":
                 if (P[H]-g[0])**2+(P[Vv]-g[1])**2<=max(g[2],thin)**2: return d
+            elif kind=="poly":
+                from matplotlib.path import Path
+                if Path(np.asarray(g,float)).contains_point((P[H],P[Vv]),radius=thin): return d
             elif min(g[0],g[2])-thin<=P[H]<=max(g[0],g[2])+thin and min(g[1],g[3])-thin<=P[Vv]<=max(g[1],g[3])+thin:
                 return d
         return None
@@ -15973,13 +17668,27 @@ class App(tk.Tk):
         self._L(fm,"4H-SiC c-axis",21,0); self._CB(fm,self.caxis,list(CAXES),21,1,w=5)
         self._L(fm,"along it: μn +20 %, μp −13 %",21,2)
         ttk.Checkbutton(fm,text="Self-heating of the bias point (Run)",variable=self.sh_on).grid(row=22,column=0,columnspan=3,sticky="w",padx=4,pady=(6,1))
-        self._L(fm,"Heat sinks",23,0); self._E(fm,self.sh_sinks,23,1,14)
-        self._L(fm,"contact = R_th K·cm²/W, e.g. Drain=0",23,2)
+        self._L(fm,"Heat sinks",23,0); _e=self._E(fm,self.sh_sinks,23,1,14)
+        _l=self._L(fm,"contact = R_th K·cm²/W, e.g. Drain=0 (or layers)",23,2)
+        for _w in (_e,_l):
+            if _w is not None:
+                Tip(_w,"A heat sink: contact = its thermal resistance per area to the ambient (K·cm²/W),\n"
+                       "0 = held at the ambient.  0.3.4: the layers below the contact, from the contact down,\n"
+                       "then the R_th below them (left out: the last layer's bottom at the ambient):\n"
+                       "    Drain=250um Si + 50um solder + 1.5mm Cu + 0.1\n"
+                       "the rest of the die's substrate, the die attach, the package's copper - they store\n"
+                       "and carry heat but no current (a pulse then heats the die as a real one).\n"
+                       "Layers: "+", ".join(TH_LAYER_MATS))
+        cb=ttk.Checkbutton(fm,text="temperature map in the models (each node at its own T)",variable=self.sh_local)
+        cb.grid(row=24,column=0,columnspan=3,sticky="w",padx=20,pady=(0,1))
+        Tip(cb,"0.3.4: Run puts the heat map into the models node by node (mobility, n_i, band gap,\n"
+               "avalanche follow the local temperature) and solves again until the map settles - a hot\n"
+               "spot then conducts as hot as it is. Off: one device temperature (the mean rise).",self.F["small"])
         ttk.Checkbutton(fm,text="Impact ionisation non-local (energy relaxation along the current)",
-                        variable=self.m_iinl).grid(row=24,column=0,columnspan=3,sticky="w",padx=4,pady=(6,1))
-        self._L(fm,"λ electrons / holes (nm)",25,0); _f=tk.Frame(fm,bg=C["panel"]); _f.grid(row=25,column=1,sticky="w")
+                        variable=self.m_iinl).grid(row=25,column=0,columnspan=3,sticky="w",padx=4,pady=(6,1))
+        self._L(fm,"λ electrons / holes (nm)",26,0); _f=tk.Frame(fm,bg=C["panel"]); _f.grid(row=26,column=1,sticky="w")
         ttk.Entry(_f,textvariable=self.iinl_n,width=6).pack(side=tk.LEFT); ttk.Entry(_f,textvariable=self.iinl_p,width=6).pack(side=tk.LEFT,padx=(4,0))
-        self._L(fm,"32 / 21 nm = v_sat τ_w",25,2)
+        self._L(fm,"32 / 21 nm = v_sat τ_w",26,2)
         for k,(txt,var) in enumerate([("Band-gap narrowing (Klaassen)",self.m_bgn),
                                       ("SRH lifetime τ(N)",self.m_tau),
                                       ("Velocity saturation",self.m_vsat),
@@ -16343,7 +18052,8 @@ class App(tk.Tk):
              "tf":[("E","Electric field"),("map","In-plane map"),("mu","Mobility")],
              "ti":[("lin","Linear I-V"),("log","Semi-log I-V (all terminals)"),("bjt","BJT: gain and f_T vs I_C"),
                    ("cv","C-V: capacitances")],
-             "tt":[("wave","Voltages"),("cur","Current"),("prof","Carriers along the device"),("charge","Stored charge")],
+             "tt":[("wave","Voltages"),("cur","Current"),("prof","Carriers along the device"),("charge","Stored charge"),
+                   ("heat","Temperature (heat in time)")],
              "ta":[("gain","Gains: |h21| and U (two-port) / |Z| (one-port)"),("cap","Capacitances C = Im Y / ω"),
                    ("cond","Conductances G = Re Y")]}
     def _panels_menu(self,parent,tab,cmd,side=tk.RIGHT):
@@ -16826,6 +18536,19 @@ class App(tk.Tk):
         e=self._E(fm,self.tr_lp_t,16,1,34,columnspan=3)
         Tip(e,"The light pulse: delay, rise, width (at full light), fall - in seconds, separated by commas\n"
               "(add a fifth number, a frequency in Hz, to repeat it)",self.F["small"])
+        cb=tk.Checkbutton(fm,text="Heat in time",variable=self.tr_heat,command=self._tr_note,bg=C["panel"],fg=C["text"],
+                          selectcolor=C["field"],activebackground=C["panel"],activeforeground=C["text"],font=self.F["ui"],
+                          anchor="w")
+        cb.grid(row=17,column=0,sticky="w",padx=2,pady=1)
+        Tip(cb,"The temperature map inside the device in time (0.3.4): the heat of every step warms the\n"
+               "lattice through its heat capacity, the heat flows to the heat sinks of the Solver page\n"
+               "(Heat sinks, e.g. Drain=0.2), and every node's material follows its own temperature\n"
+               "(mobility, n_i, band gap, avalanche). The Transient tab shows the hottest node in time,\n"
+               "the slider the lattice T map of any moment. Rectangular mesh.",self.F["small"])
+        self._L(fm,"max ΔT/step (K)",17,1); e=self._E(fm,self.tr_heat_dT,17,2,6)
+        Tip(e,"The largest change of a node's temperature in one time step (2 K is a good default;\n"
+              "a step that heats more is repeated shorter)",self.F["small"])
+        self._CB(fm,self.tr_heat_start,[b for _,b in TH_STARTS],17,3,w=16)
         self.tr_info=tk.Label(box,text="",bg=C["panel"],fg=C["sub"],font=self.F["small"],anchor="w",justify="left",
                               wraplength=self._hint_wrap())
         self.tr_info.pack(fill=tk.X,padx=8); self._hints=getattr(self,"_hints",[])+[self.tr_info]   # wraps with the drawer
@@ -16891,6 +18614,10 @@ class App(tk.Tk):
             elif (s.get("steady") or {}).get("on"): txt="Stabilized cycles need a periodic source"
             else: txt=f"Runs {fmt_time(te)}"+(f" = {te/T:.3g} periods of {fmt_time(T)}" if T else "")
             txt+=f" · die = {n:.3g} cells" if n!=1. else " · values per simulated cell (no active area)"
+            if (s.get("heat") or {}).get("on"):
+                sk=(s.get("heat") or {}).get("sinks") or {}
+                txt+=(" · heat in time: sinks "+", ".join(f"{k} {sink_desc(v)}" for k,v in sk.items()) if sk else
+                      " · heat in time needs heat sinks (Solver page → Heat sinks)")
             fast=tr_newton_fits(self._fnum(self.Nx,2),self._fnum(self.Ny,2),self._fnum(self.Nz,2),
                                 self.mesh_type.get()=="tri",self.dc_method.get())
             txt+={"band":" · coupled Newton (fast)","sparse":" · coupled Newton (sparse LU)",
@@ -16945,6 +18672,9 @@ class App(tk.Tk):
                                        max=int(f(self.tr_ss_max,"at most (cycles)",0.)),
                                        out=int(f(self.tr_ss_out,"record (cycles)",0.)),
                                        acc=bool(getattr(self,"_tr_acc",True)))))   # (device files only: acc)
+        s["heat"]=dict(on=bool(self.tr_heat.get()),sinks=parse_sinks(self.sh_sinks.get(),strict=False),Tamb=None,
+                       dTmax=f(self.tr_heat_dT,"max ΔT per step",0.),
+                       start={b:a for a,b in TH_STARTS}.get(self.tr_heat_start.get(),"ambient"))
         if self.tr_lp.get():
             try: nums=[float(x) for x in str(self.tr_lp_t.get()).replace(";",",").split(",") if x.strip()]
             except Exception: nums=[]
@@ -16977,6 +18707,12 @@ class App(tk.Tk):
             self.tr_lp_t.set(", ".join(f"{float(lw.get(k,0.) or 0.):g}" for k in ("td","tr","tw","tf"))
                              +(f", {float(lw['f']):g}" if float(lw.get("f",0.) or 0.)>0 else ""))
         self._tr_net_set(s.get("netlist") or "")
+        hh=s.get("heat") or {}
+        self.tr_heat.set(bool(hh.get("on"))); self.tr_heat_dT.set(float(hh.get("dTmax",2.) or 2.))
+        self.tr_heat_start.set(dict(TH_STARTS).get(str(hh.get("start") or "ambient"),TH_STARTS[0][1]))
+        if hh.get("sinks") and not self.sh_sinks.get().strip():                # (the heat sinks live on the Solver page)
+            try: self.sh_sinks.set(", ".join(f"{k}={sink_fmt(v)}" for k,v in _sink_dict(hh["sinks"]).items()))
+            except ValueError: pass
         rev={k:d for d,k in self._gmap.items()}
         if s.get("tgt") in rev: self.tr_tgt.set(rev[s["tgt"]])
         self._tr_kind_changed()
@@ -17006,7 +18742,7 @@ class App(tk.Tk):
             if fresh and not job.stop: api_resolve()
             R=run_transient_dev(cons,s,L,pw,vapp=vapp,job=job,on_step=on_step)
             self._c_ok=True
-            s_=pull()
+            s_=pull_heated(R.get("Tend"))                        # (the heat in time: the last map in its Tlat)
             if s_ is not None:
                 s_["dev"]=dict(regs=t["regs"],cons=cons,sheets=t.get("sheets",[]),L=L,defects=t.get("defects") or [])
                 s_["models"]=models
@@ -17018,6 +18754,7 @@ class App(tk.Tk):
         lv=self._trlive; m=self._tr_cells()
         lv["t"].append(rec["t"]); lv["Vs"].append(rec["Vs"])
         lv["I"].append(rec["I"]); lv["V"].append(rec["V"])
+        if "Tmax" in rec: lv.setdefault("Tmax",[]).append(rec["Tmax"])
         now=time.time()
         if now-self._trlive_last>0.7 and len(lv["t"])>2:
             self._trlive_last=now
@@ -17251,12 +18988,16 @@ class App(tk.Tk):
         k=d.get("k",0); ts,st=d["R"]["snaps"][k]
         if st is None: messagebox.showinfo("Transient","This run holds no field states (a light results file)."); return
         R=d["R"]; i=int(np.argmin(np.abs(np.asarray(R["t"])-ts)))
+        Tk_=tr_snap_T(R,k)
         try:
             for c,V in enumerate(np.asarray(R["V"])[i]): api_setV(c,float(V))
-            if not set_state(st): raise ValueError("the core did not accept the state (another device is loaded?)")
+            if not set_state_heated(st,Tk_): raise ValueError("the core did not accept the state (another device is loaded?)")
             s=pull()
         except Exception as e: messagebox.showerror("Transient",f"Cannot show this moment: {e}"); return
+        finally:
+            if Tk_ is not None: api_thend()                  # (the models back at the device's temperature)
         if s is None: return
+        if Tk_ is not None and s.get("mesh")!="tri": s["Tlat"]=np.asarray(Tk_,np.float64).reshape(api_Nz(),api_Ny(),api_Nx())
         s["dev"]=d["dev"]; s["models"]=d["models"]
         self.sol=s; self._c_sol=s
         self._sol_ctx=dict(vapp=[float(v) for v in np.asarray(R["V"])[i]],flt=[],Vx=None,note=f"transient, t = {fmt_time(ts)}")
@@ -17330,6 +19071,10 @@ class App(tk.Tk):
             if Vo is not None: Vo=Vo[sel]
         vis=self._vis("tt")
         if not live and not (R.get("snaps")): vis=[k for k in vis if k!="prof"]
+        Tl_=(np.asarray(R["Tmax"],float) if (R is not None and R.get("Tmax") is not None and len(R["Tmax"])==len(np.asarray(R["t"])))
+             else np.asarray(self._trlive.get("Tmax") or [],float) if live else None)
+        if Tl_ is None or (live and len(Tl_)!=len(t)) or not len(Tl_): vis=[k for k in vis if k!="heat"]
+        elif sel is not None and not live: Tl_=Tl_[sel]
         if not vis: self._no_panels(fig,cv); return
         fig.clear(); n=len(vis)
         tu,tf=1.,1.
@@ -17439,6 +19184,24 @@ class App(tk.Tk):
                     ax.legend(loc="best",fontsize=8,framealpha=0.5)
                 ax.set_ylabel("stored charge (µC)" if m!=1. else "stored charge (µC, cell)")
                 ax.set_title("Charge stored in the device (above its lowest value in the run)",fontsize=10,color=C["text"])
+            elif key=="heat":
+                Ta_=float(((R or {}).get("heat") or {}).get("Tamb",Tl_[0])) if not live else float(Tl_[0])
+                ax.plot(tt,Tl_,color=TCOLS[3],lw=1.6,label="hottest node")
+                if R is not None and not live and R.get("Tw") is not None:
+                    Tw_=np.asarray(R["Tw"],float); Tw_=Tw_[sel] if sel is not None else Tw_
+                    ax.plot(tt,Ta_+Tw_,color=TCOLS[1],lw=1.1,ls="--",label="heat-weighted mean")
+                ax.axhline(Ta_,color=C["sub"],lw=0.6,ls=":")
+                ax.set_ylabel("lattice T (K)")
+                if R is not None and not live and R.get("Ph") is not None:
+                    a2=ax.twinx(); self._tr_ax(a2,grid=False)
+                    Ph_=np.asarray(R["Ph"],float)*m; Ph_=Ph_[sel] if sel is not None else Ph_
+                    a2.plot(tt,Ph_,color=TCOLS[2],lw=0.9,alpha=0.8,label="heat made")
+                    a2.set_ylabel("heat (W, die)" if m!=1. else "heat (W, cell)",color=TCOLS[2])
+                    a2.tick_params(colors=C["sub"],labelsize=8)
+                ax.legend(loc="upper left",fontsize=8,framealpha=0.5)
+                hd=(R or {}).get("heat") or {}
+                ax.set_title("Temperature: the hottest node"+(" - THERMAL RUNAWAY (stopped)" if hd.get("runaway") else ""),
+                             fontsize=10,color=C["red"] if hd.get("runaway") else C["text"])
             elif key=="prof":
                 pr=self._tr_profile(d,d.get("k",0)) if (d and not live) else None
                 if pr is not None:
@@ -17563,7 +19326,7 @@ class App(tk.Tk):
         belongs to (its documentation and menu category)."""
         base=base or name
         self.tname=name; self.tdesc=""
-        self.tmeta={k:copy.deepcopy(t.get(k)) for k in TMETA_KEYS}
+        self.tmeta=tmeta_of(t)
         self.mesh_type.set(t.get("mesh","rect")); self.prism_ax.set("auto")
         self.Lx.set(t["Lx"]); self.Ly.set(t["Ly"]); self.Lz.set(t["Lz"])
         self.Nx.set(t["Nx"]); self.Ny.set(t["Ny"]); self.Nz.set(t["Nz"])
@@ -17608,8 +19371,8 @@ class App(tk.Tk):
         if back: self._log("Solver/Sweep settings back to the template defaults (were: "+", ".join(back)+")")
         self._light_set(t.get("light"))
         _sh=t.get("selfheat") or {}
-        self.sh_on.set(bool(_sh.get("on",False)))
-        self.sh_sinks.set(", ".join(f"{k}={float(v):g}" for k,v in (_sh.get("sinks") or {}).items()))
+        self.sh_on.set(bool(_sh.get("on",False))); self.sh_local.set(bool(_sh.get("local",False)))
+        self.sh_sinks.set(", ".join(f"{k}={sink_fmt(v)}" for k,v in (_sh.get("sinks") or {}).items()))
         groups=con_groups(self.cons)
         tgt=t.get("ivnet")
         if not tgt:
@@ -17697,7 +19460,8 @@ class App(tk.Tk):
                     mesh=self.mesh_type.get(),prism=None if self.prism_ax.get()=="auto" else self.prism_ax.get(),
                     extrude=self.tmeta.get("extrude"),tau0=self._tau0(strict=False),caxis=self.caxis.get(),
                     amr=copy.deepcopy(self.amr_nodes) if self.amr_nodes else None,light=self._light(),
-                    memory=cp(self.tmeta.get("memory")),stored=cp(self.tmeta.get("stored")),ii_nonlocal=self._iinl())
+                    memory=cp(self.tmeta.get("memory")),stored=cp(self.tmeta.get("stored")),ii_nonlocal=self._iinl(),
+                    grains=cp(self.tmeta.get("grains")),variability=cp(self.tmeta.get("variability")))
     def _iinl(self):
         """The Solver page's non-local impact-ionisation setting (0.3.3)."""
         def f(v,d):
@@ -18710,6 +20474,60 @@ class App(tk.Tk):
                 "refine the mesh where the current crowds for a closer match."]
         if s.get("mesh")=="tri": lines.append("Triangular mesh: computed on its tensor-line resampling (approximate).")
         self._report("On-resistance by region","\n".join(lines))
+    def _zth_here(self):
+        """Analysis → Thermal impedance Z_th (0.3.4): the present solution's
+        heat switched on at t = 0 in the device at the ambient - the hottest
+        node's rise over the power in time (the datasheet's transient thermal
+        impedance curve), with a Foster RC network fitted to it."""
+        if self.busy: return
+        s=self._solved_here("Thermal impedance Z_th")
+        if s is None: return
+        if s.get("mesh")=="tri": messagebox.showinfo("Thermal impedance Z_th","The heat equation runs on the rectangular mesh only."); return
+        try: sk=parse_sinks(self.sh_sinks.get())
+        except ValueError as e: messagebox.showerror("Thermal impedance Z_th",f"Heat sinks: {e}"); return
+        if not sk:
+            messagebox.showinfo("Thermal impedance Z_th","Name the heat sinks first: Solver page → Heat sinks (e.g. Drain=0.2, "
+                                "R_th in K·cm²/W; 0 = held at the ambient)."); return
+        cons=s["dev"]["cons"]; Ta=self._fnum(self.T,300.); m=self._tr_cells()
+        job=Job("zth",1); job.nthreads=self._nthreads(); self.sv.set("Thermal impedance: the heat equation in time…")
+        def work(job):
+            return dict(z=zth_curve(cons,sk,Ta),m=m,dt=time.time()-job.t0)
+        self._start(job,work,self._zth_done)
+    def _zth_done(self,r):
+        z=r["z"]; m=r["m"]
+        if z.get("t") is None: messagebox.showerror("Thermal impedance Z_th",str(z.get("why"))); return
+        txt=zth_text(z,m)
+        self._log("Thermal impedance: "+txt.splitlines()[0]+f" ({r['dt']:.1f} s)")
+        self.sv.set("Thermal impedance Z_th: see the window")
+        top=tk.Toplevel(self); top.title("Thermal impedance Z_th at this bias"); top.configure(bg=C["panel"]); self._zth_top=top
+        top.geometry(f"980x640+{self.winfo_rootx()+40}+{self.winfo_rooty()+30}"); top.bind("<Escape>",lambda e:top.destroy())
+        lb=tk.Label(top,text=txt+"\n\nThe heat of this bias point held from t = 0 (the device at the ambient, "
+                    "Solver page T): a single power pulse of length t heats the hottest node by Z_th(t) x P. The rest "
+                    "of the die and the package store heat only as layers below a heat sink (Solver page → Heat sinks: "
+                    "Drain=250um Si + 50um solder + 1.5mm Cu + 0.1); a bare R_th has no heat capacity.",
+                    bg=C["panel"],fg=C["text"],font=self.F["mono"],justify="left",
+                    anchor="w",wraplength=940)
+        lb.pack(fill=tk.X,padx=8,pady=(8,2))
+        bf=tk.Frame(top,bg=C["panel"]); bf.pack(fill=tk.X,padx=8)
+        def cp():
+            rows=["t (s),Z_th (K/W),mean rise / P (K/W),heat into the sinks / P"]+[
+                f"{a:.6g},{b/m:.6g},{c/m:.6g},{e:.6g}" for a,b,c,e in zip(z["t"],z["Zth"],z["Zw"],z["Pout_rel"])]
+            self.clipboard_clear(); self.clipboard_append("\n".join(rows)); self.sv.set("Z_th(t) copied as CSV")
+        self._btn(bf,"Copy CSV",cp,bg=C["border"]).pack(side=tk.LEFT,padx=3)
+        self._btn(bf,"Close",top.destroy,bg=C["border"]).pack(side=tk.RIGHT,padx=3)
+        pf=tk.Frame(top,bg=C["bg"]); pf.pack(fill=tk.BOTH,expand=True,padx=6,pady=6)
+        fig,cv=mfig(pf); ax=fig.add_subplot(111); self._tr_ax(ax)
+        ax.loglog(z["t"],np.maximum(z["Zth"]/m,1e-30),color=TCOLS[3],lw=1.8,label="Z_th, hottest node")
+        ax.loglog(z["t"],np.maximum(z["Zw"]/m,1e-30),color=TCOLS[1],lw=1.1,ls="--",label="heat-weighted mean rise / P")
+        f=z.get("foster") or {}
+        if f.get("R"):
+            tf=np.asarray(z["t"]); Zf=(1.-np.exp(-tf[:,None]/np.asarray(f["tau"])[None,:]))@np.asarray(f["R"])
+            ax.loglog(tf,np.maximum(Zf/m,1e-30),color=C["sub"],lw=0.9,ls=":",label=f"Foster fit ({len(f['R'])} RC)")
+        ax.axhline(z["Rth"]/m,color=TCOLS[0],lw=0.7,ls=":",label="steady R_th")
+        ax.set_xlabel("pulse length t (s)"); ax.set_ylabel("Z_th (K/W"+(", die)" if m!=1. else ", cell)"))
+        ax.legend(loc="lower right",fontsize=8,framealpha=0.5)
+        ax.set_title("Transient thermal impedance (single pulse)",fontsize=10,color=C["text"])
+        fig.tight_layout(); cv.draw_idle(); self._zth_fig=fig
     def _physics_check(self):
         """Analysis → Check the device's physics: the agent toolkit's check
         (semiagent.check_device) of the editor's device before anything is
@@ -18863,6 +20681,7 @@ class App(tk.Tk):
             if amr: messagebox.showerror("Cannot run","Self-heating and adaptive mesh refinement do not combine yet: "
                                          "turn one of them off."); return
             if t.get("mesh")=="tri": messagebox.showerror("Cannot run","Self-heating works on the rectangular mesh only."); return
+        sh_loc=bool(sh is not None and self.sh_local.get())
         self.sv.set(f"Solving {self.tname} ({nn:,} nodes{', prisms' if t.get('mesh')=='tri' else ''}"
                     f"{', adaptive mesh' if amr else ''}{', self-heating' if sh else ''}"
                     f"{', from equilibrium in small steps' if careful else ''})…")
@@ -18884,7 +20703,8 @@ class App(tk.Tk):
                         self._c_mesh=self._core_mesh()
                         fresh=True
                 elif sh is not None:
-                    ok,Vx,shi=selfheat_point(t,solver,models,T,graded,cons,flt,vapp,sh)
+                    if sh_loc: ok,Vx,shi=selfheat_local(t,solver,models,T,graded,cons,flt,vapp,sh,job=job)
+                    else: ok,Vx,shi=selfheat_point(t,solver,models,T,graded,cons,flt,vapp,sh)
                     self._c_sig=None                      # (the core is at T_dev now)
                     fresh=True
                 else:
@@ -18897,6 +20717,7 @@ class App(tk.Tk):
                 fresh=self._prepare(job,t,solver,models,T,graded,sig,False)
             self._c_ok=True
             s=pull()
+            if sh_loc: api_thend()                    # (pulled with the map in the models; the next run sets up afresh)
             if s is not None and shi and shi.get("T") is not None and s.get("mesh")!="tri":
                 s["Tlat"]=shi["T"]
             if s is not None:
@@ -18905,6 +20726,7 @@ class App(tk.Tk):
                 s["models"]=models
             return dict(ok=ok,Vx=Vx,s=s,fresh=fresh,retry=retry,careful=careful,dt=time.time()-job.t0,flt=flt,cons=cons,vapp=vapp,
                         its=api_stat(3),stopped=job.stop,notes=list(_DEFECT_NOTES) if t.get("defects") else [],
+                        gnotes=grains_text() if (t.get("grains") or t.get("variability")) else [],
                         amr=copy.deepcopy(t.get("amr")) if amr else None,amr_info=info,amr_on=bool(amr),sh=shi,Tamb=T)
         self._start(job,work,self._run_done)
 
@@ -18913,6 +20735,7 @@ class App(tk.Tk):
         notes=r.get("notes") or []
         if r.get("fresh"): self._def_summary(notes)
         for n in notes if r.get("fresh") else []: self._log("Defect: "+n)
+        for n in (r.get("gnotes") or []) if r.get("fresh") else []: self._log("Random: "+n)   # (0.3.4: grains, variability)
     def _run_done(self,r):
         s=r["s"]; self.sol=s; self._c_sol=s; self._defect_notes(r)
         self._sol_ctx=dict(vapp=r["vapp"],flt=r["flt"],Vx=r.get("Vx"),note=None)
@@ -19063,7 +20886,8 @@ class App(tk.Tk):
                               defects=t.get("defects") or [])
                 s["models"]=models
             return dict(R=R,A=A,s=s,fresh=fresh,retry=retry,dt=time.time()-job.t0,stopped=job.stop,
-                        cons=cons,vapp=vapp,tgt=tgt,flt=flt,notes=list(_DEFECT_NOTES) if t.get("defects") else [])
+                        cons=cons,vapp=vapp,tgt=tgt,flt=flt,notes=list(_DEFECT_NOTES) if t.get("defects") else [],
+                        gnotes=grains_text() if (t.get("grains") or t.get("variability")) else [])
         self._start(job,work,self._sweep_done)
 
     def _iv_point(self,rec):
@@ -21920,7 +23744,7 @@ class App(tk.Tk):
                            f"{dio['V1']:.3g} V, kT/q at {P.get('T') or 300.:g} K)")
                 put("Diode ideality factor n",float(n_id),"","d"); put("Saturation current density J_0",float(J0),"A/cm²","r")
                 if draw: box(aS,f"n = {n_id:.3f}\nJ₀ = {J0:.2e} A/cm²")
-            tp=tunnel_peak(V,J,cv)
+            tp=tunnel_peak(V,J,cv,floor=Fo/Aok_cm2)
             if tp is not None:
                 par.append(f"Tunnel (Esaki) peak J_p = {tp['Jp']:.3g} A/cm² at {tp['Vp']:.3g} V, valley J_v = {tp['Jv']:.3g} "
                            f"A/cm² at {tp['Vv']:.3g} V: peak-to-valley ratio {tp['PVCR']:.3g}"
@@ -22555,7 +24379,8 @@ class App(tk.Tk):
                                metal_te=self.m_te.get(),metal_tunnel=self.m_sbt.get(),
                                avalanche=self.m_ii.get(),ionisation=self.m_inc.get(),btbt=self.m_btb.get(),
                                btbt_nonlocal=self.m_btbnl.get(),trapdyn=self.m_trd.get(),fermi_dirac=self.m_fd.get(),tau0=self.tau0.get(),caxis=self.caxis.get(),
-                               selfheat=dict(on=bool(self.sh_on.get()),sinks=parse_sinks(self.sh_sinks.get(),strict=False)),
+                               selfheat=dict(on=bool(self.sh_on.get()),sinks=parse_sinks(self.sh_sinks.get(),strict=False),
+                                             local=bool(self.sh_local.get())),
                                **({"ii_nonlocal":self._iinl()} if self.m_iinl.get() else {})))
     def _open_device(self):
         if self.busy: return
@@ -23226,8 +25051,9 @@ class App(tk.Tk):
                  font=self.F["ui"]).pack(side=tk.LEFT)
         self._btn(rb_,"Why? (help)",lambda:self._help("BJT design"),bg=C["border"]).pack(side=tk.LEFT,padx=(12,2))
         tk.Label(r4,text="Show",**pn,fg=C["sub"],font=self.F["ui"]).pack(side=tk.LEFT)
-        self._cmp_sce_rb=[]; self._cmp_bjt_rb=[]; self._cmp_halo_rb=[]
+        self._cmp_sce_rb=[]; self._cmp_bjt_rb=[]; self._cmp_halo_rb=[]; self._cmp_mc_rb=[]
         for v,lab in (("maps","Maps"),("curves","Curves (I-V / I(t))"),("rolloff","V_th and DIBL vs L"),
+                      ("spread","Spread over seeds"),
                       ("depletion","Depletion & potential"),
                       ("barrier","Barrier along the channel"),("transfer","Transfer curves"),
                       ("bjt_char","Characteristics"),("bjt_maps","Inside the devices")):
@@ -23238,6 +25064,7 @@ class App(tk.Tk):
             if v in ("depletion","barrier","transfer"): self._cmp_sce_rb.append(rb)
             if v in ("bjt_char","bjt_maps"): self._cmp_bjt_rb.append(rb)
             if v=="rolloff": self._cmp_halo_rb.append(rb)
+            if v=="spread": self._cmp_mc_rb.append(rb)
         cb=ttk.Combobox(r4,textvariable=self.cmp_qty,values=[q[1] for q in CMP_QTY],state="readonly",width=30,
                         font=self.F["ui"]); cb.pack(side=tk.LEFT,padx=(8,2)); self._cmp_qty_cb=cb
         cb.bind("<<ComboboxSelected>>",lambda e:self._cmp_draw())
@@ -23550,6 +25377,11 @@ class App(tk.Tk):
                 if halo: rb.pack(side=tk.LEFT,padx=3,before=self._cmp_qty_cb)
                 else: rb.pack_forget()
             if not halo and self.cmp_view.get()=="rolloff": self.cmp_view.set("curves")
+            mc=self._cmp_is_mc()
+            for rb in self._cmp_mc_rb:
+                if mc: rb.pack(side=tk.LEFT,padx=3,before=self._cmp_qty_cb)
+                else: rb.pack_forget()
+            if not mc and self.cmp_view.get()=="spread": self.cmp_view.set("curves")
             for rb in self._cmp_sce_rb:
                 if sce: rb.pack(side=tk.LEFT,padx=3,before=self._cmp_qty_cb)
                 else: rb.pack_forget()
@@ -23869,6 +25701,11 @@ class App(tk.Tk):
         if self._cmp_is_halo() and self.cmp_view.get()=="rolloff":
             self._halo_draw_into(self._cmp_fig,halo_rolloff(self._cmp,self._cmp_data))
             self._cmp_cv.draw_idle(); return
+        if self._cmp_is_mc() and self.cmp_view.get()=="spread":
+            st=mc_stats([d.get("metrics") for d in self._cmp_data.values()])
+            self._mc_draw_into(self._cmp_fig,st,self._cmp.get("title",""))
+            if st: self._cmp_msg(" · ".join(mc_text(st)[:4]))
+            self._cmp_cv.draw_idle(); return
         if self._cmp_is_sce() and self.cmp_view.get() in ("depletion","barrier","transfer"):
             self._sce_draw_into(self._cmp_fig,getattr(self,"_cmp_sce",{}),self.cmp_view.get(),self.cmp_sce_vd.get(),
                                 keyof=lambda a,L:sce_cmp_key(self._cmp,a,L),sel=self._cmp_sel,title=self._cmp["title"])
@@ -24162,8 +25999,8 @@ class App(tk.Tk):
                                                         "fermi_dirac") else
                                          True if k in ("metal_te","metal_tunnel","ionisation") else v.get()))
         self.tau0.set(str(so.get("tau0","") or ""))
-        _sh=selfheat_settings(so); self.sh_on.set(_sh["on"])
-        self.sh_sinks.set(", ".join(f"{k}={v:g}" for k,v in _sh["sinks"].items()))
+        _sh=selfheat_settings(so); self.sh_on.set(_sh["on"]); self.sh_local.set(_sh["local"])
+        self.sh_sinks.set(", ".join(f"{k}={sink_fmt(v)}" for k,v in _sh["sinks"].items()))
         self.caxis.set(caxis_of(so))
         _nl=ii_nonlocal(dict(ii_nonlocal=so.get("ii_nonlocal")))
         self.m_iinl.set(_nl["on"]); self.iinl_n.set(f"{_nl['lam_n']:g}"); self.iinl_p.set(f"{_nl['lam_p']:g}")

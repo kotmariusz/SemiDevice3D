@@ -1,6 +1,6 @@
 # 10. Memory cells and tunnel devices
 
-[Theory guide](README.md) · previous: [9. Process, strain and hot carriers](09-process-strain-hot-carriers.md) · next: [11. Extracting numbers](11-extracting-numbers.md)
+[Theory guide](README.md) · previous: [9. Process, strain, hot carriers and variability](09-process-strain-hot-carriers.md) · next: [11. Extracting numbers](11-extracting-numbers.md)
 
 The 0.3.2 devices whose operation is tunnelling: flash cells, which store
 charge by tunnelling it through an oxide, and tunnel diodes and tunnel

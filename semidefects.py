@@ -15,7 +15,17 @@ parameters editable) placed in a shape:
 * extended defects: dislocations (deep levels along a line), stacking faults
   and grain boundaries (deep levels on a plane), micropipes (a hollow core);
 * interfaces: interface-trap distributions D_it at semiconductor/insulator
-  interfaces (and under face gates) and fixed oxide charge.
+  interfaces (and under face gates) and fixed oxide charge;
+* process defects (0.3.4): a doping spike or pipe (a cone or cylinder of
+  another doping: an epitaxial spike of the substrate into the epilayer, an
+  emitter's dopant down a dislocation), seams where two growth fronts meet,
+  keyhole voids of a trench fill.
+
+Also (0.3.4) grains and variability: a polycrystalline film as Voronoi
+grains from a seed - a metal's grains each with their own work function, a
+semiconductor's grain boundaries sheets of gap states - and the random
+pieces of statistical variability: discrete random dopants, rough edges and
+rough thicknesses, each reproducible from a seed.
 
 The library values are representative literature values; capture cross
 sections of deep levels are uncertain by up to ~10x (more for Pt), so every
@@ -60,10 +70,12 @@ L = Level
 #   interface  D_it (cm^-2 eV^-1) and fixed charge (cm^-2) at
 #              semiconductor/insulator interfaces inside the shape
 #   charge     fixed charge, cm^-3, in the shape
+#   doped      (0.3.4) the semiconductor in the shape takes the doping
+#              `density` (cm^-3) of type `dtype` - a spike or a pipe
 LIB = {}
 def _p(name, cat, geom, desc, **kw):
     d = dict(cat=cat, geom=geom, desc=desc, levels=[], material=None, density=0., dit=0., dit_sigma=1e-15,
-             pin=False, metal="", charge=0., shape="sphere", size=(50., 50., 50.), axis="y", host="")
+             pin=False, metal="", charge=0., shape="sphere", size=(50., 50., 50.), axis="y", host="", dtype="")
     d.update(kw); LIB[name] = d
 
 # ---- voids and inclusions
@@ -196,6 +208,35 @@ _p("Grain boundary (poly-Si)", "Extended defects", "plane",
    "potential barrier in each grain boundary, plus recombination.",
    dit=5e12, dit_sigma=1e-15, shape="slab", size=(2., 0., 0.), axis="x", host="Si")
 
+# ---- process defects (0.3.4)
+_p("Epitaxial spike (n+ substrate into the epi)", "Process defects", "doped",
+   "A spike of the substrate's doping into the epilayer above it (a growth defect or a particle on the substrate "
+   "before epitaxy, out-diffusion along it): a cone of n+ (1e19 cm⁻³) whose tip thins the drift layer and "
+   "crowds the field - the avalanche breakdown comes early at the tip. Base diameter, height and tip diameter; "
+   "the axis points from the base to the tip (a negative height points the other way).",
+   density=1e19, dtype="n", shape="cone", size=(2000., -3000., 100.), axis="y")
+_p("Doping spike (p+)", "Process defects", "doped",
+   "A p+ spike (1e19 cm⁻³) - a deep spot of a p+ diffusion, an alloy spike under a contact: the junction bends "
+   "around its tip, the field crowds there.",
+   density=1e19, dtype="p", shape="cone", size=(500., 1000., 50.), axis="y")
+_p("Diffusion pipe (emitter dopant down a dislocation)", "Process defects", "doped",
+   "The emitter's dopant diffused fast down a dislocation through the base of a bipolar transistor: a thin n+ "
+   "pipe (1e19 cm⁻³) from the emitter towards the collector - the classic emitter-collector pipe. A pipe through "
+   "the whole base shorts emitter and collector; one that stops short leaks by punch-through at a low V_CE. "
+   "Cylinder axis = the pipe; length 0 = through the whole device.",
+   density=1e19, dtype="n", shape="cylinder", size=(40., 300., 0.), axis="y")
+_p("Seam (merged growth fronts)", "Process defects", "plane",
+   "Where two growth fronts meet - the centre of a trench refilled by epitaxy (superjunction pillars), of a "
+   "poly or oxide trench fill: a sheet of gap states (D_it 1e12 cm⁻²eV⁻¹ across the gap, σ 1e-15 cm²) that "
+   "generates leakage where it crosses a depletion region and recombines elsewhere. Slab normal = axis; widths "
+   "0 = across the whole device.",
+   dit=1e12, dit_sigma=1e-15, shape="slab", size=(2., 0., 0.), axis="x")
+_p("Keyhole void (trench fill)", "Process defects", "inclusion",
+   "An elongated void left at the centre of a trench fill when its top closes first (a keyhole): an empty cavity "
+   "(ε = 1) with surface states (D_it 1e12 cm⁻²eV⁻¹) - in an oxide fill it is a weak spot of the field, in a "
+   "semiconductor fill it blocks the current and generates at its surface.",
+   material="Void", dit=1e12, shape="ellipsoid", size=(60., 600., 60.), axis="y")
+
 # ---- SiC, GaN, GaAs
 _p("Z1/2 (4H-SiC, carbon vacancy)", "SiC · GaN · GaAs", "uniform",
    "The lifetime killer of n-type 4H-SiC: acceptor-like Ec − 0.65 eV, σn 2e-14, σp 1e-14 cm²; "
@@ -221,13 +262,16 @@ CATEGORIES = []
 for _n, _d in LIB.items():
     if _d["cat"] not in CATEGORIES: CATEGORIES.append(_d["cat"])
 
-SHAPES = ["sphere", "box", "cylinder", "slab", "everywhere"]
+SHAPES = ["sphere", "box", "cylinder", "slab", "cone", "ellipsoid", "everywhere"]
 SIZE_LABELS = {"sphere": ("diameter", "", ""), "box": ("dx", "dy", "dz"),
                "cylinder": ("diameter", "length (0 = all)", ""),
                "slab": ("thickness", "width 1 (0 = all)", "width 2 (0 = all)"),
+               "cone": ("base diameter", "height (− : tip to −axis)", "tip diameter"),
+               "ellipsoid": ("dx", "dy", "dz"),
                "everywhere": ("", "", "")}
 DENSITY_UNIT = {"inclusion": "", "volume": "cm⁻³", "uniform": "cm⁻³", "fluence": "n_eq/cm² (fluence)",
-                "line": "cm⁻¹ (per length)", "plane": "cm⁻² (per area)", "interface": "", "charge": ""}
+                "line": "cm⁻¹ (per length)", "plane": "cm⁻² (per area)", "interface": "", "charge": "",
+                "doped": "cm⁻³ (doping)"}
 
 
 def preset_unit(kind):
@@ -240,7 +284,11 @@ class Defect:
     sphere a = diameter; box a, b, c = dx, dy, dz; cylinder a = diameter,
     b = length along `axis` (0: the whole domain); slab a = thickness along
     the normal `axis`, b, c = widths along the other two axes in xyz order
-    (0: whole domain); everywhere: the whole host material.
+    (0: whole domain); cone (0.3.4) a = base diameter, b = height along
+    `axis` from the base centre (x, y, z) to the tip (negative: towards
+    -axis), c = tip diameter (a truncated cone; 0 = sharp); ellipsoid
+    (0.3.4) a, b, c = its diameters along x, y, z; everywhere: the whole host
+    material.
     density: per the preset's unit; dit: cm^-2 eV^-1 on an inclusion's surface
     or at interfaces; charge: q/cm^2 (interface) or q/cm^3 (charge);
     metal: a metal particle's metal; level: (type, ref, E, sn, sp) override
@@ -297,9 +345,13 @@ class Defect:
             return np.zeros(3), Lv.copy()
         if self.shape == "sphere":
             r = 0.5 * self.a; return c - r, c + r
-        if self.shape == "box":
+        if self.shape in ("box", "ellipsoid"):
             h = 0.5 * np.array([self.a, self.b, self.c]); return c - h, c + h
         ax = AXES.index(self.axis)
+        if self.shape == "cone":
+            r = 0.5 * max(self.a, self.c); lo, hi = c - r, c + r
+            lo[ax] = min(c[ax], c[ax] + self.b); hi[ax] = max(c[ax], c[ax] + self.b)
+            return lo, hi
         if self.shape == "cylinder":
             r = 0.5 * self.a; lo, hi = c - r, c + r
             if self.b > 0: lo[ax] = c[ax] - 0.5 * self.b; hi[ax] = c[ax] + 0.5 * self.b
@@ -345,6 +397,17 @@ class Defect:
             h = 0.5 * np.array([self.a, self.b, self.c]) + grow
             e = 1e-9 * max(float(np.max(h)), 1.)
             return np.all((P >= c - h - e) & (P < c + h - e), axis=1)
+        if self.shape == "ellipsoid":
+            h = np.maximum(0.5 * np.array([self.a, self.b, self.c]) + grow, 1e-9)
+            return np.sum(((P - c) / h) ** 2, axis=1) <= 1. + 1e-12
+        if self.shape == "cone":
+            ax = AXES.index(self.axis); o = [q for q in range(3) if q != ax]
+            hgt = self.b if abs(self.b) > 1e-9 else 1e-9
+            t = (P[:, ax] - c[ax]) / hgt                           # 0 at the base, 1 at the tip
+            r = np.hypot(P[:, o[0]] - c[o[0]], P[:, o[1]] - c[o[1]])
+            R = 0.5 * self.a * (1. - t) + 0.5 * self.c * t + grow
+            ga = grow / abs(hgt)
+            return (t >= -ga - 1e-12) & (t <= 1. + ga + 1e-12) & (r <= R * (1 + 1e-12))
         if self.shape == "cylinder":
             return self.distance(P, L) <= 0.5 * self.a + grow
         return self.distance(P, L) <= 0.5 * self.a + grow
@@ -354,6 +417,10 @@ class Defect:
         lo, hi = self.extent(L)
         if self.shape == "sphere": return math.pi / 6. * self.a ** 3
         if self.shape == "box": return self.a * self.b * self.c
+        if self.shape == "ellipsoid": return math.pi / 6. * self.a * self.b * self.c
+        if self.shape == "cone":
+            R, r = 0.5 * self.a, 0.5 * self.c
+            return math.pi / 3. * abs(self.b) * (R * R + R * r + r * r)
         if self.shape == "everywhere": return float(np.prod(hi - lo))
         ax = AXES.index(self.axis)
         if self.shape == "cylinder":
@@ -373,7 +440,9 @@ class Defect:
         g = self.preset()["geom"]
         s = {"sphere": f"⌀{self.a:g}", "box": f"{self.a:g}×{self.b:g}×{self.c:g}",
              "cylinder": f"⌀{self.a:g} ∥{self.axis}" + (f" L{self.b:g}" if self.b > 0 else ""),
-             "slab": f"t{self.a:g} ⊥{self.axis}", "everywhere": "everywhere"}[self.shape]
+             "slab": f"t{self.a:g} ⊥{self.axis}", "everywhere": "everywhere",
+             "cone": f"cone ⌀{self.a:g} h{self.b:+g} ∥{self.axis}" + (f" tip ⌀{self.c:g}" if self.c > 0 else ""),
+             "ellipsoid": f"ellipsoid {self.a:g}×{self.b:g}×{self.c:g}"}[self.shape]
         return s
 
     def strength_text(self):
@@ -389,7 +458,12 @@ class Defect:
             if self.charge: t.append(f"Q {self.charge:+.2g}")
             return ", ".join(t) or "-"
         if g == "charge": return f"{self.charge:+.2g} q/cm³"
+        if g == "doped": return f"{self.dtype()}+ {self.density:.2g} cm⁻³" if self.density >= 1e18 else f"{self.dtype()} {self.density:.2g} cm⁻³"
         return ""
+
+    def dtype(self):
+        """The doping type of a 'doped' defect: 'n' or 'p'."""
+        return self.preset().get("dtype") or "n"
 
 
 def scatter(proto, n, box, seed=1, spread=0.0, group=None):
@@ -530,6 +604,7 @@ class DefectData:
     fixed charge (nodes, q/m^3), and notes."""
     def __init__(self):
         self.mat = {}; self.traps = []; self.qn = []; self.qv = []; self.notes = []
+        self.dop = {}                          # 0.3.4: {node: (Nd, Na) in m^-3} of doped (spike) defects
         self._agg = {}                         # (who, message) -> [count, values], per group
     def note(self, d, msg, val=None):
         """A note about defect d; the members of a scattered group are counted
@@ -610,6 +685,16 @@ def inclusion_geometry(d, L):
         P = np.stack([X.ravel(), Y.ravel(), Z.ravel()], 1)
         return float(d.contains(P, L).mean() * np.prod(hc - lc))
     r = 0.5 * d.a
+    if d.shape in ("ellipsoid", "cone"):
+        V0 = d.measure(L)
+        if d.shape == "ellipsoid":                    # Knud Thomsen's approximation (within ~1 %)
+            a_, b_, c_ = 0.5 * d.a, 0.5 * d.b, 0.5 * d.c; pp = 1.6075
+            A0 = 4. * math.pi * (((a_ * b_) ** pp + (a_ * c_) ** pp + (b_ * c_) ** pp) / 3.) ** (1. / pp)
+        else:
+            R_, r_ = 0.5 * d.a, 0.5 * d.c; h_ = abs(d.b)
+            A0 = math.pi * (R_ + r_) * math.hypot(R_ - r_, h_) + math.pi * (R_ * R_ + r_ * r_)
+        if np.all(lo > tol) and np.all(hi < Lv - tol): return V0, A0
+        Vc = vol_sampled(); return Vc, A0 * (Vc / V0 if V0 > 0 else 0.)
     if d.shape == "sphere":
         V0, A0 = math.pi / 6. * d.a ** 3, math.pi * d.a ** 2
         if np.all(lo > tol) and np.all(hi < Lv - tol): return V0, A0
@@ -754,6 +839,23 @@ def apply(defects, view, L, semis, insulators, eg_of, barrier_of=None, gate_face
             if g == "charge": out.add_charge(ins, dens); continue
             for lv in d.levels():
                 out.add_level(lv, ins, lv.w * dens)
+        elif g == "doped":
+            idx = view.box_nodes(lo, hi)
+            if not len(idx): out.note(d, "outside the device"); continue
+            P = view.positions(idx)
+            ins = idx[d.contains(P, L) & host_ok(mat[idx]) & issemi[idx]]
+            if not len(ins):                       # thinner than the mesh: the nearest row of host nodes
+                hl = 0.75 * float(np.max(view.spacing(idx)))
+                idx3 = view.box_nodes(lo - hl, hi + hl); P3 = view.positions(idx3)
+                ins = idx3[d.contains(P3, L, grow=hl) & host_ok(mat[idx3]) & issemi[idx3]]
+                if len(ins): out.note(d, "thinner than the mesh cells there - its doping is spread over the "
+                                         "nearest nodes (refine the mesh to resolve its shape)")
+            if not len(ins): out.note(d, "no host node in it"); continue
+            Vs = d.measure(L) * 1e-27; Vin = float(view.volumes(ins).sum())
+            if Vs > 0 and not 0.5 <= Vin / Vs <= 2.:
+                out.note(d, "meshed with {} % of its volume - refine the mesh near it", 100. * Vin / Vs)
+            Nv = d.density * 1e6
+            for k in ins: out.dop[int(k)] = (Nv, 0.) if d.dtype() == "n" else (0., Nv)
         elif g in ("line", "plane"):
             # the nodes on the line/plane: those within its radius/half-thickness,
             # or (coarse mesh) the nearest row of host nodes - the number of
@@ -847,7 +949,7 @@ def refine_planes(defects, L):
     out = [set(), set(), set()]; n = 0
     for d in defects:
         g = d.preset()["geom"]
-        if g not in ("inclusion", "line", "plane") or d.shape == "everywhere": continue
+        if g not in ("inclusion", "line", "plane", "doped") or d.shape == "everywhere": continue
         n += 1
         if n > REFINE_MAX: break
         lo, hi = d.extent(L)
@@ -855,3 +957,296 @@ def refine_planes(defects, L):
             for v in (lo[q], hi[q], 0.5 * (lo[q] + hi[q])):
                 if 0. < v < L[q]: out[q].add(round(float(v), 6))
     return [sorted(s) for s in out]
+
+
+# --------------------------------------------------------------- grains (0.3.4)
+# A polycrystalline film as Voronoi grains around seed points of a Poisson
+# process, reproducible from a seed.  A metal's grains each have the work
+# function of their orientation, so a gate or a contact is a patchwork of
+# work functions (Dadgour et al. 2010; for Schottky contacts the barrier
+# patches of Werner & Guttler 1991 and Tung 1992); the boundaries of a
+# polycrystalline semiconductor's grains are sheets of gap states that trap
+# carriers and raise a potential barrier at every boundary (Seto 1975).
+
+# grain orientations of metal-gate films: (work function eV, probability)
+WF_SETS = {
+    "TiN": ((4.6, 0.6), (4.4, 0.4)),
+    "TaN": ((4.0, 0.5), (4.15, 0.3), (4.8, 0.2)),
+    "MoN": ((5.0, 0.6), (4.4, 0.4)),
+}
+WF_SETS_SRC = "Dadgour, Endo, De and Banerjee, IEEE Trans. Electron Devices 57, 2504 (2010)"
+
+
+def wf_set_text(name):
+    vals = WF_SETS.get(name) or ()
+    return ", ".join(f"{w:g} eV ({100 * p:.0f} %)" for w, p in vals)
+
+
+class Grains:
+    """One polycrystalline film.
+
+    kind 'metal': the grains of a contact's metal (target = the contact's
+    label), each with its own work function - from `wf`, a list of (work
+    function eV, probability) for the grain orientations (or the name of a
+    set in WF_SETS), or with sigma > 0 a Gaussian spread (eV) around the
+    contact's own work function (the barrier patches of a Schottky contact).
+    kind 'semi': the grains of a semiconductor region (target = the region's
+    label); their boundaries are sheets of gap states: D_it `dit`
+    (cm^-2 eV^-1, amphoteric across the gap, capture cross section
+    dit_sigma cm^2) and/or `nt` (cm^-2) of an acceptor and a donor level at
+    midgap (they trap electrons in n-type and holes in p-type grains; `level`
+    = (type, ref, E, sn, sp) instead: one level of your own).
+    size: the mean grain diameter (nm); columnar: the axis the grains run
+    along ('' = equiaxed in every resolved direction); seed."""
+    KINDS = ("metal", "semi")
+    FIELDS = ("kind", "target", "size", "seed", "columnar", "wf", "sigma", "dit", "dit_sigma", "nt", "level", "label")
+
+    def __init__(self, kind="metal", target="", size=10., seed=1, columnar="", wf=None, sigma=0.,
+                 dit=0., dit_sigma=1e-15, nt=0., level=None, label=""):
+        self.kind = kind if kind in self.KINDS else "metal"
+        self.target = str(target or "")
+        self.size = float(size if size is not None else 10.)
+        self.seed = int(seed if seed is not None else 1)
+        self.columnar = columnar if columnar in ("", "x", "y", "z") else ""
+        if isinstance(wf, str): wf = WF_SETS.get(wf, ())
+        self.wf = [(float(a), float(b)) for a, b in (wf or ())]
+        self.sigma = float(sigma or 0.)
+        self.dit = float(dit or 0.); self.dit_sigma = float(dit_sigma or 1e-15)
+        self.nt = float(nt or 0.)
+        self.level = list(level) if level else None
+        self.label = label or (f"grains of {self.target}" if self.target else "grains")
+
+    def to_dict(self):
+        return dict(kind=self.kind, target=self.target, size=self.size, seed=self.seed, columnar=self.columnar,
+                    wf=[list(x) for x in self.wf], sigma=self.sigma, dit=self.dit, dit_sigma=self.dit_sigma,
+                    nt=self.nt, level=self.level, label=self.label)
+
+    @classmethod
+    def from_dict(cls, d):
+        if isinstance(d, Grains): return cls.from_dict(d.to_dict())
+        return cls(**{k: d.get(k) for k in cls.FIELDS if k in d})
+
+    def problems(self):
+        out = []
+        if not self.size > 0: out.append("the grain size must be > 0 nm")
+        if not self.target: out.append("name the " + ("contact" if self.kind == "metal" else "region") + " the grains are in")
+        if self.kind == "metal":
+            if not self.wf and not self.sigma > 0:
+                out.append("give the grains' work functions (orientations and probabilities) or a spread σ")
+            if self.wf and not sum(p for _, p in self.wf) > 0: out.append("the probabilities add up to 0")
+            if any(p < 0 for _, p in self.wf): out.append("a probability is negative")
+            if self.sigma < 0: out.append("σ must be >= 0")
+        else:
+            if not (self.dit > 0 or self.nt > 0): out.append("give the grain boundaries' D_it or trap density")
+            if self.dit < 0 or self.nt < 0: out.append("D_it and the trap density must be >= 0")
+        return out
+
+    def describe(self):
+        if self.kind == "metal":
+            what = (", ".join(f"{w:g} eV {100 * p / max(sum(q for _, q in self.wf), 1e-300):.0f} %" for w, p in self.wf)
+                    if self.wf else f"σ {1e3 * self.sigma:g} meV")
+        else:
+            what = ", ".join(([f"D_it {self.dit:.2g} cm⁻²eV⁻¹"] if self.dit > 0 else [])
+                             + ([f"N_t {self.nt:.2g} cm⁻²"] if self.nt > 0 else []))
+        return f"{self.target}: grains {self.size:g} nm{' ∥' + self.columnar if self.columnar else ''}, {what}, seed {self.seed}"
+
+    def levels(self, Eg):
+        """The grain boundaries' gap states: [(Level, sheet density cm^-2)]."""
+        out = []
+        if self.dit > 0:
+            out += dit_levels(self.dit, self.dit_sigma, Eg)
+        if self.nt > 0:
+            if self.level:
+                t, r, E, sn, sp = self.level
+                out.append((Level(t, r, E, sn, sp), self.nt))
+            else:
+                out.append((Level("A", "Ei", 0.0, self.dit_sigma, self.dit_sigma), self.nt))
+                out.append((Level("D", "Ei", 0.0, self.dit_sigma, self.dit_sigma), self.nt))
+        return out
+
+
+def grain_dims(lo, hi, size, columnar="", flat=()):
+    """The axes the grains are cut along: every axis the film resolves (wider
+    than a tenth of a grain, not one of `flat`), not the columnar axis."""
+    out = []
+    for q in range(3):
+        if AXES[q] == columnar or q in flat: continue
+        if hi[q] - lo[q] > 0.1 * size: out.append(q)
+    return out
+
+
+def grain_seeds(lo, hi, size, dims, rng):
+    """Seed points (n, 3) (nm) of Voronoi grains of mean diameter `size` over
+    the box (lo, hi) in the axes `dims`: a Poisson process over the box grown
+    by one grain on every side (no edge effects), at least one point.  The
+    density makes the mean grain the size of a d-ball of that diameter."""
+    lo = np.asarray(lo, float); hi = np.asarray(hi, float); dims = list(dims)
+    mid = 0.5 * (lo + hi)
+    if not dims: return mid[None, :].copy()
+    g0 = lo.copy(); g1 = hi.copy()
+    for q in dims: g0[q] -= size; g1[q] += size
+    meas = float(np.prod([g1[q] - g0[q] for q in dims]))
+    lam = {1: 1. / size, 2: 4. / (math.pi * size ** 2), 3: 6. / (math.pi * size ** 3)}[len(dims)]
+    n = int(min(max(1, rng.poisson(lam * meas)), 2000000))
+    P = np.tile(mid, (n, 1))
+    for q in dims: P[:, q] = g0[q] + rng.random(n) * (g1[q] - g0[q])
+    return P
+
+
+def _nearest_brute(p, s):
+    out = np.empty(len(p), np.int64)
+    step = max(1, int(4e6 // max(len(s), 1)))
+    for a in range(0, len(p), step):
+        d2 = ((p[a:a + step, None, :] - s[None, :, :]) ** 2).sum(-1)
+        out[a:a + step] = np.argmin(d2, 1)
+    return out
+
+
+def nearest_seed(P, S, dims, size):
+    """Index of the nearest seed (distance in the axes dims) of every point P
+    (n, 3): the Voronoi grain each point is in.  Tiles of four grains, each
+    against the seeds within two grains of it (exact: a point whose nearest
+    seed lies farther is searched against all)."""
+    n = len(P); dims = list(dims)
+    if len(S) <= 1 or not dims or n == 0: return np.zeros(n, np.int64)
+    p = np.ascontiguousarray(np.asarray(P, float)[:, dims]); s = np.ascontiguousarray(np.asarray(S, float)[:, dims])
+    if len(s) * n <= 2e7: return _nearest_brute(p, s)
+    out = np.zeros(n, np.int64)
+    T = 4. * size; m = 2. * size
+    lo = p.min(0); hi = p.max(0)
+    nb = np.maximum(1, np.ceil((hi - lo) / T + 1e-9).astype(np.int64))
+    key = np.minimum(((p - lo) / T).astype(np.int64), nb - 1)
+    flat = np.ravel_multi_index(tuple(key.T), tuple(nb))
+    order = np.argsort(flat, kind="stable"); fs = flat[order]
+    bounds = np.searchsorted(fs, np.arange(int(np.prod(nb)) + 1))
+    for b in np.unique(fs):
+        idx = order[bounds[b]:bounds[b + 1]]
+        kb = np.array(np.unravel_index(int(b), tuple(nb)), float)
+        t0 = lo + kb * T - m; t1 = lo + (kb + 1) * T + m
+        cand = np.nonzero(np.all((s >= t0) & (s <= t1), axis=1))[0]
+        bad = np.ones(len(idx), bool)
+        if len(cand):
+            j = _nearest_brute(p[idx], s[cand])
+            best = ((p[idx] - s[cand[j]]) ** 2).sum(-1)
+            out[idx] = cand[j]; bad = best > m * m
+        if bad.any(): out[idx[bad]] = _nearest_brute(p[idx[bad]], s)
+    return out
+
+
+def grain_map(g, P, lo, hi, flat=()):
+    """(grain index of every point P (n, 3, nm), the seeds, the axes) of the
+    film g over the box (lo, hi) (nm)."""
+    rng = np.random.default_rng(int(g.seed) & 0xFFFFFFFF)
+    dims = grain_dims(lo, hi, g.size, g.columnar, flat)
+    S = grain_seeds(lo, hi, g.size, dims, rng)
+    return nearest_seed(P, S, dims, g.size), S, dims
+
+
+def grain_work_functions(g, n, pm0, rng=None):
+    """The work function (eV) of each of n grains of the metal film g: drawn
+    from its orientations' probabilities, or Gaussian around pm0 (eV)."""
+    rng = rng if rng is not None else np.random.default_rng((int(g.seed) * 7919 + 17) & 0xFFFFFFFF)
+    if g.wf:
+        w = np.array([a for a, _ in g.wf], float); pr = np.array([max(b, 0.) for _, b in g.wf], float)
+        pr = pr / pr.sum()
+        return w[rng.choice(len(w), size=n, p=pr)]
+    return pm0 + g.sigma * rng.standard_normal(n)
+
+
+def gb_area(view, nodes, gid, S, dims):
+    """The grain-boundary area (m^2) at each of `nodes` (half of every mesh
+    face it shares with a node of another grain, the face area projected on
+    the boundary's normal: the faces of a staircase add up to the boundary's
+    true area).  gid: the grain of each of `nodes`."""
+    nodes = np.asarray(nodes, np.int64)
+    area = np.zeros(len(nodes))
+    if not len(nodes) or len(S) < 2 or not dims: return area
+    pos_of = np.full(view.N, -1, np.int64); pos_of[nodes] = np.arange(len(nodes))
+    k, kb, A = view.edges(nodes)
+    ik = pos_of[k]; ib = pos_of[kb]
+    sel = (ib >= 0) & (k < kb)
+    ik, ib, A = ik[sel], ib[sel], A[sel]
+    ga, gb = gid[ik], gid[ib]
+    cut = ga != gb
+    if not cut.any(): return area
+    ik, ib, A, ga, gb = ik[cut], ib[cut], A[cut], ga[cut], gb[cut]
+    nrm = np.zeros((len(ga), 3)); nrm[:, dims] = (S[gb] - S[ga])[:, dims]
+    nrm /= np.maximum(np.linalg.norm(nrm, axis=1), 1e-30)[:, None]
+    P = view.positions(nodes)
+    e = P[ib] - P[ik]; e /= np.maximum(np.linalg.norm(e, axis=1), 1e-30)[:, None]
+    w = 0.5 * A * np.abs(np.sum(nrm * e, axis=1))
+    np.add.at(area, ik, w); np.add.at(area, ib, w)
+    return area
+
+
+# --------------------------------------------------------------- variability (0.3.4)
+# The random pieces of statistical variability, each from a seed: discrete
+# random dopants (the number of dopants in every control volume drawn from
+# Poisson statistics, the charge of each kept as its long-range part - a
+# cloud of about half the mean dopant spacing, Sano et al. 2002), and rough
+# edges and thicknesses (Gaussian-correlated profiles of a given rms and
+# correlation length, Asenov et al. 2002/2003).
+
+def rough_profile(x, rms, corr, rng):
+    """A random profile (nm) at the points x (nm): zero mean, standard
+    deviation rms, Gaussian autocorrelation exp(-d^2/corr^2) - made by
+    smoothing white noise on a fine uniform grid with a Gaussian kernel and
+    interpolating.  corr <= 0: one random offset for the whole profile."""
+    x = np.asarray(x, float)
+    if not rms > 0: return np.zeros(len(x))
+    if not corr > 0 or len(x) < 2 or (x.max() - x.min()) < 1e-9:
+        return np.full(len(x), rms * rng.standard_normal())
+    h = min(corr / 4., max((x.max() - x.min()) / 64., 1e-3))
+    pad = 3. * corr
+    g = np.arange(x.min() - pad, x.max() + pad + h, h)
+    w = rng.standard_normal(len(g))
+    # kernel exp(-2 u^2/corr^2) gives the autocorrelation exp(-d^2/corr^2)
+    u = np.arange(-int(np.ceil(2. * corr / h)), int(np.ceil(2. * corr / h)) + 1) * h
+    k = np.exp(-2. * u * u / (corr * corr))
+    f = np.convolve(w, k, mode="same")
+    f *= rms / max(float(np.sqrt(np.sum(k * k))), 1e-300)
+    return np.interp(x, g, f)
+
+
+def rough_field(x, z, rms, corr, rng):
+    """A random 2-D field (nm) on the points (x, z) (nm arrays of one shape),
+    as rough_profile but in two dimensions (a rough interface's height)."""
+    x = np.asarray(x, float); z = np.asarray(z, float)
+    if not rms > 0: return np.zeros(x.shape)
+    if not corr > 0: return np.full(x.shape, rms * rng.standard_normal())
+    h = corr / 4.; pad = 3. * corr
+    gx = np.arange(x.min() - pad, x.max() + pad + h, h); gz = np.arange(z.min() - pad, z.max() + pad + h, h)
+    if len(gx) * len(gz) > 4e6:
+        h = max(h, np.sqrt((x.max() - x.min() + 2 * pad) * (z.max() - z.min() + 2 * pad) / 4e6))
+        gx = np.arange(x.min() - pad, x.max() + pad + h, h); gz = np.arange(z.min() - pad, z.max() + pad + h, h)
+    w = rng.standard_normal((len(gx), len(gz)))
+    u = np.arange(-int(np.ceil(2. * corr / h)), int(np.ceil(2. * corr / h)) + 1) * h
+    k = np.exp(-2. * u * u / (corr * corr))
+    f = np.apply_along_axis(lambda r: np.convolve(r, k, mode="same"), 0, w)
+    f = np.apply_along_axis(lambda r: np.convolve(r, k, mode="same"), 1, f)
+    f *= rms / max(float(np.sum(k * k)), 1e-300)
+    # bilinear interpolation
+    ix = np.clip(np.searchsorted(gx, x.ravel()) - 1, 0, len(gx) - 2); iz = np.clip(np.searchsorted(gz, z.ravel()) - 1, 0, len(gz) - 2)
+    tx = (x.ravel() - gx[ix]) / h; tz = (z.ravel() - gz[iz]) / h
+    v = (f[ix, iz] * (1 - tx) * (1 - tz) + f[ix + 1, iz] * tx * (1 - tz) + f[ix, iz + 1] * (1 - tx) * tz
+         + f[ix + 1, iz + 1] * tx * tz)
+    return v.reshape(x.shape)
+
+
+def rdf_counts(N, V, rng):
+    """Discrete dopants: the number in every control volume (N m^-3, V m^3),
+    Poisson with mean N V."""
+    lam = np.maximum(np.asarray(N, float) * np.asarray(V, float), 0.)
+    return rng.poisson(np.minimum(lam, 1e15)).astype(float)
+
+
+def gauss_smooth_1d(c, sigma):
+    """(n, n) matrix K: K[i, j] = the share of a dopant in cell j that its
+    charge cloud (Gaussian, sigma nm) puts into cell i, over the cells of the
+    tensor line c (nm) - columns sum to 1, so no charge is lost."""
+    c = np.asarray(c, float); n = len(c)
+    if n < 2 or not sigma > 0: return np.eye(n)
+    f = MeshView._fv(c)
+    D = c[:, None] - c[None, :]
+    K = np.exp(-0.5 * (D / sigma) ** 2) * f[:, None]
+    return K / K.sum(0, keepdims=True)
