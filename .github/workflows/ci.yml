@@ -12,7 +12,13 @@
 # Windows from a branch without touching main:
 #     git switch -c win-port && git push origin win-port
 # A release (Windows zip with a ready-made core) from a tag:
-#     git tag v0.2.5 && git push origin v0.2.5
+#     git tag v0.4.0 && git push origin v0.4.0
+#
+# Platforms: whole releases (v0.4, v0.4.0, v0.5.0, ...) ship on Linux, macOS and
+# Windows, and all three jobs must pass for their tag.  Patches between them
+# (v0.3.4, ...) are checked on Linux/WSL only: the macOS and Windows jobs still
+# run (their results are worth reading), but a failure there does not fail the
+# run, and a patch tag makes no release (no untested Windows zip).
 name: CI
 
 on:
@@ -23,6 +29,20 @@ on:
   workflow_dispatch:
 
 jobs:
+  plan:
+    name: Platforms of this run
+    runs-on: ubuntu-latest
+    outputs:
+      full: ${{ steps.p.outputs.full }}
+    steps:
+      - id: p
+        run: |
+          if [[ "$GITHUB_REF" =~ ^refs/tags/v[0-9]+\.[0-9]+(\.0)?$ ]]; then
+            echo "full=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "full=false" >> "$GITHUB_OUTPUT"
+          fi
+
   linux:
     name: Ubuntu (install.sh with apt packages)
     runs-on: ubuntu-latest
@@ -58,6 +78,8 @@ jobs:
     name: macOS (install.sh with a venv and libomp)
     runs-on: macos-latest
     timeout-minutes: 70
+    needs: plan
+    continue-on-error: ${{ needs.plan.outputs.full != 'true' }}
     steps:
       - uses: actions/checkout@v6
       - name: Install (Python, venv, libomp, core build, self-test)
@@ -82,6 +104,8 @@ jobs:
     name: Windows (install_win.py, MinGW-w64 UCRT gcc)
     runs-on: windows-latest
     timeout-minutes: 75
+    needs: plan
+    continue-on-error: ${{ needs.plan.outputs.full != 'true' }}
     # no PYTHONUTF8 / PYTHONIOENCODING on purpose: the programs must cope with
     # the runner's own console code page
     defaults:
@@ -139,8 +163,8 @@ jobs:
 
   release:
     name: GitHub release (Windows zip)
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, windows]
+    if: startsWith(github.ref, 'refs/tags/v') && needs.plan.outputs.full == 'true'
+    needs: [plan, linux, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
