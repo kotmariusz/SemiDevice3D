@@ -1,5 +1,145 @@
 # Changelog
 
+## 0.4.0 (2026-12-22) - breakdown voltage from the avalanche gain, power ruggedness (avalanche energy, short circuit, ESD pulses), a 650 V GaN HEMT with field plates; blocking devices solved directly, avalanche in the time domain
+
+- **Analysis → Breakdown and ruggedness** (agent `bv` and `rugged`): how much
+  voltage a device blocks, and what it takes. Settings are kept with the
+  device (`transient.test`), each run can go to the Sweep page, results show
+  on the Transient tab with a verdict line; plots and CSV in the window.
+- **Breakdown voltage** without a sweep and without a resolved current. The
+  device is solved with the avalanche off - a state exists at every voltage -
+  and the *avalanche gain* of that state is computed: the pairs that one pair
+  makes on its way out, the largest eigenvalue of the generation's response
+  (the ionisation integral, in three dimensions). The breakdown is where it
+  reaches 1. Taken twice: with the potential as it stands, and with the
+  potential free to answer (*loop gain*), which includes the transistor that
+  the avalanche opens in an IGBT, a thyristor or an open base. Three abrupt
+  junctions in Si, 4H-SiC and GaN agree with the ionisation integral to
+  0.06 %; 1 s (a 1-D diode) to a few minutes (an IGBT). It names where the
+  pairs are made and the voltage from which 1 mA/cm² flows without any
+  avalanche (punch-through). Core `api3_calc_ii_gain`, `api3_calc_ii_loop`.
+- **Power ruggedness**: transients with the heat in time, a small netlist and
+  a verdict. *Avalanche energy (UIS)*: an inductor empties through the
+  blocking device; E_AS, V_AV, t_AV, T_max. *Short circuit*: the gate opens
+  onto the full supply; peak current, energy per area, withstand time. *TLP*
+  and *HBM*: ESD pulses from a 50 Ω line and from 100 pF behind 1.5 kΩ; the
+  TLP curve with V_t1, V_h, R_on and I_t2. A test fails when the hottest node
+  passes 1500 K, a contact's metal melts, the voltage collapses with the
+  current still flowing (thermal breakdown), or the current grows again after
+  a short circuit's turn-off. **Find the limit** searches the largest
+  current, the longest pulse or the highest pre-charge that a device takes.
+- Five templates, "Ruggedness": a 55 V Si power MOSFET in avalanche (25 A and
+  470 µH: 203 mJ, the IRLZ44N's data sheet gives 210; limit 33.6 A), a 1200 V
+  SiC MOSFET (the source's aluminium melts after 4.7 µs at 800 V and 15 V) and
+  a 1200 V Si IGBT in short circuit, a grounded-gate NMOS under TLP pulses
+  (V_t1 9.2 V, V_h 4.1 V, I_t2 6.8 mA/µm) and under an HBM pulse (1.6 kV).
+- **Field plate: 650 V GaN HEMT (off-state)** (template): gate and source
+  field plates over a compensated buffer, 882 V; without the plates 237 V.
+  The off-state of GaN HEMTs used to stall above ~20 V.
+- **Blocking devices are solved directly.** Where the leakage is lost
+  (10^-36 to 10^-96 carriers per cm³ in a SiC or GaN depletion layer) the
+  coupled Newton crept along with the depletion edge. Such a device now
+  takes a loop of Poisson's equation and one direct solve per continuity
+  equation, an elimination without a single subtraction (Grassmann, Taksar
+  and Heyman), which keeps every density right to its last digits. Used in a
+  wide-gap device whose currents lie below their resolution, and in any
+  blocking device where Newton fails (an IGBT or a thyristor in forward
+  blocking, an open base or emitter). The SiC JBS diode's sweep takes half a
+  minute instead of more than six, the C4D's three minutes on one core instead
+  of forty on four, the 4H-SiC PiN's six seconds. `SEMISIM_DIRECT=0` in the
+  environment turns it off.
+- A sweep that crosses the breakdown of such a device is followed back to a
+  gain of 1 and reports that voltage; the I-V tab draws the gain beside the
+  current (dash-dotted).
+- **Voltage sweeps climb the avalanche knee from below.** The gain of a few
+  states on the way out tells where the breakdown lies. The sweep steps up to
+  it, 4/5 of what is left each time, and from there a current drive takes it
+  through the knee to its next voltage: every point of the knee converges. The
+  BV that the I-V tab reports is the voltage at which the gain reaches 1, the
+  same as before within 0.1 % where the knee was traced. The 1N4148's sweep
+  takes 10 s instead of 3 minutes, the NPN's BV_CES 1½ minutes instead of 7½,
+  the planar junction with a field plate 2½ instead of 4½, the LDMOS with one
+  3½ instead of 15-30.
+- **Newton's method next to a breakdown.** Two of its shortcuts did not hold
+  where an avalanche multiplies them. Carriers that a balance of drift and
+  diffusion holds (at the edges of a depletion layer, in the tail that a p⁺
+  region's holes reach into the junction) follow the potential exponentially;
+  the linear update left them out of balance by a flux that the avalanche model
+  took for a current, up to four times the real one. And the derivatives of the
+  velocity saturation were missing from the avalanche's part of the Jacobian.
+  The knee of a 60 V power MOSFET, which converged by a factor of two per
+  iteration at 0.2 µA and not at all at 1 µA, now takes 4 iterations a point.
+- **Blocking sweeps in coarse steps**, on devices that were not made for one. The
+  ruggedness templates' power MOSFET, swept from 0 to 90 V, solves every point
+  and reads 63.7 V (0.3.4 stopped at 68 V); their IGBT to 1600 V in 50 V steps
+  1354 V (0.3.4: 7.8 V, a step of its leakage taken for the knee); the
+  grounded-gate NMOS 8.57 V and its snapback at 9.14 V; the SiC MOSFET 1816 V
+  (no end after 12 minutes in 0.3.4). Each takes 10 to 60 s.
+- **Fixed: states past the breakdown that do not exist.** Where the leakage lies
+  near the resolution of the currents, a solver took it, hardly multiplied, for
+  the solution above the breakdown: a 3 µm diode that breaks down at 51.88 V
+  showed 5e-5 A/cm² at 52.2 V, and in 3 V steps its sweep ended there. The gain
+  tells, and such a point counts as failed.
+- **Fixed: currents next to the breakdown.** The Gummel loop ended before the
+  multiplication had settled: a multiplied leakage came out up to three times
+  too small (the 1N4148 at −115 V: 6 instead of 20 fA), a current past the knee
+  up to 1 %. Newton takes such a state the rest of the way.
+- **Folds.** Where an I-V bends back at a high current (the carriers' own charge
+  or a parasitic transistor), no higher voltage has a state on that branch. The
+  sweep now follows the curve until the voltage has come back by 2 %, keeps
+  those points, ends there and says where it folds (I-V tab, Results log;
+  `semiagent.py`: `sweep.folds_back_at_V`). The BV of a knee that snaps back
+  before the current has grown a hundredfold is its trigger again (the NPN's
+  BV_CES: 34.3 V), and the trigger is found when it is the knee's first point.
+- **Field plates in a sweep.** A plate on the swept electrode's net moves
+  together with it. It used to be stepped first, and for a moment the plate and
+  the electrode stood at different voltages, which shifts the breakdown: a
+  junction on its avalanche branch fell back to the leakage. The planar junction
+  with a plate takes under a second per point below its breakdown instead of
+  four, with the same currents.
+- **Fixed: the breakdown of an open base (BV_CEO), too high since 0.2.9.** A
+  sweep with an open terminal and impact ionisation balanced that terminal
+  only to the resolution of the contact fluxes, which is as large as its
+  leakage: an open base that had already run away passed as balanced at 0 V,
+  and the sweep went on. The balance now uses the currents of the weight
+  functions and is closed to a ten-thousandth of the largest one, and the
+  step in which the current jumps is halved five times. The NPN template's
+  BV_CEO is 12.2 V (it was 21 V), in 51 s instead of 209. The breakdown row
+  of the BJT design grid changes with it: 2.6, 12.2 and 11.7 V instead of 3.5,
+  21.5 and 18.2 V, and f_T·BV_CEO 33, 67 and 74 GHz·V (the stepped collector
+  is now the best). Its bundled results are recomputed.
+- The level of a floating region (an open emitter, an IGBT's base) is
+  extrapolated in the direct solver: with little leakage it used to creep, a
+  step of kT/q or less per round.
+- **Avalanche in the time domain.** Transients with impact ionisation used to
+  stop, or to run through the breakdown (a 21 V diode reached 190 V at
+  20 V/ns). A failed time level is tried again with the trace carriers' own
+  start and then with the generation's exact derivatives; a step that would
+  need a negative density takes backward Euler; and the avalanche's growth
+  rate limits the step while the current grows from the leakage to one that
+  the circuit sees. What is left is physical: a fast edge overshoots
+  (delayed breakdown). Core `api3_tr_growth`, `api3_tr_neg`.
+- 4H-SiC at high temperature: v_sat ∝ (T/300)^−0.46 and β = 1.20
+  (T/300)^0.88 (Hatakeyama et al. 2013), a phonon factor for the avalanche
+  (ħω = 0.19 eV: breakdown voltage +5 % at 600 K). At 300 K nothing changes.
+- **Changed results.** Silicon's hole ionisation has two field ranges; with
+  the phonon factor they no longer met at 4·10⁵ V/cm away from 300 K, and the
+  coefficient jumped there. The limit now moves with the factor. Breakdown
+  voltages of a 10¹⁶ cm⁻³ junction rise by 0.3 % at 350 K, 0.8 % at 400 K and
+  2.5 % at 600 K; none at 300 K.
+- The templates that run in time say which button starts them (`⏱ Transient`,
+  F6): `▶ Run` solves their bias point.
+- A netlist or a transient source knows a thyristor's and an IGBT's terminals
+  by their role; `semiagent.py assess` judges ruggedness runs (the energy
+  against ½LI²·V_AV/(V_AV − V_DD), the temperature between two closed forms,
+  the withstand time against its class).
+- validate.py: section 52 (breakdown voltage from the gain: three
+  semiconductors, an NPN's BV_CES, BV_CEO and BV_CBO, the GaN HEMT's plates, a
+  voltage sweep through the knee and to a fold, a current drive from just below the
+  breakdown, a power MOSFET swept in 4 V steps; 18 checks) and section 53
+  (ruggedness: E_AS, a half-space's temperature, delayed breakdown, an HBM
+  discharge into a diode, the TLP load line; 9 checks).
+
 ## 0.3.4 (2026-12-21) - the heat in time (electro-thermal transient, layers below a heat sink, Z_th); grains, process defects and statistical variability with a Monte-Carlo over seeds; runs that repeat bit for bit
 
 - Runs that continue from the previous solution: one that fails is

@@ -3,10 +3,10 @@
 short report (check_release_output.txt) to paste back - only the summary
 lines, every failure and the key numbers, not the whole logs.
 
-    python tests/check_release.py              # standard, about 50-60 minutes
+    python tests/check_release.py              # standard, about 80 minutes
     python tests/check_release.py --full       # + every template, the full GUI smoke test in
                                                #   both layouts and every template's sweep in
-                                               #   one session, about 4 hours
+                                               #   one session, about 5 hours
     python tests/check_release.py --only gui   # one stage: env, platform, validate, agent,
                                                #   gui, cycle, numbers (comma-separated)
 
@@ -82,8 +82,8 @@ def stage_platform():
 
 
 def stage_validate(full):
-    args = ["validate.py"] + (["--templates"] if full else ["--only", "27,40,41,42,43,44,45,46,47,48,49,50,51"])
-    out, code, dt = run("validate_new" if not full else "validate_full", args, 4 * 3600 if full else 1800)
+    args = ["validate.py"] + (["--templates"] if full else ["--only", "27,40,41,42,43,44,45,46,47,48,49,50,51,52,53"])
+    out, code, dt = run("validate_new" if not full else "validate_full", args, 4 * 3600 if full else 3600)
     summ = tail_lines(out, r"checks passed")
     say(f"== validate.py {' '.join(args[1:])} ({dt / 60:.1f} min): " + (summ[-1] if summ else f"no summary, exit {code}"))
     for ln in tail_lines(out, r"\[FAIL\]|Traceback|Error", 40): say("   " + ln[:240])
@@ -97,7 +97,7 @@ def stage_validate(full):
     for ln in tail_lines(out if full else open(os.path.join(LOGS, "validate_new.log"), encoding="utf-8").read(),
                          r"65nm|SiGe 25|breakdown estimate|lucky|lm_fit|PiN|LM2940|C4D|p\+n diode|BV|1N4148|Esaki|TFET|GAA|"
                          r"Tsu-Esaki|floating gate|charge trap|SRAM|Z_th|350 K map|runs away|grain boundar|"
-                         r"random dopants|TiN gate|rough edge", 70):
+                         r"random dopants|TiN gate|rough edge|GaN HEMT|UIS|half-space|HBM|TLP", 90):
         say("   " + ln.strip()[:200])
 
 
@@ -111,11 +111,11 @@ def stage_agent():
 def stage_gui(full):
     for flat in ((False, True) if full else (False,)):
         args = [os.path.join("tests", "gui_smoke.py")] + (["--flat"] if flat else [])
-        env = None if full else {"SEMISIM_SMOKE_ONLY": "0.3.1|0.3.2|0.3.3|0.3.4|PN diode solves|every plot tab draws|panel toggles|"
+        env = None if full else {"SEMISIM_SMOKE_ONLY": "0.3.1|0.3.2|0.3.3|0.3.4|0.4 |PN diode solves|every plot tab draws|panel toggles|"
                                                        "pinned sweeps|doping profiles|failed run"}
-        out, code, dt = run("gui" + ("_flat" if flat else ""), args, 3 * 3600 if full else 1800, env)
+        out, code, dt = run("gui" + ("_flat" if flat else ""), args, 3 * 3600 if full else 3600, env)
         ok = len(tail_lines(out, r"^\s+ok\s", 500))
-        say(f"== tests/gui_smoke.py{' --flat' if flat else ''}{'' if full else ' (0.3.1-0.3.4 steps + a few)'} "
+        say(f"== tests/gui_smoke.py{' --flat' if flat else ''}{'' if full else ' (0.3.1-0.4 steps + a few)'} "
             f"({dt / 60:.1f} min): {ok} steps ok, " + ("passed" if code == 0 else f"FAILED (exit {code})"))
         for ln in tail_lines(out, r"!!|FAILED|Traceback|Error", 30): say("   " + ln[:240])
 

@@ -1770,8 +1770,10 @@ def T_igbt():
     the drift), Current.
     Expect: almost no current below 0.6 V, then 200 A/cm2 at 1 V and 1380 A/cm2 at 2 V: the injected
     holes modulate the drift's conductivity, which a MOSFET of this rating cannot do.
-    Try: Gate = 0 V and Sweep = Collector to 600 V (blocking; slow); Solver page: SRH lifetime 1 us
-    (a lifetime-controlled drift: higher V_CE(sat)).
+    Try: Analysis -> Breakdown and ruggedness, the Collector's breakdown with Gate = 0 V: 448 V in ~40 s
+    (the avalanche alone would hold to 577 V, but its electrons collect in the drift and open the p+
+    collector's junction: the pnp transistor amplifies them); Solver page: SRH lifetime 1 us (a
+    lifetime-controlled drift: higher V_CE(sat)).
     Limits: check warns that the gates have no surface-mobility model; the drift keeps silicon's
     default 10 us lifetime, so the on-state beats a real part. Isothermal.
     Sources: Baliga 2019; Lutz et al. 2018."""
@@ -1884,8 +1886,8 @@ def T_sic_pn():
     1.48 kV. The reverse current stays below the resolution floor (~1e-8 A/cm2 here): with n_i ~1e-8
     cm-3 the generation leakage of 4H-SiC is ~1e-20 A/cm2. At +4 V 2.7e5 A/cm2, the drift flooded with
     ~3e18 holes.
-    Try: Sweep 0 to 3.5 V for the forward knee (this sweep has one forward point); impact ionisation
-    on and a sweep to -1600 V.
+    Try: Sweep 0 to 3.5 V for the forward knee (this sweep has one forward point); Analysis ->
+    Breakdown and ruggedness: the reverse breakdown, 1478 V, in a second.
     Limits: impact ionisation off; ideal contacts; no defect leakage or edge termination; currents per
     cell (x 6.25e8 for 1 cm2).
     Sources: Kimoto and Cooper 2014; Baliga 2019."""
@@ -2069,13 +2071,14 @@ def T_sic_jbs():
     Device: titanium Schottky segments (barrier 1.10 eV) on an n- drift (5e15 cm-3, 7.2 um) between
     three p+ stripes (1e18, 0.4 x 0.4 um, with ohmic contacts); all anode contacts are one net, Anode.
     A 4 x 8 um cross-section.
-    Run: Run solves 0 V; Sweep runs the anode from -1200 to +2 V in 31 points (about 6 minutes).
+    Run: Run solves 0 V; Sweep runs the anode from -1200 to +2 V in 31 points (under a minute).
     Look at: Field & Mobility (in reverse the p+ stripes pinch off the Schottky gaps and shield the
     metal from the field), Current (forward current through the gaps), I-V.
     Expect: 680 A/cm2 at +2 V with no minority-carrier injection (no reverse-recovery charge); the
     reverse current at the resolution floor (~1e-7 A/cm2) up to 1.2 kV; the 1-D ionisation integral
     puts the breakdown at 1.53 kV.
-    Try: delete the p+ stripes (Regions page): a plain Schottky diode, its metal under the full field.
+    Try: Analysis -> Breakdown and ruggedness: 1527 V, at a stripe's bottom corner; delete the p+
+    stripes (Regions page): a plain Schottky diode, its metal under the full field.
     Limits: impact ionisation off; the check's band-to-band warnings treat the gaps between the
     stripes as 1-D junctions across the full voltage - the stripes share the anode's potential, and
     the peak field is the vertical 2.1 MV/cm.
@@ -2266,7 +2269,7 @@ def T_rw_diode_1n4148():
     Device: p+ anode (1e19 cm-3, 0.4 um) / n drift (3e15, 7 um) / n+ cathode (1e19), vertical; a 1 x 1
     um cell. The drift is sized for a 116 V breakdown, above the 100 V rating.
     Run: Run solves 0 V; Sweep runs the anode from +1 to -121 V in 62 points (2 V steps), impact
-    ionisation on (about 1.5 minutes).
+    ionisation on (about half a minute).
     Look at: I-V (the leakage turning up as the multiplication sets in), Field & Mobility (the
     triangular field across the drift), 3D Slicer log10 G avalanche.
     Expect: 1.8e4 A/cm2 at +1 V, the sweep's one forward point; -2.9e-8 A/cm2 at -21 V, -6.9e-8 at
@@ -2431,7 +2434,7 @@ def T_tr_photodiode_pulse():
     Device: the BPW34-class Si PIN photodiode (30 um absorber, die 7.5 mm2) held at -5 V (fully
     depleted); its 850 nm light (1 mW/cm2 through the top) switches on at 2 ns in 0.1 ns, stays on
     for 20 ns and switches off in 0.1 ns. Steps of at most 50 ps.
-    Run: Run starts the transient (about 30 s).
+    Run: Transient (F6) starts the run (about 30 s).
     Look at: Transient (the photocurrent against the light; I_ph, the 10-90 % rise and fall and the
     collected charge in the title and the Results log), the time slider with 3D Slicer log10(n) and
     log10 G light (pairs made along the 30 um and swept out), Analysis → Light (where the light goes
@@ -3334,6 +3337,48 @@ def _fp_ldmos(plate=True, Nd=1.4e16, Lfp=3000., Vd=160., Nsub=1.5e15, Ly=16000.,
                      (f", gate field plate {Lfp/1000:g} um over the field oxide" if plate else ", no field plate")+
                      f" - drain swept to {Vd:g} V")
 
+def _fp_gan(gate_plate=True, source_plate=True, Vd=1000., Lgp=1500., Lsp=4000., tgp=220., tsp=420., Lgd=15000.):
+    """A 650 V lateral GaN HEMT with a p-GaN gate in the off-state, 2-D section (0.4): a 12 nm
+    AlGaN barrier (net polarisation 8e12 q/cm2) on 250 nm of undoped GaN and a carbon-doped buffer, 5 um,
+    whose net acceptors (C_N) are 3e16 in its first 500 nm and 4e15 below, on a grounded p-type back layer
+    (the substrate's side).  gate_plate: the gate metal runs on over tgp nm of nitride to Lgp past the
+    p-GaN; source_plate: a plate on the source's net over tsp nm of nitride, to Lsp past the p-GaN."""
+    D,cap,bar,tch,tbuf=400.,70.,12.,250.,5000.; ws=1500.; g0,g1=2500.,3500.; xd=g1+Lgd
+    Lx=xd+2000.; yp=D+cap; yb=yp+bar; yc=yb+tch; Ly=yc+tbuf; Lz=500.; L3=(Lx,Ly,Lz); nc=yb+30.
+    regs=[Reg("GaN",0,0,0,Lx,Ly,Lz,"n",1e15,"C-doped GaN buffer (residual donors 1e15)"),
+          Reg("GaN",0,yb,0,Lx,yc,Lz,"n",1e15,"undoped GaN channel"),
+          Reg("Si3N4",0,0,0,Lx,D,Lz,"i",0.,"nitride under the plates"),
+          Reg("Si3N4",0,D,0,Lx,yp,Lz,"i",0.,"first passivation"),
+          Reg("GaN",g0,D,0,g1,yp,Lz,"p",1e18,"p-GaN gate (Mg, active)"),
+          Reg("AlGaN",0,yp,0,Lx,yb,Lz,"n",1e10,"Al0.25GaN barrier"),
+          Reg("GaN",0,0,0,ws,nc,Lz,"n",5e19,"n+ source ohmic"),
+          Reg("GaN",xd,0,0,Lx,nc,Lz,"n",5e19,"n+ drain ohmic"),
+          Reg("GaN",0,Ly-100.,0,Lx,Ly,Lz,"p",1e18,"p-type back layer (the substrate's side)")]
+    # the gate metal: flat-band to the p-GaN it contacts (a metal of 4-5 eV beside it in the nitride would
+    # leave a built-in 8 MV/cm at its edge, where the local ionisation model finds pairs that are not there)
+    cons=[con_part(2,0.,ws/Lx,0.,1.,0,0.,"Source"),
+          con_part(2,xd/Lx,1.,0.,1.,0,0.,"Drain"),
+          con_box(g0+100.,D-50.,0.,g1-100.,D+1.,Lz,L3,0,0.,"Gate (p-GaN)",pm=7.44,net="Gate"),
+          con_full(3,0,0.,"Substrate")]
+    dx=[ws,g0,g0+100.,g1-100.,g1,xd]; dy=[D-50.,D,yp,yb,nc,yc,yc+500.,Ly-100.]
+    if gate_plate:
+        yt=yp-tgp; cons.append(con_box(g0+100.,yt-50.,0.,g1+Lgp,yt,Lz,L3,2,0.,"Gate field plate",pm=4.5,net="Gate"))
+        dx+=[g1+Lgp]; dy+=[yt-50.,yt]
+    if source_plate:
+        yt=yp-tsp; cons.append(con_box(g1+300.,0.,0.,g1+Lsp,yt,Lz,L3,2,0.,"Source field plate",pm=4.5,net="Source"))
+        dx+=[g1+Lsp]; dy+=[yt]
+    dfc=lambda y0,y1,N,lab: SD.Defect("C_N acceptor (GaN, C-doped buffer)",shape="box",x=Lx/2,y=(y0+y1)/2,z=Lz/2,
+                                      a=1.1*Lx,b=y1-y0,c=1.1*Lz,density=N,label=lab)
+    what=("gate and source field plates" if gate_plate and source_plate else "a gate field plate" if gate_plate
+          else "a source field plate" if source_plate else "no field plate")
+    return dict(Lx=Lx,Ly=Ly,Lz=Lz,Nx=96,Ny=80,Nz=2,regs=regs,cons=cons,
+                sheets=[Sheet("y",yb,0.,Lx,0.,Lz,8e12,"AlGaN/GaN polarisation"),
+                        Sheet("y",yp,g0,g1,0.,Lz,-8e12,"p-GaN/AlGaN polarisation")],
+                defects=[dfc(yc,yc+500.,3e16,"net C_N, top of the buffer"),dfc(yc+500.,Ly,4e15,"net C_N, buffer")],
+                ivc=1,ivS=0.,ivE=Vd,ivN=int(Vd/25)+1,bv_thr=0.,ivnet="Drain",ivout="Drain",
+                dense_x=dx,dense_y=dy,dense_z=[],models=M_DEFAULT|M_II,
+                desc=f"Field plate: 650 V GaN HEMT, off-state (V_G = 0), {what} - drain swept to {Vd:g} V")
+
 def T_fp_ldmos():
     """Field plate: LDMOS drain extension (off-state) - a gate field plate lets the drift carry twice the RESURF dose.
 
@@ -3346,13 +3391,13 @@ def T_fp_ldmos():
     Run: Run solves 0 V; Sweep is the drain from 0 to 160 V (2 V steps), the knee traced by current.
     Look at: Field & Mobility (|E| at the oxide's edge, x = 3 um, and at the plate's end, x = 6 um),
     3D Slicer log10 G avalanche (where it breaks down), I-V (BV in the parameter list).
-    Expect: BV 130.8 V with the plate (the knee traced by current; past it the run goes on along
-    the avalanche branch), 15-30 minutes; without the plate (B) the drift's charge piles the field up
-    at the oxide's source-side edge, under the gate's step: BV 56.4 V. At the RESURF dose (7e15,
-    variants C and D) the drift depletes evenly from the substrate by itself: 153.1 V without a plate
-    (where the solver stops converging),
-    and the plate costs voltage (136 V, not traced: the solver stops there) - it adds a peak at its
-    end and puts more of the voltage on the drain side, which then breaks down under the n+ drain.
+    Expect: BV 130.8 V with the plate, ~4 minutes: the avalanche gain reaches 1 there, the knee is
+    climbed by current, and the run goes on along the avalanche branch until the I-V folds back at
+    159 V. Without the plate (B) the drift's charge piles the field up at the oxide's source-side edge,
+    under the gate's step: BV 56.4 V. At the RESURF dose (7e15, variants C and D) the drift depletes
+    evenly from the substrate by itself: 152.6 V without a plate, and the plate costs voltage
+    (137.0 V) - it adds a peak at its end and puts more of the voltage on the drain side, which then
+    breaks down under the n+ drain. The BV alone, without a sweep: Analysis, Breakdown and ruggedness.
     Theory: the RESURF condition, a drift dose of ~1e12 cm-2 (Appels and Vaes 1979; Ludikhuize
     2000); a drift above it needs field plates (or a top layer) to hold the voltage; the 1-D
     junction of the n+ drain on the 1.5e15 substrate breaks down at 213 V (the ionisation integral,
@@ -3364,6 +3409,39 @@ def T_fp_ldmos():
     Sources: Ludikhuize 2000 (RESURF review); Baliga 2019 (ch. 3, field plates)."""
     return _fp_ldmos(True)
 
+def T_fp_gan():
+    """Field plate: 650 V GaN HEMT (off-state) - field plates carry a 15 um drift of 2DEG from 237 V to 880 V.
+
+    Device: 2-D section of a lateral GaN HEMT with a p-GaN gate (normally off): a 12 nm AlGaN barrier
+    (net polarisation 8e12 q/cm2) on 250 nm of undoped GaN and a 5 um carbon-doped buffer, on a
+    grounded p-type back layer (the substrate's side). L_g = 1 um, L_gd = 15 um. The gate metal runs
+    on over 220 nm of nitride to 1.5 um past the p-GaN; a second plate on the source's net runs over
+    420 nm of nitride to 4 um past it. Gate, source and substrate at 0 V; impact ionisation on.
+    Run: Run solves 0 V; Sweep is the drain from 0 to 1000 V (25 V steps); it ends by itself at the
+    breakdown, after 10-20 s.
+    Look at: Field & Mobility (|E| along the channel, y = 482 nm: a peak at the gate's drain-side edge
+    and one at the end of every plate), 3D Slicer log10 G avalanche (where it breaks down), I-V: the
+    dash-dotted avalanche gain on the semi-log plot - the current stays below its resolution.
+    Expect: BV 882 V; without the source plate (B) 887 V; without plates (C) 237 V: the drain's voltage
+    then piles up at the p-GaN's drain-side corner, 3.8 MV/cm at only 100 V, against 1.2 MV/cm with a
+    gate plate. The source plate takes the peak at the gate plate's end down by another 8 % (1.66 against
+    1.81 MV/cm at 400 V) and holds the drain off the gate; both plated devices break down at the edge
+    of the n+ drain, which the plates do not reach. On-state (gate at 3 V, drain at 1 V): V_th 1.4 V,
+    81 mA/mm, 12 ohm mm.
+    Theory: the leakage of a GaN device (~1e-20 A) is far below what any terminal current resolves, so
+    its breakdown is found from the avalanche gain, the number of pairs that one generated pair makes
+    on its way out: 1 / (1 - gain) multiplies the leakage, and at a gain of 1 no steady state exists
+    (docs/PHYSICS.md; the ionisation integral in two and three dimensions).
+    Variants: B the gate plate alone; C no plate.
+    Try: the plates' lengths and heights (Contacts page), L_gd, the buffer's net acceptors (Defects page:
+    more of them near the channel moves the field from the drain to the gate).
+    Limits: isothermal, no gate or surface leakage and no vertical (buffer) breakdown path other than
+    avalanche; the buffer's net ionised carbon is a typed number (3e16 in its first 500 nm, 4e15 below) -
+    in a real buffer 1e18 or more of carbon is charged only in part, and that part follows the bias slowly
+    (current collapse); the corners of the plates are sharp, so the peak field in the nitride is overstated.
+    Sources: Karmalkar and Mishra 2001; Xing et al. 2004; Uren et al. 2006."""
+    return _fp_gan(True,True)
+
 def T_fp_diode():
     """Field plate: the edge of a planar p+/n junction, with and without a metal field plate.
 
@@ -3374,10 +3452,10 @@ def T_fp_diode():
     Run: Run solves 0 V; Sweep is the anode from 0 to -60 V (1 V steps), the knee traced by current.
     Look at: Field & Mobility (|E| at the junction corner and at the plate's end), 3D Slicer
     log10 G avalanche (where breakdown starts), I-V (BV in the parameter list).
-    Expect: the plate holds the leakage flat to ~44 V and breaks down at BV = 44.8 V (the knee near
-    44.9 V traced by current, 73 points, 4-8 minutes); without it (variant B) the corner breaks
-    down at 39.9 V (83 points, ~4 minutes) - the plate wins 12 %, 84 % of the parallel-plane
-    junction instead of 75 %. Past the knee both run on along the drift's series resistance.
+    Expect: the plate holds the leakage flat to ~44 V and breaks down at BV = 44.9 V (the avalanche
+    gain reaches 1; the knee is climbed by current, ~3 minutes); without it (variant B) the corner
+    breaks down at 39.9 V (~3 minutes) - the plate wins 13 %, 84 % of the parallel-plane junction
+    instead of 75 %. Past the knee both run on along the drift's series resistance.
     Theory: the parallel-plane junction breaks down at ~52 V (the 1-D avalanche template); a
     cylindrical junction of radius r_j = 1 um at 0.55 of that, ~29 V (Baliga's closed form) - the
     implanted corner here is rounder and shallower-graded than an abrupt cylinder.
@@ -3408,7 +3486,7 @@ def T_tr_pin_rectifier():
     +-100 V sine at 100 kHz (Sweep page: Transient), 3 periods. While it conducts (~10 A) the n-
     drift fills with plasma, about tau x I_F of stored charge, which must be swept out before the
     junction can block.
-    Run: Run starts the transient (seconds: the diode is 1-D).
+    Run: Transient (F6) starts the run (seconds: the diode is 1-D).
     Look at: Transient (current and voltage against time; eta, the rectification ratio), then the
     time slider with Bands or 3D Slicer log10(n), log10(p) (the plasma being extracted).
     Expect: eta = 0.90 at 100 kHz: a reverse-recovery spike of a few amperes at every turn-off.
@@ -3450,7 +3528,7 @@ def T_nl_dpt():
     inductor freewheeled by the PiN diode (600 V, 10 mm2, lifetime 1 us), an ideal switch (10 mOhm
     on, 1 us ramps), 100 nH of stray inductance and an RC snubber. The anode is a port on the switch
     node, the cathode sits on the DC link.
-    Run: Run starts the transient: pulse 1 builds ~10 A in the inductor (di/dt = V/L = 4 A/us),
+    Run: Transient (F6) starts the run: pulse 1 builds ~10 A in the inductor (di/dt = V/L = 4 A/us),
     the current freewheels through the diode, and pulse 2 turns the switch on into it.
     Look at: Transient (node voltages and currents; I_RM, t_rr and Q_rr in the title), the time
     slider with 3D Slicer log10(p).
@@ -3552,7 +3630,7 @@ def T_nl_dpt_mos():
     Device: 28 V, 20 A, a 0/5 V gate driver through 10 Ohm, 5 nH of stray loop inductance, a
     compact freewheeling diode; external C_GS 1 nF and C_GD 150 pF make up the gate charge the
     cell lacks, and RC snubbers damp the ringing. The MOSFET is a two-port (gate and drain).
-    Run: Run starts with the current in the MOSFET (the end of the first pulse): turn-off at 20 ns,
+    Run: Transient (F6) starts with the current in the MOSFET (the end of the first pulse): turn-off at 20 ns,
     turn-on at 100 ns. About 6 minutes.
     Look at: Transient (the E_on and E_off windows shaded; t_d, t_r, t_f in the title).
     Expect: E_off ~7.7 uJ with a V_DS peak of ~42 V; E_on ~7.5 uJ with a current peak of ~41 A (the
@@ -3591,7 +3669,7 @@ def T_nl_res_mos():
     Device: the IRLZ44N class cell (a 4.6 mm2 die) with V_DD 28 V, R_D 1.12 Ohm (25 A), its gate
     driven 0 -> 5 -> 0 V through 3.4 Ohm: the conditions of the IRLZ44N data sheet's switching
     times (t_d(on) 11 ns, t_r 84 ns, t_d(off) 26 ns, t_f 15 ns).
-    Run: Run starts the transient (600 ns, about 6 minutes).
+    Run: Transient (F6) starts the run (600 ns, about 6 minutes).
     Look at: Transient (V_GS, V_DS and I_D against time; the switching times in the title).
     Expect: 24 A switched: t_d(on) 1.8 ns, t_r 0.75 ns, t_d(off) 2.2 ns, t_f 1.4 ns; E_on 0.11 uJ,
     E_off 0.20 uJ. About ten times faster than the data sheet: the cell's gate-drain charge is 0.85 nC
@@ -3617,7 +3695,7 @@ def T_nl_qg_mos():
 
     Device: the IRLZ44N class cell as a two-port in the JESD24-2 test: 1 mA into the gate, the drain
     carrying 20 A from a 10 mH inductor and clamped at 28 V; the gate clamped at 5 V plus a diode drop.
-    Run: Run starts the transient: 12 us, about 3.5 minutes.
+    Run: Transient (F6) starts the run: 12 us, about 3.5 minutes.
     Look at: Transient (V_GS and V_DS against Q_G = I_G t: the threshold, the Miller plateau and Q_g;
     the charges in the title).
     Expect: V_GS climbs to the threshold, stalls on the Miller plateau (3.07 V) while the drain falls
@@ -3642,7 +3720,7 @@ def T_nl_motor():
     Device: a netlist: 48 V switched at 20 kHz, 50 % duty, into a motor armature (R_a 0.5 Ohm,
     L_a 200 uH, back-EMF 20 V); the PiN diode (600 V, 10 mm2, lifetime 1 us) carries the current
     while the switch is open.
-    Run: Run starts the transient: 0.5 ms (10 PWM periods), the motor current starting at 7.1 A.
+    Run: Transient (F6) starts the run: 0.5 ms (10 PWM periods), the motor current starting at 7.1 A.
     Look at: Transient (node voltages, the motor and diode currents; the diode's mean power over the
     last period in the title).
     Expect: over the last period the motor current averages 7.16 A with a 3.0 A ripple; the diode
@@ -3674,7 +3752,7 @@ def T_tr_pin_switching():
 
     Device: the same 600 V PiN diode (10 mm2, lifetime 1 us) carrying ~10 A forward (20 V through
     1.9 Ohm); the source then ramps to -300 V in 3.2 us, so the current falls at ~-50 A/us.
-    Run: Run starts the transient.
+    Run: Transient (F6) starts the run.
     Look at: Transient (the recovery waveform; I_RM, t_rr and Q_rr in its title, the softness t_b/t_a
     in the Results log), the time slider with 3D Slicer log10(p).
     Expect: the current falls linearly through zero, the stored plasma keeps the diode conducting
@@ -3722,7 +3800,7 @@ def T_tr_pin_snappy():
 
     Device: the 600 V class PiN with a 40 um n- drift (1e14, lifetime 1 us), 10 A forward, then a 1 us
     ramp to -300 V through 1.9 Ohm and 100 nH: the current falls at ~-145 A/us.
-    Run: Run starts the transient (seconds: 1-D).
+    Run: Transient (F6) starts the run (seconds: 1-D).
     Look at: Transient (I_RM, t_rr, Q_rr in the title; the softness and the fitted Lauritzen-Ma
     diode in the Results log), the time slider with 3D Slicer log10(p) (the plasma runs out).
     Expect: I_RM = -22 A, t_rr = 257 ns, softness 0.68, Q_rr = 3.1 uC; the Lauritzen-Ma fit tau =
@@ -3742,7 +3820,7 @@ def T_tr_pin_soft():
     Device: the 600 V class PiN with a 100 um n- drift (1e14, lifetime 1 us): at -300 V the depletion
     layer reaches only ~60 um, so stored plasma stays at the cathode side. Same circuit as the
     snappy template: 10 A, then a 1 us ramp to -300 V through 1.9 Ohm and 100 nH.
-    Run: Run starts the transient (seconds: 1-D).
+    Run: Transient (F6) starts the run (seconds: 1-D).
     Look at: Transient (the recovery and its tail), the Results log (softness, the fitted
     Lauritzen-Ma diode), the time slider with 3D Slicer log10(p).
     Expect: I_RM = -20 A, t_rr = 516 ns, softness 2.6, Q_rr = 5.1 uC; the Lauritzen-Ma fit tau =
@@ -3764,7 +3842,7 @@ def T_nl_dpt_mos_lm():
     stray loop inductance, RC snubbers) with the freewheeling diode as a Lauritzen-Ma model: tau 10
     ns, T_M 5 ns - the same stored charge (200 nC at 20 A) as the plain compact diode (tt 10 ns), but
     the charge leaves with a tail instead of at once.
-    Run: Run starts with the current in the MOSFET: turn-off at 20 ns, turn-on at 100 ns. About 6
+    Run: Transient (F6) starts with the current in the MOSFET: turn-off at 20 ns, turn-on at 100 ns. About 6
     minutes.
     Look at: Transient (the E_on window and the diode's current, Dfw, in the circuit's currents).
     Expect: E_on 7.05 uJ and an I_D peak of 34.7 A at the turn-on, against 7.53 uJ and 40.7 A with the
@@ -3782,7 +3860,7 @@ def T_tr_pin_smoothing():
     Device: the same 600 V PiN diode (10 mm2, lifetime 1 us) on a +-100 V, 100 kHz sine through
     5 Ohm, charging 5 uF with 200 Ohm across it (R_load C = 1 ms = 100 periods; Sweep page:
     Transient, C and R_load). 'Stabilized cycles' is on.
-    Run: Run cycles until one repeats the one before to 1e-3; the capacitor's slow approach is
+    Run: Transient (F6) cycles until one repeats the one before to 1e-3; the capacitor's slow approach is
     extrapolated (Aitken), so it takes ~15 cycles where plain cycling needs ~80.
     Look at: Transient (the stabilized cycles shaded; 'only the stabilized cycles' hides the
     start-up), the time slider.
@@ -3843,7 +3921,7 @@ def T_fx_snap_bjt():
     electrons crossing the depletion layer add their space charge. A voltage sweep runs away at
     ~34 V and cannot follow this branch.
     Try: Sweep page: Drive = arc length (the same curve from 0 V); the base contact further from
-    the emitter (a deeper snapback, towards BV_CEO ~21 V).
+    the emitter (a deeper snapback, towards BV_CEO, ~12 V).
     Limits: isothermal: no second (thermal) breakdown.
     Sources: Amerasekera and Duvvury 2002; Keller 1977."""
     # Design notes (the description before 0.3.0):
@@ -3861,7 +3939,7 @@ def T_fx_snap_bjt():
     # collector's depletion layer add their space charge.  A voltage sweep of
     # the same device runs away at ~34 V and cannot follow this branch.  The
     # base contact sits 0.5 um from the emitter, so the base resistance is low
-    # and the snapback shallow; it would fall towards BV_CEO (~21 V, the open
+    # and the snapback shallow; it would fall towards BV_CEO (~12 V, the open
     # base) with a larger one.  Drive = arc length traces the same curve from
     # 0 V without a current range.  Isothermal: no second (thermal)
     # breakdown.
@@ -3878,16 +3956,18 @@ def T_fx_bv_bjt():
     Run: Run solves 0 V; Sweep is the collector, with the base shorted to the emitter (BV_CES).
     Look at: I-V (semi-log; a floating base's voltage on the right axis), 3D Slicer log10 G
     avalanche.
-    Expect: BV_CES ~34 V: the avalanche holes flowing to the base contact turn the emitter edge on;
-    the sweep climbs that knee by a current drive (the voltage snaps back to ~32 V) and goes on along
-    the high-current branch to ~55 V; BV is the snapback's trigger, 34.3 V.
-    Variants: BV_CEO (the base floating, I = 0) runs away once M = 1 + 1/beta, at ~21 V (Miller:
-    BV_CBO / beta^(1/n), beta ~40, n ~4); BV_CBO (the emitter left out) at ~56 V (I-V tab, A/B
-    compare). BV_CBO > BV_CES > BV_CEO: the order of every bipolar transistor's ratings.
+    Expect: BV_CES 34.3 V: the avalanche holes flowing to the base contact turn the emitter edge on, and
+    the voltage snaps back to 32 V while the current rises. The sweep climbs that knee by a current drive
+    and goes on along the high-current branch to 54.7 V, where the I-V folds back a second time (the
+    collector's own charge) and the sweep ends.
+    Variants: BV_CEO (the base floating, I = 0) runs away once (M - 1) x beta = 1, at 12.2 V: with a
+    beta of 24 (at the leakage) to 54 a few per cent of multiplication are enough. BV_CBO (the
+    emitter left out) at 55.5 V (I-V tab, A/B compare). BV_CBO > BV_CES > BV_CEO: the order of every
+    bipolar transistor's ratings. Without a sweep: Analysis, Breakdown and ruggedness (Open
+    terminals = Base: 12.7 V in seconds).
     Try: the Snapback template (the BV_CES transistor on a current drive).
     Limits: below breakdown the leakage is under the resolution floor (grey points); BV_CES takes
-    10-15 min (0.3.2: most of it in the voltage steps that stall at the knee before the current
-    drive climbs it), the variants ~0.5-2 min; isothermal.
+    ~3 min, the variants 0.5-2 min; isothermal.
     Sources: Miller 1955; Sze and Ng 2007; Amerasekera and Duvvury 2002."""
     # Design notes (the description before 0.3.0):
     # Avalanche breakdown: NPN BV_CBO, BV_CES and BV_CEO.
@@ -3904,9 +3984,13 @@ def T_fx_bv_bjt():
     # - BV_CEO: the base open (a floating terminal, I = 0 - the Sweep page's
     #   'Floating terminal').  All the holes go into the base, forward-bias
     #   the emitter and return multiplied by the transistor's gain: the
-    #   current runs away once M = 1 + 1/beta, at ~21 V (between 20 and 22 V,
-    #   the base floating up to 0.9 V) - close to Miller's estimate
-    #   BV_CBO / beta^(1/n) with beta ~ 40, n ~ 4.
+    #   current runs away once (M - 1) beta = 1, at 12.2 V (the base floats at
+    #   0.27 V there; beyond, the balance is at 0.7 V, high injection, and
+    #   7 decades more current).  Miller's BV_CBO / beta^(1/n) with n ~ 4
+    #   would say 22 V: his n describes M near the breakdown, not the few per
+    #   cent of multiplication that matter here.  (0.2.9 to 0.3.4 gave 21 V: at
+    #   the resolution of the contact fluxes an open base passed as balanced at
+    #   0 V.)
     # - BV_CBO: the collector-base junction on its own (the emitter left out,
     #   as an open emitter carries no current): ~56 V - a little above the
     #   52 V of the p+/n diode template, as the 1e17 base takes a share of
@@ -4082,7 +4166,10 @@ def T_rw_igbt_1200v():
     Expect: 235 A/cm2 at 1.5 V and 440 A/cm2 at 1.8 V, several times a real part's: no surface
     mobility and silicon's default 10 us lifetime.
     Try: Solver page: SRH lifetime 1 us (V_CE(sat) rises); p collector 1e18 (more injection).
-    Limits: the solve stops converging near V_CE ~2 V; isothermal; per-cell currents.
+    Limits: the solve stops converging near V_CE ~2 V; with the gate off the cell blocks 751 V, not
+    1200 (Analysis -> Breakdown and ruggedness: the light field stop leaves the pnp transistor a high
+    gain; the avalanche alone would hold to 954 V) - 'Ruggedness: Si IGBT 1200 V, short circuit' has a
+    cell that blocks its rating; isothermal; per-cell currents.
     Sources: Baliga 2019; Lutz et al. 2018; data sheets."""
     # Design notes (the description before 0.3.0):
     # Si field-stop trench IGBT, 1200 V / 40 A class (IKW40N120-like).
@@ -4190,15 +4277,14 @@ def T_rw_sic_jbs_1200v():
     Device: Schottky metal (barrier 1.2 eV; thermionic emission and barrier tunnelling) on an n-
     drift (1.2e16 cm-3, 12 um) between three p+ stripes (1e18, 0.5 x 0.5 um, ohmic), one net, Anode;
     n+ substrate. A 4 x 14.5 um section.
-    Run: Run solves 0 V; Sweep runs the anode from -1400 to +2 V in 33 points (about 40 minutes on
-    4 cores).
+    Run: Run solves 0 V; Sweep runs the anode from -1400 to +2 V in 33 points (about 3 minutes).
     Look at: Field & Mobility (the stripes pinch off the Schottky gaps from ~4 V reverse), Current
     (forward), I-V.
     Expect: 1020 A/cm2 at +2 V, no minority carriers (no recovery charge); the reverse current at the
     resolution floor (2e-7 A/cm2 or less) up to 1.4 kV; at -1400 V a peak field of 3.3 MV/cm at the
     stripes' bottom corners (1-D, plane junction: 2.5 MV/cm, breakdown at 1.69 kV).
     Try: Sweep 0 to +2 V in 21 points: the forward curve in seconds (ideality 1.01, 100 A/cm2 at
-    1.1 V).
+    1.1 V); Analysis -> Breakdown and ruggedness: 1581 V in 20 s, at a stripe's bottom corner.
     Limits: no impact ionisation; no image-force lowering of the barrier, so the leakage of the
     pinched Schottky gaps is far below a real part's. The check's band-to-band warnings (12.6 MV/cm)
     treat each stripe's side as a 1-D junction across the full voltage.
@@ -4295,8 +4381,10 @@ def T_rw_gan_hemt_650v():
     p-GaN gate diode turns on.
     Try: Gate = 3 V and Sweep = Drain, 0 to 10 V (the output curve).
     Limits: the gate contact to the p-GaN is ohmic (GIT-like): a Schottky metal would leave the p-GaN
-    floating, set by gate leakage that is not modelled. No impact ionisation and no field plates:
-    fields can be read, the breakdown voltage cannot.
+    floating, set by gate leakage that is not modelled. No field plates: the avalanche at the gate's
+    drain edge ends the blocking at 385 V (Analysis -> Breakdown and ruggedness), and the buffer passes more than
+    1 mA/cm2 from 6 V - 'Field plate: 650 V GaN HEMT (off-state)' adds the plates and the compensating
+    buffer doping (882 V).
     Sources: Mishra et al. 2008; Ambacher et al. 1999; data sheets."""
     # Design notes (the description before 0.3.0):
     # GaN-on-Si e-mode power HEMT, 650 V class (GS66508-like).
@@ -4428,10 +4516,12 @@ def T_rw_thyristor_800v():
     start; the gate sinks ~30 uA. 74 points, about 40 s.
     Try: Drive = voltage (the 0.3.2 sweep: it jumps at V_GT, 2-3 points there fail, 10-20 minutes);
     Start -5 V: the latched branch carries on to negative gate voltage (the anode-to-gate path) - this
-    gate cannot turn the device off; Anode = 400 V at gate 0 (the blocking state; slower: the
-    floating n- base needs its own balance step).
-    Limits: the gate is voltage-forced, so after latching it sinks current. No avalanche, no turn-off
-    transient, no self-heating.
+    gate cannot turn the device off; Analysis -> Breakdown and ruggedness: the Anode's forward
+    breakdown with the gate at 0 V, 436 V in ~40 s (the avalanche alone would hold to 653 V: its
+    electrons collect in the n- base and the pnp transistor amplifies them).
+    Limits: the gate is voltage-forced, so after latching it sinks current. A real 800 V part has a much
+    wider n- base, whose pnp gain is low; this one keeps the solve small. No avalanche in the sweep, no
+    turn-off transient, no self-heating.
     Sources: Baliga 2019; Sze and Ng 2007; Keller 1977 (arc length); data sheets (BT151: V_GT 0.6 V)."""
     # Design notes (the description before 0.3.0):
     # Si thyristor / SCR, 800 V class (BT151-like).
@@ -4977,8 +5067,9 @@ def T_tfet_si():
     body near a gate (the source's valence band facing the channel's conduction band), 3D Slicer
     log10 G (the generation at the source edge).
     Expect: SS ~38 mV/dec at its steepest (below the 60 mV/dec of any MOSFET at 300 K), V_th
-    ~0.79 V, I_on ~2.4e-9 A per cell at V_G = 1.2 V (~0.024 uA/um), I_off ~6e-16 A at V_G = 0:
-    the off-current of a tunnel junction, the on-current of an indirect gap.
+    ~0.79 V, I_on ~2.4e-9 A per cell at V_G = 1.2 V (~0.024 uA/um), I_off under 1e-17 A at V_G = 0,
+    less than the currents resolve: the off-current of a tunnel junction, the on-current of an
+    indirect gap.
     Variants: A/B with the local Hurkx model: the field at the junction alone overestimates the
     current at low gate voltage and smears the turn-on.
     Try: the body 5 nm (Regions page and the gates' positions stay: steeper); the drain 1e20 (the
@@ -5479,7 +5570,7 @@ def T_et_mosfet_short():
     the full voltage, 2.1 kW of heat for a 5 mm2 die (42 kW/cm2; Sweep page: Power device). The drain sits on the rest of a 250 um die, 50 um of solder, the 1.27 mm
     copper tab of a TO-220 and 0.14 K cm2/W to the ambient (Solver page: Heat sinks) - the layers store
     and carry heat but no current.
-    Run: Run starts the transient with the heat in time (Sweep page: Transient, Heat in time; a few
+    Run: Transient (F6) starts the run, with the heat in time (Sweep page: Transient, Heat in time; a few
     minutes).
     Look at: Transient (current and the Temperature panel: the hottest node and the heat), then the time
     slider with 3D Slicer, quantity lattice T (the hot spot in the JFET neck under the gate).
@@ -5514,7 +5605,7 @@ def T_et_pin_surge():
     1 us), a 10 mm2 die, driven by a current source: a 10 ms half-sine (one half-wave of 50 Hz mains)
     of 300 A peak, the surge test of a rectifier's I_FSM rating. The cathode sits on 130 um more of
     n+ substrate (a 200 um die), 50 um of solder and 1.5 mm of copper, then 0.05 K cm2/W.
-    Run: Run starts the transient with the heat in time (seconds).
+    Run: Transient (F6) starts the run, with the heat in time (seconds).
     Look at: Transient (voltage and current, the Temperature panel), the time slider with 3D Slicer,
     quantity lattice T (hottest at the anode, far from the sink).
     Expect: V_F rises to 1.09 V at the 300 A peak (5 ms); the hottest node peaks at 422 K at 6.5 ms - after
@@ -5555,7 +5646,7 @@ def T_et_npn_runaway():
     Device: the NPN BJT template (vertical 2 x 1.6 um section) at V_BE = 0.60 V (a 10 us step), V_CE =
     10 V; the collector on the rest of a 250 um die and 0.4 K cm2/W - the bias point that has no stable
     temperature (the self-heating twin: Self-heating: NPN at fixed V_BE, thermal runaway).
-    Run: Run starts the transient with the heat in time (minutes); it stops when the hottest node passes
+    Run: Transient (F6) starts the run, with the heat in time (minutes); it stops when the hottest node passes
     900 K (heat.Tstop in the device file).
     Look at: Transient (the collector current and the Temperature panel: slow at first, then a few ms of
     runaway), the time slider with 3D Slicer, quantity lattice T.
@@ -5572,7 +5663,7 @@ def T_et_npn_stable():
     """Electro-thermal: an NPN at a fixed V_BE on a good heat sink - in time it settles.
 
     Device: as the runaway twin, with the collector on the rest of a 250 um die and 0.1 K cm2/W.
-    Run: Run starts the transient with the heat in time (minutes).
+    Run: Transient (F6) starts the run, with the heat in time (minutes).
     Look at: Transient (the collector current levels off as the die reaches its temperature).
     Expect: I_C rises 32 % (2.6 to 3.5 A/cm2) and settles with the die at 304.0 K within ~30 ms: R_th C =
     5 ms for 0.117 K cm2/W over 250 um of Si, stretched by the loop gain (the bias-point twin: 303.2 K
@@ -5608,6 +5699,169 @@ def T_et_zth_mosfet():
               ivS=0.,ivE=2.,ivN=21,power=dict(area=5.))
     t["selfheat"]["on"]=False                     # (the sinks for the Z_th; the bias point isothermal)
     return t
+
+# ══════════════════════════════════════════════════════════════
+#  RUGGEDNESS (0.4): what a power device or an ESD clamp takes - the
+#  avalanche energy, a short circuit, ESD pulses - with the heat in time
+#  (transient.test: rug_settings; Analysis → Breakdown and ruggedness)
+# ══════════════════════════════════════════════════════════════
+RUG_SIC_SINK={"Drain":"170um SiC + 50um solder + 1.27mm Cu + 0.2","Source":"10um Al + 1000"}   # the die, TO-247 copper; the
+RUG_IGBT_SINK={"Collector":"5um Si + 50um solder + 1.27mm Cu + 0.2"}                            # source's aluminium: its heat capacity
+def _rug_tmpl(t,q,sinks,area,desc):
+    """The device t with the ruggedness test q as its run: every contact at 0 V, die area (mm2)."""
+    for c in t["cons"]: c.V=0.
+    t.update(run="transient",selfheat=dict(on=False,sinks=dict(sinks)),power=dict(area=area),desc=desc)
+    t["tran"]=rug_tran(t["cons"],q,sinks); return t
+def T_rug_uis_mosfet():
+    """Ruggedness: a power MOSFET takes an inductor's energy in avalanche (unclamped inductive switching, UIS).
+
+    Device: the IRLZ44N-like VDMOS cell (4 x 8 um, V_GS 10 V), a 5 mm2 die. 25 A flow through 470 uH from
+    25 V when the gate turns off through 25 ohm: the current has nowhere to go, the drain voltage rises to the
+    breakdown and stays there until the inductor is empty. The drain sits on the rest of a 250 um die, 50 um
+    of solder, the TO-220's copper and 0.14 K cm2/W. These are the data sheet's conditions for E_AS = 210 mJ.
+    Run: Transient (F6; about a minute): first the breakdown voltage from the avalanche gain (it sets the
+    run's length), then the turn-off with the heat in time. The circuit is made from the test's numbers
+    (Analysis -> Breakdown and ruggedness, or the netlist on the Sweep page).
+    Look at: Transient (V_DS stands at the avalanche voltage while I_D falls in a straight line; the hottest
+    node), its time slider with 3D Slicer: impact ionisation and lattice T.
+    Expect: BV 63.7 V cold; the avalanche starts near 80 V and climbs to 105 V as the junction heats, 91 V on
+    average; 203 mJ in 167 us (L I^2/2 = 147 mJ, the supply adds the rest); the junction peaks at 565 K, 96 us
+    after the turn-off, and the device survives.
+    Try: Find the limit (Analysis -> Breakdown and ruggedness): it holds 33.6 A (365 mJ, 720 K) and fails at
+    35 A: at ~725 K the hot junction's own carriers short it and the voltage collapses. L = 1 mH at 17 A (the
+    same energy in a longer pulse: cooler).
+    Limits: every cell of the die takes the same current: no filament, no weak cell, no hot spot under a bond
+    wire (real parts fail earlier, and their data sheets guarantee less); above ~600 K the material data leave
+    their fitted range; the source's aluminium has no heat capacity here.
+    Sources: Vishay AN-1005 (E_AS formulas, failure modes); IRLZ44N data sheet.
+    """
+    t=_et_nets(T_rw_mosfet_irlz44n()); t.update(Nx=24,Ny=70,Nz=2)
+    t["models"]=(t.get("models") or M_DEFAULT)|M_II
+    return _rug_tmpl(t,dict(kind="uis",I=25.,L=470e-6,VDD=25.,RG=25.),{"Drain":ET_IRLZ_SINK},5.,
+                     "Ruggedness: Si power MOSFET (IRLZ44N-like, 5 mm²), avalanche energy - 25 A from 470 µH at 25 V")
+def _rug_sic1200(Lx=5000.,xw=3900.,Lch=1000.,Nch=1e17,Nd=8e15,tdr=10000.,Nw=1e18,dch=150.,Njf=2e16,djf=1000.,dw=800.,
+                 tox=50.,dit=1e13,Nx=52,Ny=96,tsub=1500.,tapw=600.):
+    """Half cell of a planar 1200 V SiC MOSFET: the well retrograde (its surface light, for the channel; its depth
+    heavy, against punch-through), an n JFET implant between the wells, interface traps at the oxide."""
+    Ly=tdr+tsub; Lz=400.; xs1=xw-Lch; sd=250.
+    regs=[Reg("4H-SiC",0,0,0,Lx,Ly,Lz,"n",Nd,"n- drift"),Reg("4H-SiC",0,0,0,Lx,djf,Lz,"n",Njf,"n JFET implant"),
+          Reg("4H-SiC",0,0,0,xw,dw,Lz,"p",Nw,"p-well (its deep part)"),
+          Reg("4H-SiC",xs1-50.,0,0,xw,dch,Lz,"p",Nch,"p-well surface (channel)"),
+          Reg("4H-SiC",0,tdr,0,Lx,Ly,Lz,"n",5e18,"n+ substrate"),Reg("4H-SiC",0,0,0,tapw,300.,Lz,"p",2e19,"p+ tap"),
+          Reg("4H-SiC",tapw,0,0,xs1,sd,Lz,"n",5e19,"n+ source")]
+    cons=[con_part(2,0.,(xs1-450.)/Lx,0.,1.,0,0.,"Source"),con_part(2,(xs1-200.)/Lx,1.,0.,1.,2,0.,"Gate",4.1,tox=tox),
+          con_full(3,0,0.,"Drain")]
+    return dict(Lx=Lx,Ly=Ly,Lz=Lz,Nx=Nx,Ny=Ny,Nz=2,regs=regs,cons=cons,ivc=2,ivS=0.,ivE=10.,ivN=21,dense_x=[tapw,xs1,xw],
+                dense_y=[dch,sd,dw,djf,tdr],dense_z=[],models=M_DEFAULT|M_LB|M_II,
+                defects=[SD.Defect("Interface traps 4H-SiC/SiO2: band tail",dit=dit,label="NO-annealed interface")])
+def T_rug_sc_sic():
+    """Ruggedness: a 1200 V SiC MOSFET with the 800 V supply straight across it for 3 us (a short circuit).
+
+    Device: half a cell (5 um) of a planar 1200 V MOSFET: 10 um n- drift 8e15, a p-well light at the
+    surface (1 um channel, 50 nm oxide, interface traps) and heavy below, a JFET implant; a 10 mm2 die of
+    37 mohm. Below the drain the rest of a 180 um die, solder, copper; on the source 10 um of aluminium,
+    which stores heat and melts at 933 K.
+    Run: Transient (F6; a few minutes): the gate turns on at 15 V for 3 us with 800 V across the device.
+    Look at: Transient (the current and the hottest node), its time slider with 3D Slicer: lattice T (the heat
+    is made in the top of the drift layer, not at the surface).
+    Expect: the current peaks at 1250 A/cm2 (125 A) and falls as the channel and the drift layer heat; 2.9 J/cm2
+    in 3 us. The hottest node reaches 958 K just after the turn-off, the source's aluminium 766 K, the drain
+    contact 590 K: it survives.
+    Try: Find the limit (Analysis -> Breakdown and ruggedness): the source's aluminium melts after 4.7 us; with
+    18 V on the gate (47 % more current) after 3.2 us; at 400 V about three times later.
+    Limits: only the metal under the source contact is watched, not the oxide's stress or the solder; every
+    cell the same; above ~600 K the material data are extrapolated.
+    Sources: Infineon IMBG120R060M1H data sheet (3 us guaranteed at 800 V, 15 V); Ceccarelli et al. 2017
+    (modules measured at 800 V: 5 to 6 us; the two ways to fail).
+    """
+    return _rug_tmpl(_rug_sic1200(),dict(kind="sc",V=800.,tp=3e-6,Von=15.,RG=10.),RUG_SIC_SINK,10.,
+                     "Ruggedness: SiC MOSFET 1200 V (planar, 10 mm²), short circuit - 800 V across it for 3 µs")
+def _rug_igbt1200(Lx=15000.,xb=7000.,Lch=3000.,wn=1500.,db=4000.,dn=500.,Nb=1.5e17,Nd=7e13,tdr=110000.,Nfs=1e16,tfs=3000.,
+                  Nc=3e17,tc=1000.,tox=100.,Nx=40,Ny=80,dpp=1500.):
+    """Half cell of a planar 1200 V field-stop IGBT."""
+    Ly=tdr+tfs+tc; Lz=1000.; xs1=xb-Lch; xs0=xs1-wn
+    regs=[Reg("Si",0,0,0,Lx,Ly,Lz,"n",Nd,"n- base"),Reg("Si",0,tdr,0,Lx,tdr+tfs,Lz,"n",Nfs,"n field stop"),
+          Reg("Si",0,tdr+tfs,0,Lx,Ly,Lz,"p",Nc,"p collector"),Reg("Si",0,0,0,xb,db,Lz,"p",Nb,"p-body"),
+          Reg("Si",0,0,0,xs1-600.,dpp,Lz,"p",1e19,"p+ contact under the emitter"),Reg("Si",xs0,0,0,xs1,dn,Lz,"n",1e20,"n+ emitter")]
+    cons=[con_part(2,0.,(xs1-700.)/Lx,0.,1.,0,0.,"Emitter"),con_part(2,(xs1-200.)/Lx,1.,0.,1.,2,0.,"Gate",4.1,tox=tox),
+          con_full(3,0,0.,"Collector")]
+    return dict(Lx=Lx,Ly=Ly,Lz=Lz,Nx=Nx,Ny=Ny,Nz=2,regs=regs,cons=cons,ivc=2,ivS=0.,ivE=5.,ivN=21,dense_x=[xs0,xs1,xb],
+                dense_y=[dn,dpp,db,tdr,tdr+tfs],dense_z=[],models=M_DEFAULT|M_LB|M_II)
+def T_rug_sc_igbt():
+    """Ruggedness: a 1200 V silicon IGBT with 600 V straight across it for 10 us (a short circuit).
+
+    Device: half a cell (15 um) of a planar field-stop IGBT: 110 um n- base 7e13, 3 um field stop, p
+    collector; a 40 mm2 die (a 40 A part). Below the collector 5 um of silicon, solder, copper, 0.2 K cm2/W.
+    Run: Transient (F6; several minutes): the gate at 15 V for 10 us with 600 V across the device.
+    Look at: Transient (the current and the hottest node), the time slider with 3D Slicer: lattice T (the whole
+    n- base heats: it is a hundred times thicker than the SiC part's hot layer).
+    Expect: the current peaks at 564 A/cm2 (226 A) and falls to 330 A/cm2 at the end of the pulse as the device
+    heats; 2.5 J/cm2; the hottest node reaches 522 K: it survives. (A finer mesh, 60 x 130 lines, gives 5 % less
+    current and 508 K.)
+    Try: Find the limit (Analysis -> Breakdown and ruggedness; ~40 minutes): it holds a pulse of 28.7 us
+    (5.7 J/cm2, 744 K). After 30 us the gate still turns it off, but the leakage of the hot junction feeds
+    itself and 0.8 us later the current runs away: the failure after turn-off that real IGBTs show. 800 V
+    shortens the time.
+    Limits: every cell the same: no current crowding at the die's edge, no latch-up of a weak cell, so the
+    time is several times the 5 to 10 us that parts of this class are rated for; above ~600 K the material
+    data are extrapolated.
+    Sources: Lutz et al. 2018 (short circuit of IGBTs).
+    """
+    return _rug_tmpl(_rug_igbt1200(),dict(kind="sc",V=600.,tp=10e-6,Von=15.,RG=10.),RUG_IGBT_SINK,40.,
+                     "Ruggedness: Si IGBT 1200 V (field stop, 40 mm²), short circuit - 600 V across it for 10 µs")
+RUG_ESD_SINK={"Substrate":"300um Si + 1"}
+def _rug_ggnmos(L=500.,tox=7.,Nw=2e17,Lsc=600.,Ls=1000.,Ld=3000.,Ldc=600.,xj=200.,Nldd=2e19,xldd=100.,Lsp=100.,Nsub=2e15,
+                dwell=1200.,Ly=4000.,Nx=44,Ny=46,Lz=1000.,tapw=400.):
+    """One finger of a grounded-gate NMOS ESD clamp (3.3 V class): p+ tap, n+ source, gate, n+ drain with its contact
+    3 um away (the ballast that keeps the current spread)."""
+    x0=tapw; xg0=x0+Ls; xg1=xg0+L; Lx=xg1+Ld
+    regs=[Reg("Si",0,0,0,Lx,Ly,Lz,"p",Nsub,"p substrate"),Reg("Si",0,0,0,Lx,dwell,Lz,"p",Nw,"p-well"),
+          Reg("Si",xg1,0,0,Lx,xldd,Lz,"n",Nldd,"n+ extension (drain)"),Reg("Si",x0,0,0,xg0,xldd,Lz,"n",Nldd,"n+ extension (source)"),
+          Reg("Si",x0,0,0,xg0-Lsp,xj,Lz,"n",2e20,"n+ source"),Reg("Si",xg1+Lsp,0,0,Lx,xj,Lz,"n",2e20,"n+ drain"),
+          Reg("Si",0,0,0,tapw-100.,xj,Lz,"p",2e19,"p+ well tap")]
+    cons=[con_part(2,(x0+100.)/Lx,(x0+100.+Lsc)/Lx,0.,1.,0,0.,"Source"),con_part(2,xg0/Lx,xg1/Lx,0.,1.,2,0.,"Gate",4.1,tox=tox),
+          con_part(2,(Lx-Ldc)/Lx,1.,0.,1.,0,0.,"Drain"),con_part(2,0.,(tapw-150.)/Lx,0.,1.,0,0.,"Well tap",net="Bulk"),
+          con_full(3,0,0.,"Substrate",net="Bulk")]
+    return dict(Lx=Lx,Ly=Ly,Lz=Lz,Nx=Nx,Ny=Ny,Nz=2,regs=regs,cons=cons,ivc=2,ivS=0.,ivE=8.,ivN=33,
+                dense_x=[x0,xg0,xg1,xg1+Lsp],dense_y=[xldd,xj,dwell],dense_z=[],models=M_DEFAULT|M_LB|M_II)
+RUG_ESD_W=100.          # um: the clamp's width
+def _rug_esd(q,desc):
+    t=_rug_ggnmos(); return _rug_tmpl(t,q,RUG_ESD_SINK,float(f"{RUG_ESD_W*t['Lx']*1e-9:.6g}"),desc)
+def T_rug_esd_tlp():
+    """Ruggedness: a grounded-gate NMOS clamps an ESD pulse - one 100 ns transmission-line pulse (TLP).
+
+    Device: one finger of a 3.3 V ggNMOS: 0.5 um gate (7 nm oxide) tied to the source, p-well 2e17 with
+    its tap, the drain contact 3 um from the gate (ballast); 100 um wide. The heat goes into the wafer.
+    Run: Transient (F6; about a minute): a 50 ohm line drives 0.5 A for 100 ns (10 ns edges) into the drain.
+    Look at: Transient (V_D rises to the trigger, falls back and holds while the current flows), the time
+    slider with 3D Slicer: impact ionisation, electrons in the p-well (the parasitic n-p-n is on), lattice T.
+    Expect: the drain rises to 9.2 V, where the avalanche's holes in the well open the source junction; the
+    parasitic n-p-n takes over and the voltage falls back to 4.8 V at 0.40 A (4.0 mA/um). The hottest node reaches
+    510 K at the end of the pulse.
+    Try: TLP curve (Analysis -> Breakdown and ruggedness), one pulse per current until one fails: 0.2 A stays
+    below the trigger (9.1 V); from 0.3 A on the clamp is on, 4.7 V at 2 mA/um, 5.8 V at 6.8 mA/um (924 K);
+    0.9 A destroys it (1500 K after 104 ns). L = 0.35 um or a lighter well (a lower holding voltage).
+    Limits: 2-D: the whole width triggers at once (real clamps turn on finger by finger); no silicide, no
+    contact or metal failure except the melting check.
+    Sources: GF180MCU design manual (3.3 V ggNMOS, TLP: trigger ~8.2 V, holding ~4.4 V, failure ~9.25 mA/um).
+    """
+    return _rug_esd(dict(kind="tlp",I=0.5),"Ruggedness: ggNMOS ESD clamp (0.5 µm gate, 100 µm wide), one 0.5 A TLP pulse of 100 ns")
+def T_rug_esd_hbm():
+    """Ruggedness: a grounded-gate NMOS takes a charged person's discharge (human body model, HBM).
+
+    Device: the ggNMOS clamp of the TLP template, 100 um wide.
+    Run: Transient (F6; about a minute): 100 pF charged to 1 kV empties through 1.5 kohm and 5 uH (they set the 6 ns
+    rise) into the drain.
+    Look at: Transient (a current peak of V / 1.5 kohm that decays with 150 ns; the voltage clamped), the time
+    slider with 3D Slicer: lattice T at the peak.
+    Expect: 0.62 A at the peak (6.2 mA/um), the drain at most 9.5 V (its trigger), 0.5 uJ in the device; the
+    hottest node reaches 525 K, 55 ns after the start: it survives.
+    Try: Find the limit (Analysis -> Breakdown and ruggedness), the highest pre-charge: it takes 1.59 kV (1030 K)
+    and is destroyed at 1.66 kV. Twice the width takes about twice the voltage.
+    Limits: as the TLP template; the tester's parasitic capacitor (it adds a fast first peak) is left out.
+    Sources: ANSI/ESDA/JEDEC JS-001 (100 pF, 1.5 kohm, 2 to 10 ns rise); GF180MCU design manual.
+    """
+    return _rug_esd(dict(kind="hbm",V=1000.),"Ruggedness: ggNMOS ESD clamp (0.5 µm gate, 100 µm wide), a 1 kV human-body-model discharge")
 
 # ══════════════════════════════════════════════════════════════
 #  SHORT-CHANNEL EFFECTS: planar vs FinFET vs GAA at three gate lengths
@@ -6147,12 +6401,12 @@ Run: Run solves 0 V; Sweep is the collector from 0 to 30 V in 1 V steps with the
 (open base) and impact ionisation on.
 Look at: I-V (the open base's voltage on the right axis), 3D Slicer log10 G avalanche, Analysis,
 BJT design.
-Expect: BV_CEO 3.5 V (the current runs away between 3 and 4 V), f_T 12.5 GHz: f_T x BV_CEO = 44
+Expect: BV_CEO 2.6 V (the current runs away between 2 and 3 V), f_T 12.5 GHz: f_T x BV_CEO = 33
 GHz V, far below silicon's Johnson limit (~480 GHz V).
 Try: the two fixes: 'thick light collector' and 'stepped collector'.
 Limits: check warns of coarse 1 V steps and of band-to-band tunnelling off at the emitter
 junction under 30 V: with the base floating that junction is forward biased, so only the step
-matters (fine for these BVs, coarse for the thin collector's 3.5 V). Isothermal; f_T is the
+matters, and the sweep halves the one that runs away five times. Isothermal; f_T is the
 quasi-static estimate; currents per cell. Analysis, BJT design shows the bundled results.
 Sources: Johnson 1965; Miller 1955; Taur and Ning 2009.""",
 "BJT design: thick light collector": """BJT design: thick light collector - fix 1 of the breakdown against speed (open-base BV_CEO) row of the BJT design grid.
@@ -6163,11 +6417,11 @@ Run: Run solves 0 V; Sweep is the collector from 0 to 30 V in 1 V steps with the
 (open base) and impact ionisation on.
 Look at: I-V (the open base's voltage on the right axis), 3D Slicer log10 G avalanche, Analysis,
 BJT design.
-Expect: BV_CEO 21.5 V, f_T 5.5 GHz: f_T x BV_CEO = 118 GHz V.
-Try: 'stepped collector' (half the thickness for nearly the same product).
+Expect: BV_CEO 12.2 V, f_T 5.5 GHz: f_T x BV_CEO = 67 GHz V.
+Try: 'stepped collector' (half the thickness, nearly the same BV_CEO, a higher f_T).
 Limits: check warns of coarse 1 V steps and of band-to-band tunnelling off at the emitter
 junction under 30 V: with the base floating that junction is forward biased, so only the step
-matters (fine for these BVs, coarse for the thin collector's 3.5 V). Isothermal; f_T is the
+matters, and the sweep halves the one that runs away five times. Isothermal; f_T is the
 quasi-static estimate; currents per cell. Analysis, BJT design shows the bundled results.
 Sources: Johnson 1965; Miller 1955; Taur and Ning 2009.""",
 "BJT design: stepped collector": """BJT design: stepped collector - fix 2 of the breakdown against speed (open-base BV_CEO) row of the BJT design grid.
@@ -6178,11 +6432,11 @@ Run: Run solves 0 V; Sweep is the collector from 0 to 30 V in 1 V steps with the
 (open base) and impact ionisation on.
 Look at: I-V (the open base's voltage on the right axis), 3D Slicer log10 G avalanche, Analysis,
 BJT design.
-Expect: BV_CEO 18.2 V (1/I extrapolation), f_T 6.3 GHz at 6.9e3 A/cm2: f_T x BV_CEO = 115 GHz V.
+Expect: BV_CEO 11.7 V, f_T 6.3 GHz at 6.9e3 A/cm2: f_T x BV_CEO = 74 GHz V, the best of the row.
 Try: the step 0.5 um deeper (more BV, less f_T).
 Limits: check warns of coarse 1 V steps and of band-to-band tunnelling off at the emitter
 junction under 30 V: with the base floating that junction is forward biased, so only the step
-matters (fine for these BVs, coarse for the thin collector's 3.5 V). Isothermal; f_T is the
+matters, and the sweep halves the one that runs away five times. Isothermal; f_T is the
 quasi-static estimate; currents per cell. Analysis, BJT design shows the bundled results.
 Sources: Johnson 1965; Miller 1955; Taur and Ning 2009.""",
 }
@@ -6942,6 +7196,7 @@ TEMPLATES = {
     # ── field plates (0.3.3) ─────────────────────────────────────
     "Field plate: planar p+n junction edge":       T_fp_diode,
     "Field plate: LDMOS drain extension (off-state)": T_fp_ldmos,
+    "Field plate: 650 V GaN HEMT (off-state)": T_fp_gan,
     # ── time domain (Sweep page: Transient) ──────────────────────
     "Transient: Si PiN rectifier vs frequency":    T_tr_pin_rectifier,
     "Transient: Si PiN reverse recovery (t_rr)":   T_tr_pin_switching,
@@ -6966,6 +7221,12 @@ TEMPLATES = {
     "Electro-thermal: NPN thermal runaway in time": T_et_npn_runaway,
     "Electro-thermal: NPN on a good heat sink, in time": T_et_npn_stable,
     "Electro-thermal: Z_th of a power MOSFET die (TO-220)": T_et_zth_mosfet,
+    # ── ruggedness: avalanche energy, short circuit, ESD (0.4) ───
+    "Ruggedness: Si power MOSFET, avalanche energy (UIS)": T_rug_uis_mosfet,
+    "Ruggedness: SiC MOSFET 1200 V, short circuit": T_rug_sc_sic,
+    "Ruggedness: Si IGBT 1200 V, short circuit":    T_rug_sc_igbt,
+    "Ruggedness: ggNMOS ESD clamp, TLP pulse":      T_rug_esd_tlp,
+    "Ruggedness: ggNMOS ESD clamp, human body model": T_rug_esd_hbm,
     # ── grains, process defects and variability (0.3.4) ──────────
     "Variability: 45nm NMOS, TiN gate grains":            T_var_wfv45,
     "Variability: 45nm NMOS, random dopants + rough edges": T_var_rdf45,
@@ -7069,6 +7330,10 @@ TEMPLATE_VARIANTS = {
         ("no field plate, drift 1.4e16",lambda:_fp_ldmos(False)),
         ("RESURF drift 7e15, no field plate",lambda:_fp_ldmos(False,Nd=7e15)),
         ("RESURF drift 7e15, gate field plate",lambda:_fp_ldmos(True,Nd=7e15))],
+    "Field plate: 650 V GaN HEMT (off-state)": [
+        ("gate and source field plates",lambda:_fp_gan(True,True)),
+        ("gate field plate alone",lambda:_fp_gan(True,False)),
+        ("no field plate",lambda:_fp_gan(False,False,Vd=400.))],
     "Avalanche: NPN BV_CBO, BV_CES, BV_CEO": [
         ("BV_CES (base shorted to the emitter)",lambda:_bv_bjt("ces")),
         ("BV_CEO (base open)",lambda:_bv_bjt("ceo")),
@@ -7117,7 +7382,8 @@ TEMPLATE_GROUPS = [
         "Avalanche: Si p+n diode breakdown","Avalanche: NPN BV_CBO, BV_CES, BV_CEO",
         "Snapback: NPN, base shorted to emitter (current drive)"]),
     ("Field plates (edge terminations)", ["Field plate: planar p+n junction edge",
-                                          "Field plate: LDMOS drain extension (off-state)"]),
+                                          "Field plate: LDMOS drain extension (off-state)",
+                                          "Field plate: 650 V GaN HEMT (off-state)"]),
     ("Time domain (transient)", ["Transient: Si PiN rectifier vs frequency",
         "Transient: Si PiN reverse recovery (t_rr)", "Transient: PiN recovery, snappy (40 um drift)",
         "Transient: PiN recovery, soft (100 um drift)", "Transient: Si PiN half-wave rectifier with capacitor",
@@ -7132,6 +7398,9 @@ TEMPLATE_GROUPS = [
     ("Electro-thermal (heat in time)", ["Electro-thermal: MOSFET short circuit (25 V, 10 µs)",
         "Electro-thermal: PiN diode surge current (10 ms)", "Electro-thermal: NPN thermal runaway in time",
         "Electro-thermal: NPN on a good heat sink, in time", "Electro-thermal: Z_th of a power MOSFET die (TO-220)"]),
+    ("Ruggedness (avalanche, short circuit, ESD)", ["Ruggedness: Si power MOSFET, avalanche energy (UIS)",
+        "Ruggedness: SiC MOSFET 1200 V, short circuit", "Ruggedness: Si IGBT 1200 V, short circuit",
+        "Ruggedness: ggNMOS ESD clamp, TLP pulse", "Ruggedness: ggNMOS ESD clamp, human body model"]),
 ]
 def template_groups():
     """[(category, [names])] covering every template exactly once."""
@@ -8502,12 +8771,14 @@ api_trmethod= _opt("api3_tr_method",V,I,D)                                  # 0 
 api_method  = _opt("api3_set_method",V,I)                                    # 0 auto (Newton, Gummel where it fails), 1 Newton, 2 Gummel
 api_getmeth = _opt("api3_get_method",I,default=2)
 api_careful = _opt("api3_set_careful",V,I)                                   # 1: the careful path of "Run again from equilibrium" (see core)
+api_wcur    = _opt("api3_set_wcur",I,I,default=1)                            # terminal currents by weight functions: 0 never, 1 without generation, 2 always (0.4)
 api_dcused  = _opt("api3_get_dc_used",I,default=2)                           # last step: 1 Newton, 2 Gummel, 4 Gummel after Newton failed
 api_nwinfo  = _opt("api3_nw_info",I,DP,default=0)                            # out[10]: path, z-invariant, flops, bytes, tiny pivots, 4 timers, factorisations
 api_nwset   = _opt("api3_nw_set",D,I,D,default=0.)                           # tuning knob (see core), returns the old value
 api_nwmob   = _opt("api3_nw_mobcheck",I,D,DP,default=0)                      # Jacobian check incl. the mobility (out[9])
 api_tracc   = _opt("api3_tr_accept",I,D,default=0)                          # keep the level just solved (t)
 api_trback  = _opt("api3_tr_restore",I,default=0)                           # back to the newest held level
+api_trneg   = _opt("api3_tr_neg",I,D,default=0)                             # densities BDF2 would ask to be negative after dt (0.4)
 api_trend   = _opt("api3_tr_end",V)
 api_trload  = _opt("api3_tr_load",V,D,D)                                    # load in series: C (F), Rp across it (ohm)
 api_trvout  = _opt("api3_tr_vout",D,default=0.)                             # the load's voltage at the last level
@@ -8518,6 +8789,29 @@ api_trapf   = _opt("api3_tr_trap_f",D,I,default=-1.)                         # t
 api_dccirc  = _opt("api3_dc_circuit",I,I,D,D,DP,default=-1)                  # DC, terminal in a circuit G V + I = S: mask, G, S, out[4]
 api_nwiij   = _opt("api3_nw_iij",I,I,default=0)                              # exact avalanche derivatives: 0 off, 1 DC circuits, 2 always
 api_trapent = _opt("api3_trap_entries",I,I,I,I,IP,default=-1)               # node (i,j,l): first trap entry, count
+# 0.4: the avalanche gain (the pairs one generated pair makes on its way out; 1 = breakdown), see the core
+api_iigain  = _opt("api3_get_ii_gain",D,default=-1.)                         # of the state in hand, -1 not known
+api_getmodels=_opt("api3_get_models",I,default=0)
+api_trgrow  = _opt("api3_tr_growth",D,D,D,DP,default=0.)                      # a time level: the rate a trace of avalanche grows at
+api_iiloop  = _opt("api3_calc_ii_loop",D,default=-1.)                        # ... with the potential's answer (transistor action)
+api_iicalc  = _opt("api3_calc_ii_gain",D,default=-1.)                        # calculated for it (any solver's state)
+api_iibv    = _opt("api3_get_ii_bv",I,DP,default=0)                          # the last solve ended at breakdown: 1 gain = 1, 2 runaway
+api_iisite  = _opt("api3_get_ii_site",I,DP,default=0)                        # where the avalanche generates most (m)
+def ii_breakdown(c=None):
+    """How the last solve ended (0.4): None (at its voltages, or where it stalled), or
+    dict(kind, V, site): kind 1 - at the avalanche breakdown: the avalanche gain reaches 1 at the
+    contact voltages V (a list, or contact c's); kind 2 - below a runaway: from V on the current
+    grows from round to round of the solver though the gain is below 1 (the carriers the avalanche
+    leaves in a floating body or buffer open the source).  site: (x, y, z) in nm of the node that
+    generates most, or None."""
+    nc=_lib.api3_get_ncon(); b=(D*max(nc,32))(); k=int(api_iibv(b))
+    if k not in (1,2): return None
+    V=[float(b[i]) for i in range(nc)]
+    return dict(kind=k,V=V if c is None else V[c],site=ii_site())
+def ii_site():
+    """(x, y, z) in nm of the node where the last known avalanche generates most, or None."""
+    b=(D*3)()
+    return tuple(1e9*float(v) for v in b) if api_iisite(b) else None
 QE=1.602176634e-19                                                          # elementary charge (C)
 
 def carrier_charge():
@@ -8585,9 +8879,10 @@ class Job:
     def request_stop(self):
         self.stop=True; api_stop()
 
-def _fl_eval(fidx,V):
+def _fl_eval(fidx,V,rel=1e-3):
     """Put the floating node at V and solve: returns (I_net, tol, ok, V_reached).
-    I_net = total current INTO the device through the node's contacts."""
+    I_net = total current INTO the device through the node's contacts; tol: what
+    counts as none, rel of the largest terminal current or the resolution."""
     for c in fidx: api_setV(c,V)
     ok=api_resolve()
     Vr=api_Vsol(fidx[0])
@@ -8596,7 +8891,7 @@ def _fl_eval(fidx,V):
     Inet=sum(api_conI(c) for c in fidx)
     Imax=max([abs(api_conI(c)) for c in range(nc)]+[0.])
     Fl=sum(api_conF(c) for c in fidx)
-    return Inet, max(1e-3*Imax, 3.*Fl, 1e-30), bool(ok), Vr
+    return Inet, max(rel*Imax, 3.*Fl, 1e-30), bool(ok), Vr
 
 def solve_floating(fidx,V0,lo,hi,job=None,slope=None,vtol=1e-9,maxev=40,max_bad=0):
     """Zero-current (floating) node: find V in [lo,hi] such that the total
@@ -8607,8 +8902,10 @@ def solve_floating(fidx,V0,lo,hi,job=None,slope=None,vtol=1e-9,maxev=40,max_bad=
     regula falsi once both signs are known, bisection as a fallback); every
     evaluation continues from the previous solution.  max_bad > 0: give up
     after that many evaluations in a row fail to converge (past avalanche
-    breakdown every one would).
+    breakdown every one would).  With impact ionisation or band-to-band
+    tunnelling on: _float_gen.
     Returns (V, I_net, converged, evaluations, dI/dV estimate)."""
+    if int(api_getmodels())&M_GEN: return _float_gen(fidx,V0,lo,hi,job,vtol,max_bad=max_bad)
     a,b=float(lo),float(hi); fa=fb=None; side=0
     x=min(max(float(V0),a),b); hist=[]; ok=False; fx=0.; xr=x; found=False; bad=0
     for ev in range(1,maxev+1):
@@ -8648,6 +8945,53 @@ def solve_floating(fidx,V0,lo,hi,job=None,slope=None,vtol=1e-9,maxev=40,max_bad=
         if x2!=x1 and (f2-f1)/(x2-x1)>0: sl=(f2-f1)/(x2-x1)
     return xr,fx,found,len(hist),(sl or slope)
 
+def _float_gen(fidx,V0,lo,hi,job=None,vtol=1e-9,maxev=60,max_bad=0):
+    """solve_floating with impact ionisation or band-to-band tunnelling on (0.4), where two things differ.
+    The node's current has to vanish to a small part of the leakage, however small that is: the terminal
+    currents come from the weight functions (core, api3_set_wcur).  And it need not grow with V: past its
+    BV_CEO an open base's current is negative from 0 V up to where the gain falls at high injection, and
+    the next zero lies many decades of current higher.  So the search walks from V0, the last point's
+    level, in steps that grow (to 0.1 V: a junction takes no more) until the sign changes, and closes the
+    bracket by the Illinois method - on the current's logarithm (asinh) while the bracket spans more than
+    2 kT/q, on the current itself then.  A base's current is 1/beta of the collector's: zero is 1e-4 of
+    the largest current.  Where the currents' floor is not small beside them (the core's two evaluations
+    of a current disagree), anything passes for zero: such a state is solved once more from itself, as
+    long as that settles it."""
+    lo,hi=float(lo),float(hi); x=min(max(float(V0),lo),hi); a=b=fa=fb=None; step=0.025; side=bad=0; again=True
+    fx=0.; xr=x; ok=found=False; s=None; hist=[]; old=api_wcur(2); wd=[]
+    try:
+        for ev in range(1,maxev+1):
+            if job is not None:
+                if job.stop: break
+                job.ev=ev
+            fx,tol,ok,xr=_fl_eval(fidx,x,1e-4)
+            if ok and again and tol>0.01*max(abs(api_conI(c)) for c in range(_lib.api3_get_ncon())):
+                t0=tol; fx,tol,ok,xr=_fl_eval(fidx,x,1e-4); again=ok and tol<0.3*t0
+            hist.append((xr,fx)); s=tol if s is None else min(s,tol)
+            if ok and abs(fx)<=tol: found=True; break
+            bad=0 if ok else bad+1
+            if max_bad and bad>=max_bad: break
+            if fx>0.: b,fb=xr,fx; side=(side-1 if side<0 else -1)
+            else:     a,fa=xr,fx; side=(side+1 if side>0 else 1)
+            if a is not None and b is not None:
+                w=abs(b-a); wd.append(w)
+                if w<=vtol: found=ok; break
+                ga,gb=(fa,fb) if w<0.05 else (math.asinh(fa/s),math.asinh(fb/s))
+                if side>=2: gb*=0.5**(side-1)               # (one end replaced again: the other one is stale)
+                if side<=-2: ga*=0.5**(-side-1)
+                x=(a*gb-b*ga)/(gb-ga)
+                if len(wd)>3 and w>0.5*wd[-4]: x=0.5*(a+b)       # (slow: halve)
+                x=min(max(x,min(a,b)+0.01*w),max(a,b)-0.01*w)
+                continue
+            if (a is not None and a>=hi-vtol) or (b is not None and b<=lo+vtol): found=ok; break    # (at a rail)
+            d=step; step=min(2.*step,0.1) if ev<12 else 2.*step     # one sign so far: on, no further than the secant says
+            if len(hist)>=2:
+                (x1,f1),(x2,f2)=hist[-2],hist[-1]
+                if x2!=x1 and (f2-f1)/(x2-x1)>0.: d=min(d,max(1.3*abs(f2*(x2-x1)/(f2-f1)),0.2*d))
+            x=min(xr+d,hi) if fx<=0. else max(xr-d,lo)
+    finally: api_wcur(old)
+    return xr,fx,found,len(hist),None
+
 def run_sweep(cons,tgt,Vs,Ve,Np,flt=None,job=None,on_point=None,vapp=None,refine=True,max_fail=0,cap=None,
               trace=False,knee_fails=None):
     """Sweep the node `tgt` (contact indices, driven together) from Vs to Ve in
@@ -8674,9 +9018,21 @@ def run_sweep(cons,tgt,Vs,Ve,Np,flt=None,job=None,on_point=None,vapp=None,refine
     tunnelling on).  There the current rises by decades within a fraction
     of a volt (a 1N4148: 5e-14 to 7e-7 A between 115.5 and 116.5 V); at a
     fixed voltage inside it the problem is so ill-conditioned that the
-    solvers, which lag the generation, stall.  So (|V| >= 3 V, not with
-    flt; while no knee is traced, max_fail allows two more failed points:
-    a step past the knee lands on the well-posed high-current branch): (0)
+    solvers, which lag the generation, stall.  0.4: with impact ionisation
+    on, the avalanche gain tells where the breakdown is before the sweep
+    gets there.  It is computed on the way out while the device blocks
+    (less than 1 mA/cm^2 of its footprint), ln(gain) is nearly straight in
+    1/V, and the voltage where it reaches 1 is 'bv_gain'.  A point past it
+    is not solved by voltage: the sweep steps up to the breakdown (4/5 of
+    what is left at a time), and a current drive climbs the knee from
+    there up to the point's voltage (aim).  A state past it that a solver
+    takes for converged - near the resolution floor the leakage, not
+    multiplied - counts as failed (past_bd).  The rest is for where the
+    gain does not tell (band-to-band tunnelling, a current that rises
+    before the avalanche, a floating body) or the climb stalls (|V| >= 3 V,
+    not with flt; while no knee is traced, max_fail allows two more failed
+    points: a step past the knee lands on the well-posed high-current
+    branch): (0)
     steps away from 0 V are solved with the avalanche generation's
     exact derivatives in the Newton Jacobian (api_nwiij(2): lagged, the
     multiplication of a leakage at the current floor is accepted before it
@@ -8714,13 +9070,31 @@ def run_sweep(cons,tgt,Vs,Ve,Np,flt=None,job=None,on_point=None,vapp=None,refine
     Returns a dict of numpy arrays ordered along the sweep (+ 'stop_fail':
     the voltage where max_fail stopped it, NaN if it did not; 'idrv': True
     at the current-driven points; 'traced': the index of the first of them,
-    -1 if none; 'trace_dir': 'down' (traced from above) or 'up' (climbed
-    by current); 'false_dropped', 'refilled': counts).  A traced sweep keeps the order it was solved in (not sorted
-    by V: a knee with snapback is not single-valued in V).
+    -1 if none; 'trace_dir': 'down' (traced from above), 'up' (climbed by
+    current) or 'fold' (only the points of (4)); 'false_dropped',
+    'refilled': counts; 'fold': the voltage at which the I-V folds back,
+    NaN if it does not).  A traced sweep keeps the order it was solved in
+    (not sorted by V: a knee with snapback is not single-valued in V).
+    (4) 0.4: a point past the knee that fails is approached by a current
+    drive first, and where that gets there so are the points after it (until
+    it stalls once).  Where its voltage, or that of a climb along the knee,
+    comes back by 2 % without getting to the point, the I-V folds: no higher
+    voltage has a state on this branch, and the sweep ends there with the
+    fold's points kept.
     knee_fails (0.3.3; default KNEE_FAILS = 12): the failed solves at |V| >= 3 V that the steps (1)-(1d)
     may spend in all - past them no more retries, and max_fail ends the sweep as without trace; and
     once two smaller steps of (1) failed before any knee is traced, (1d) climbs by current at once
-    (when it can) instead of halving on (the NPN avalanche BV_CES sweep: 261 s, was 690 s)."""
+    (when it can) instead of halving on (the NPN avalanche BV_CES sweep: 261 s, was 690 s; 0.4: before (1)
+    where the last good point has twice the current of the one before it, 160 s).
+    0.4: in a wide-gap device whose leakage lies far below the currents' resolution (4H-SiC, GaN
+    blocking) no knee can show; the core follows the avalanche gain instead (ii_breakdown) and a
+    point past the breakdown ends the sweep at once: the last state below it is recorded, 'bv_gain'
+    is the swept voltage where the gain reaches 1 ('bv_kind' 1), or from which the current runs
+    away through a floating body or buffer (2), 'bv_site' the node (nm) that generates most; 'gain'
+    is every point's avalanche gain where the core knows it (NaN elsewhere).
+    flt with a generation model on (0.4): where the open terminal's transistor runs away (the current
+    rises a thousandfold within a step) the step is halved five times, 'bv_gain' is the middle of the last
+    interval ('bv_kind' 3), and with max_fail the sweep ends two points further on, on the branch above."""
     nc=len(cons); Np=max(1,int(Np))
     vapp=list(vapp) if vapp is not None else [c.V for c in cons]
     tgt=list(tgt); flt=[c for c in (flt or []) if c not in tgt]
@@ -8728,12 +9102,51 @@ def run_sweep(cons,tgt,Vs,Ve,Np,flt=None,job=None,on_point=None,vapp=None,refine
     for c in range(nc):
         if c not in tgt and c not in flt: api_setV(c,vapp[c])
     Vv=np.linspace(Vs,Ve,Np) if Np>1 else np.array([float(Vs)])
-    R=dict(V=[],I=[],F=[],conv=[],Vf=[],nev=[],t=[],Qn=[],Qp=[],dcm=[])
+    R=dict(V=[],I=[],F=[],conv=[],Vf=[],nev=[],t=[],Qn=[],Qp=[],dcm=[],gain=[])
     if cap: R.update(K=[],capm=[],capr=[],capn=[])
     fixed=[vapp[c] for c in range(nc) if c not in flt and c not in tgt]
     span=max(fixed+[Vs,Ve])-min(fixed+[Vs,Ve]) or 1.
-    st={"slope":None}
+    bvs=[]                                            # breakdowns by the avalanche gain (ii_breakdown), in the order found
+    st={"slope":None}; gen=bool(int(api_getmodels())&M_GEN)
     if job is not None: job.N=Np; job.extra=0
+    # 0.4: the avalanche gain on the way out while the device blocks (less than 1 mA/cm2 of its footprint).  Near the
+    # breakdown the round-off of the currents is multiplied like the leakage, and a solver takes a state past it for
+    # converged - a 52 V diode "held" 56 V with its leakage; only the gain, above 1, tells that there is none.
+    glo=[]; gnext=[3.]; lost=[False]                  # (|V|, gain) below 1, the |V| of the next one; lost: the core found the breakdown (ii_breakdown)
+    Ibl=10.*(api_xs(api_Nx()-1)-api_xs(0))*(api_zs(api_Nz()-1)-api_zs(0))
+    def gain1():
+        """|V| where ln g of the last two gains, straight in 1/V, reaches 0 (None: not known)"""
+        if len(glo)<2 or not glo[-1][1]>glo[-2][1]: return None
+        (x0,g0),(x1,g1)=glo[-2:]; q=1./x1+math.log(g1)*(1./x0-1./x1)/math.log(g1/g0)
+        return 1./q if q>0. else None
+    def vbd():
+        """|V| of the breakdown: found (bvs), or what the gains so far tell (None: not known)"""
+        return abs(bvs[0]["V"]) if bvs else gain1()
+    def past_bd(V):
+        """True: the converged state in hand at the swept voltage V lies past the breakdown (which goes into bvs)"""
+        x=abs(V)
+        if bvs: return x>abs(bvs[0]["V"])
+        if x<gnext[0]: return False
+        g=float(api_iicalc())
+        if g<0.: gnext[0]=float("inf"); return False           # (no such model, or a mesh that has no gain)
+        if g<1.:
+            glo.append((x,max(g,1e-300))); b=vbd()
+            gnext[0]=x if g>0.5 else min(2.*x,0.5*(x+b)) if b else 1.25*x
+            return False
+        if glo:                                                # between the last gain below 1 and this one
+            (x0,g0),(x1,g1)=glo[-1],(x,g); sg=1. if V>0 else -1.; b=x1; site=ii_site()
+            for _ in range(8):
+                f0,f1=math.log(g0),math.log(g1); b=1./(1./x0-(1./x0-1./x1)*f0/(f0-f1))
+                if x1-x0<2e-4*x1: break
+                for c in tgt: api_setV(c,sg*b)
+                if not api_resolve(): break
+                gb=float(api_iicalc())
+                if not gb>0.: break
+                if gb<1.: x0,g0=b,gb
+                else: x1,g1=b,gb; site=ii_site()
+                if abs(gb-1.)<2e-4: break
+            bvs.append(dict(V=sg*b,kind=1,site=site))
+        return True
     def solve_at(Vt,guess):
         for c in tgt: api_setV(c,Vt)
         if flt:
@@ -8743,11 +9156,17 @@ def run_sweep(cons,tgt,Vs,Ve,Np,flt=None,job=None,on_point=None,vapp=None,refine
             st["slope"]=sl
         else:
             ok=bool(api_resolve()); ne=1; Vx=float("nan")
+        bd=None if ok or flt else ii_breakdown(tgt[0])
+        if bd:
+            bvs.append(bd); lost[0]=True
+            if bvs[0]["kind"]==bd["kind"]==1: bvs[0]=bd         # (found from closer by than the first)
+        if ok and gchk and abs(Vt)>=3. and abs(sum(api_conI(c) for c in tgt))<Ibl and past_bd(Vt): ok=False
         if not ok and trace and abs(Vt)>=3.: nkf[0]+=1          # (0.3.3: the knee's failed solves, bounded)
+        ag=float(api_iigain()) if ok else -1.
         Vr=api_Vsol(tgt[0]); Qn,Qp=carrier_charge()
         rec=dict(V=(Vr if (ok and Vr==Vr) else Vt),I=[api_conI(c) for c in range(nc)],     # (a failed point: its target)
                  F=[api_conF(c) for c in range(nc)],conv=bool(ok),Vf=Vx,nev=ne,t=time.time(),Qn=Qn,Qp=Qp,
-                 dcm=int(api_dcused()))
+                 dcm=int(api_dcused()),gain=ag if ag>=0. else float("nan"))
         if cap:
             n=len(cap["groups"]); r=None
             if ok and not (job is not None and job.stop):
@@ -8768,27 +9187,59 @@ def run_sweep(cons,tgt,Vs,Ve,Np,flt=None,job=None,on_point=None,vapp=None,refine
         V=np.array(R["V"]); Vf=np.array(R["Vf"],dtype=float)
         o=np.argsort(np.abs(V-Vt))
         if len(o)>=2 and V[o[0]]!=V[o[1]]:
-            a,b=o[0],o[1]; return Vf[a]+(Vf[a]-Vf[b])*(Vt-V[a])/(V[a]-V[b])
+            a,b=o[0],o[1]; dv=(Vf[a]-Vf[b])*(Vt-V[a])/(V[a]-V[b])
+            return Vf[a]+(max(-0.05,min(0.05,dv)) if gen else dv)       # (past an open base's runaway the last points say nothing)
         return Vf[o[0]]
+    imax=lambda r: max(abs(x) for x in r["I"])
+    def jump(a,b):                                     # an open base's runaway: the current rises a thousandfold and more
+        return a["conv"] and b["conv"] and abs(b["V"])>abs(a["V"])>=0.5 and imax(b)>1e3*max(imax(a),min(b["F"]))
     dVmax=0.08*span; dVin_min=abs(Ve-Vs)/max(Np-1,1)/32.; budget=3*Np
-    prev=None; nfail=0; stop_fail=float("nan")
+    prev=None; nfail=0; stop_fail=float("nan"); nrun=-1
     trace=bool(trace) and not flt and int(api_dccirc(0,0.,0.,(D*4)()))>=0   # (the current drive needs the coupled Newton)
+    gchk=trace and bool(int(api_getmodels())&M_II)
     idrv=[]; trc=[-1]; good=[-1]                      # good: index of the last converged record
     nfalse=[0]; nfill=[0]; tdir=["down"]; climbed=[False]; nover=[0]; nkf=[0]
     kmax=KNEE_FAILS if knee_fails is None else int(knee_fails)
     def kbud(): return nkf[0]<kmax and not (job is not None and job.stop)
-    gk=[-1]; gst=[None]; nback=[0]       # the last good point of the sweep's own grid and its state (trace)
+    gst=[None]                           # the good point's state (mark)
+    gk=[-1]; gkst=[None]; nback=[0]      # the last good point of the sweep's own grid and its state (trace)
+    fld=[float("nan")]; folded=False     # past the knee: the voltage at which the I-V folds back (fold); stalled once: not tried again
+    bycur=False                          # ... a voltage step failed there where the current drive went on: the next points by current too
+    ended=[False]; noaim=[False]; drv=[None]     # aim: no point past the breakdown can be solved; not to be tried again; climb's last drive
     def Iof(rec): return sum(rec["I"][c] for c in tgt)
     def Fof(rec): return sum(abs(rec["F"][c]) for c in tgt)
     def R_at(i): return {kk:R[kk][i] for kk in R}
     def drop(i):
         for kk in R: del R[kk][i]
         del idrv[i]
+    def st_save():
+        """the state in the core and the voltages it solves: after a failed step those of its last solved part"""
+        return get_state(),[(c,float(api_Vsol(c))) for c in tgt]
+    def st_back(kp,Vd):
+        """st_save()'s state back, at its own voltages (Vd: where the core does not know them) - at any other its contacts
+        and its inside do not fit, and no step from it converges"""
+        for c,v in kp[1]: api_setV(c,v if v==v else Vd)
+        if kp[0] is not None: set_state(kp[0])
+    def mark(i):
+        """record i is the last good one, and its state is in the core"""
+        good[0]=i
+        if trace and abs(float(R["V"][i]))>=3.: gst[0]=st_save()
+    def stand(rec):
+        """the state of the good record rec in the core: where a failed step left the last part that it solved, solved back;
+        where that is one of the low states that the knee's ill-conditioning lets through, or fails, the state kept with it.
+        False without one: a current drive from there would start somewhere else"""
+        Vg=float(rec["V"])
+        for c in tgt: api_setV(c,Vg)
+        ok=abs(float(api_Vsol(tgt[0]))-Vg)<1e-9*max(1.,abs(Vg)) or bool(api_resolve())
+        if ok and abs(sum(api_conI(c) for c in tgt))>=0.5*abs(Iof(rec))-4.*Fof(rec): return True
+        if gst[0] is None or abs(gst[0][1][0][1]-Vg)>1e-9*max(1.,abs(Vg)): return ok
+        st_back(gst[0],Vg); return True
     def retry(Vt,frac=0.25):
         """a failed point again in smaller steps from the last good one, the avalanche generation coupled
         into the Newton Jacobian (in smaller steps the voltage climbs the knee where a whole step stalls):
         a quarter of the way first, a step that fails halved (to 1/256), one that converges x1.5; a point
-        below the knee stays (the last good one), the first above it (or Vt) is returned; at most 20 solves"""
+        below the knee stays (the last good one), the first above it (or Vt) is returned; at most 20 solves.
+        None also once these steps have told the breakdown (told): aim gets on from there"""
         old=int(api_nwiij(2)); nf=0
         try:
             V0=float(R["V"][good[0]]); h=frac*(Vt-V0); n=0
@@ -8799,9 +9250,11 @@ def run_sweep(cons,tgt,Vs,Ve,Np,flt=None,job=None,on_point=None,vapp=None,refine
                 r=solve_at(Vn,0.); idrv.append(False); i=len(R["V"])-1; lo=R_at(good[0]); n+=1
                 if r["conv"] and abs(Iof(r))>=abs(Iof(lo))-2.*Fof(lo):          # (at the floor: its noise)
                     if Vn==Vt or abs(Iof(r))>100.*max(abs(Iof(lo)),Fof(lo)): return r
-                    good[0]=i; h*=1.5
+                    mark(i); h*=1.5
+                    if told(Vt): return None
                 else:
                     drop(i); h*=0.5; nf+=1             # (0.3.3: two failures with the current resolved: the climb next)
+                    if r["conv"]: stand(lo)            # (a low state: not one to go on from)
                     if abs(h)<abs(Vt-V0)/256.: break
         finally: api_nwiij(old)
         return None
@@ -8838,7 +9291,7 @@ def run_sweep(cons,tgt,Vs,Ve,Np,flt=None,job=None,on_point=None,vapp=None,refine
         """past the knee and back, when every voltage step into it stalled (retry): from the last good point
         straight to 1, 2 and 4 sweep steps beyond Vt (on the high-current branch the problem is well posed,
         inside the knee it is not), then back to Vt by voltage from there.  Returns Vt's record or None"""
-        lo=R_at(good[0]); Vg=float(lo["V"]); thr=100.*max(abs(Iof(lo)),Fof(lo)); st0=get_state()
+        lo=R_at(good[0]); Vg=float(lo["V"]); thr=100.*max(abs(Iof(lo)),Fof(lo)); st0=st_save()
         dv=abs(float(Vv[1]-Vv[0])) if len(Vv)>1 else 1.; sd=1. if Vt>Vg else -1.
         old=int(api_nwiij(2))
         try:
@@ -8849,46 +9302,162 @@ def run_sweep(cons,tgt,Vs,Ve,Np,flt=None,job=None,on_point=None,vapp=None,refine
                     r2=solve_at(Vt,0.); idrv.append(False)
                     if r2["conv"] and abs(Iof(r2))>thr: return r2
                     drop(len(R["V"])-1)
-                for c in tgt: api_setV(c,Vg)
-                if st0 is not None: set_state(st0)
+                st_back(st0,Vg)
         finally: api_nwiij(old)
         return None
     def can_climb(gi=None):
         lo=R_at(good[0] if gi is None else gi)
         return abs(Iof(lo))>=30.*Fof(lo)
+    def steep():
+        """the last good point lies on the rise of a knee: twice the current of the one before it, a thousand floors at least"""
+        i=good[0]; j=next((k for k in range(i-1,-1,-1) if R["conv"][k]),-1)
+        return j>=0 and abs(Iof(R_at(i)))>=max(1e3*Fof(R_at(i)),2.*abs(Iof(R_at(j))))
     def climb(Vt,gi=None,keep=False):
-        """the knee climbed by a current drive from the last good point, when every voltage step into it
-        stalled (retry): log steps up from twice its current (30 of its resolution floors at least) until
-        the voltage passes Vt, then Vt itself by voltage from there (past the knee the problem is well
-        posed); the converged points below Vt go in before it.  Returns Vt's record or None"""
+        """the knee climbed by a current drive from the last good point (30 of its resolution floors at least):
+        log steps up from twice its current until the voltage is Vt, at most to 1e7 A/cm2 of the footprint (more
+        than any device carries, and each step takes seconds there); the converged points below Vt go in before
+        it.  Returns Vt's record (at) or None (0.4: with fld[0] set where the voltage came back instead of
+        reaching Vt, as in fold)"""
         lo=R_at(good[0] if gi is None else gi); Vg=float(lo["V"]); Il=abs(Iof(lo)); Fl=Fof(lo)
         if not Il>=30.*Fl: return None                    # (from a current at its floor a current drive cannot move)
         sg=1. if Iof(lo)>0 else -1.
-        I0=2.*Il; st0=get_state()
-        for c in tgt: api_setV(c,Vg)
+        I0=2.*Il; st0=st_save(); T=None; n=min(36,int(3.*math.log10(1e10*Ibl/I0))) if I0<1e10*Ibl else 0
         try:
-            T=run_sweep_circuit(cons,tgt,"I",sg*I0,sg*I0*1e12,37,job=job,vapp=vapp,follow=False,max_fail=1,vstop=Vt)
+            if n and stand(lo):
+                T=run_sweep_circuit(cons,tgt,"I",sg*I0,sg*I0*10.**(n/3.),n+1,job=job,vapp=vapp,log=True,follow=False,
+                                    max_fail=1,vstop=Vt,vback=None if keep else 0.1)   # (a dip of less than a tenth: gone through)
         except ValueError:
-            T=None
+            pass
+        drv[0]=T
         if job is not None: job.N=Np
-        r=None
-        if T is not None and np.any(T["conv"]):
-            kc=[k for k in range(len(T["V"])) if T["conv"][k]]
-            Ilast=abs(sum(T["I"][kc[-1]][c] for c in tgt))
-            old=int(api_nwiij(2))
-            try: r=solve_at(Vt,0.)
-            finally: api_nwiij(old)
-            idrv.append(False)
-            if not (r["conv"] and abs(Iof(r))>=0.5*Ilast):          # (a false low state at Vt: not taken)
-                drop(len(R["V"])-1); r=None
+        r=None; kc=[k for k in range(len(T["V"])) if T["conv"][k]] if T is not None else []
+        if not keep and folds(T,kc,Vt,Vg): return None
+        if kc: r=at(Vt,T,kc)
         if r is None:
-            for c in tgt: api_setV(c,Vg)
-            if st0 is not None: set_state(st0)
+            st_back(st0,Vg)
             return None
-        ins=[k for k in kc if abs(float(T["V"][k]))<abs(Vt)]
+        ins=[k for k in kc if abs(float(T["V"][k]))<abs(Vt)-landed(Vt)]
         ih=len(R["V"])-1; put(T,ins,ih)
         if not keep: trc[0]=ih if ins else 0; tdir[0]="up"
         return r
+    def landed(Vt): return 1e-5*max(1.,abs(Vt))              # (a current drive that ended here ended at Vt)
+    def at(Vt,T,kc):
+        """Vt's record from where the current drive T (converged points kc) has ended: its last point where that is Vt,
+        otherwise (and in a C-V sweep, which measures there) Vt by voltage from it; None where that fails, or lands on a
+        low state (a false one)"""
+        if not cap and abs(float(T["V"][kc[-1]])-Vt)<=landed(Vt):
+            put(T,[kc[-1]],len(R["V"])); r=R_at(len(R["V"])-1)
+            if on_point: on_point(len(R["V"])-1,r)
+            return r
+        kb=[k for k in kc if abs(float(T["V"][k]))<abs(Vt)] or kc                    # (the last one before Vt: at Vt it is more)
+        Ilow=abs(sum(T["I"][kb[-1]][c] for c in tgt)); old=int(api_nwiij(2))
+        try: r=solve_at(Vt,0.)
+        finally: api_nwiij(old)
+        idrv.append(False)
+        if r["conv"] and abs(Iof(r))>=0.5*Ilow: return r
+        drop(len(R["V"])-1); return None
+    def near(Vt,lim):
+        """up to the breakdown voltage b by voltage steps that each take 4/5 of what is left, until that is below lim*b and
+        the current a thousand of its floors.  Returns a record past the knee and short of Vt where a step lands there;
+        otherwise None - with the breakdown in bvs, or noaim[0] set where the steps fail before it (a floating body that
+        runs away with a gain below 1), or neither: Vt does not lie past it.  A state of the uncoupled solvers (dcm 2)
+        whose current does not grow with the gain (at its floor, or a leakage that hardly multiplies) goes to 0.25 % of
+        b only: no knee can show there, and those solvers take a minute a step close to a gain of 1"""
+        sg=1. if Vt>0 else -1.; f=0.8; old=int(api_nwiij(2)); p=None; ng=0
+        try:
+            for _ in range(16):
+                b=vbd(); lo=R_at(good[0]); x=abs(float(lo["V"])); Il=abs(Iof(lo)); Fl=Fof(lo)
+                if b is None or not bvs and b>=1.3*abs(Vt): return None
+                if not bvs and abs(glo[-1][0]-x)>1e-9*x:                  # (its current is no longer a small one: past_bd did not look)
+                    if not stand(lo): return None
+                    g=float(api_iicalc()); x0,g0=glo[-1]
+                    if not g>g0: return None
+                    if g<1.: glo.append((x,g)); b=vbd()
+                    else:                                                 # (on the knee already, within the gain's own error)
+                        f0,f1=math.log(g0),math.log(g); b=1./(1./x0-(1./x0-1./x)*f0/(f0-f1))
+                        bvs.append(dict(V=sg*b,kind=1,site=ii_site()))
+                if not bvs and (b>=1.01*abs(Vt) or x+f*(b-x)>=abs(Vt)): return None
+                unc=int(lo["dcm"])==2
+                if unc and bvs and bvs[0]["kind"]==1 and glo and x>glo[-1][0]*(1.+1e-9) and stand(lo):
+                    g=float(api_iicalc())                                 # (a failed step told b from farther away: two gains here do it better)
+                    if glo[-1][1]<g<1.:
+                        glo.append((x,g)); ng+=1; bg=gain1()
+                        if ng>1 and bg: b=bg; bvs[0]["V"]=sg*b
+                flat=unc and (Il<=4.*Fl or p is not None and (Il/max(p[1],Fl))**2*(b-x)<b-p[0])
+                if b-x<(lim if Il>1e3*Fl else 2.5e-3 if flat else 1e-6 if Il>4.*Fl else 1e-4)*b: break
+                r=solve_at(sg*(x+f*(b-x)),0.); idrv.append(False); i=len(R["V"])-1
+                if r["conv"] and abs(Iof(r))>100.*max(Il,Fl): return r
+                if r["conv"] and abs(Iof(r))>=Il-2.*Fl: p=(x,Il); mark(i); continue
+                drop(i); f*=0.5
+                if r["conv"]: stand(lo)                                   # (a low state: not one to go on from)
+                if job is not None and job.stop: return None
+                if lim>1e-3 and Il>100.*Fl: break                         # (the current drive gets on from here)
+                if f<0.09 or not kbud(): noaim[0]=True; return None
+        finally: api_nwiij(old)
+        b=vbd()
+        if not bvs and b<abs(Vt): bvs.append(dict(V=sg*b,kind=1,site=ii_site()))
+        return None
+    def told(Vt):
+        """the gain has told a breakdown before Vt, and aim has not been tried"""
+        b=vbd() if gchk and trc[0]<0 and not climbed[0] and not noaim[0] else None
+        return b is not None and b<abs(Vt)
+    def aim(Vt):
+        """0.4: the knee by its breakdown voltage.  Where Vt lies past the voltage at which the avalanche gain reaches 1
+        (vbd), the sweep goes up to that by voltage first (near): below it a state exists, and close to it the multiplied
+        leakage stands clear of the currents' round-off.  From there a current drive climbs the knee to Vt (climb; where it
+        stalls, again from closer by).  Returns Vt's record - or None: Vt is not past the breakdown; or, with ended[0] set,
+        the sweep is over: the leakage stays below the round-off (4H-SiC, GaN: no knee can show), the I-V folds back or
+        every drive stalls (the points that the last one reached stay)"""
+        T=None
+        for lim in (2e-3,2e-4,2e-5):
+            r=near(Vt,lim)
+            if r is not None or not climbed[0] and (noaim[0] or not bvs or abs(bvs[0]["V"])>=abs(Vt)): return r
+            if job is not None and job.stop: return None
+            climbed[0]=True
+            if not can_climb(): break
+            r=climb(Vt)
+            if r is not None: return r
+            T=drv[0]
+            if fld[0]==fld[0] or noaim[0] or not kbud(): break
+        if T is not None and fld[0]!=fld[0] and not (job is not None and job.stop):
+            r=overshoot(Vt)
+            if r is not None: return r
+            Il=abs(Iof(R_at(good[0]))); kc=[k for k in range(len(T["V"])) if T["conv"][k] and abs(sum(T["I"][k][c] for c in tgt))>Il]
+            if kc: trc[0]=len(R["V"]); tdir[0]="up"; put(T,kc,len(R["V"]))
+        ended[0]=not (job is not None and job.stop)
+        return None
+    def folds(T,kc,Vt,Vg):
+        """a current drive T (converged points kc) from the good point at Vg that has come back by 2 % of its largest
+        voltage without reaching Vt: its points until then stay, fld[0] is the voltage of the fold"""
+        va=[abs(float(T["V"][k])) for k in kc]
+        if not va or va[-1]>=abs(Vt)-landed(Vt) or va[-1]>=0.98*max(max(va),abs(Vg)): return False
+        j=int(np.argmax(va)); fld[0]=float(T["V"][kc[j]]) if va[j]>abs(Vg) else Vg
+        n=next(k for k in range(j,len(va)) if va[k]<0.98*abs(fld[0]))+1
+        if trc[0]<=0: trc[0]=len(R["V"]); tdir[0]="fold"              # (kept in the order it was traced)
+        put(T,kc[:n],len(R["V"])); return True
+    def fold(Vt):
+        """past the knee, where a voltage step failed (0.4): the curve followed from the last good point by a current
+        drive, 15 % a step.  Its voltage reaches Vt: Vt's record is returned, the points on the way go in before it.
+        Or it comes back by 2 %: the I-V folds there (snapback: a parasitic transistor opens, or the carriers' own
+        charge turns the field over) and no higher voltage has a state on this branch; the points stay and
+        fld[0], the fold's voltage, ends the sweep.  None and the state back where the drive stalls before either"""
+        lo=R_at(good[0]); Vg=float(lo["V"]); Il=abs(Iof(lo)); sg=1. if Iof(lo)>0 else -1.; st0=st_save(); T=None
+        try:
+            if stand(lo):
+                T=run_sweep_circuit(cons,tgt,"I",sg*1.15*Il,sg*1.15**40*Il,40,job=job,vapp=vapp,follow=False,max_fail=1,
+                                    vstop=Vt,vback=0.02)
+        except ValueError:
+            pass
+        if job is not None: job.N=Np
+        kc=[k for k in range(len(T["V"])) if T["conv"][k]] if T is not None else []
+        if folds(T,kc,Vt,Vg): return None
+        va=[abs(float(T["V"][k])) for k in kc]
+        if va and va[-1]>=abs(Vt)-landed(Vt):
+            r=at(Vt,T,kc)
+            if r is not None:
+                put(T,[k for k,v in zip(kc,va) if v<abs(Vt)-landed(Vt)],len(R["V"])-1); return r
+        st_back(st0,Vg)
+        return None
     def knee(ih):
         """trace the knee down from the high-current record ih (the present state)"""
         lo=R_at(good[0]); hi=R_at(ih); sg=1. if Iof(hi)>0 else -1.
@@ -8923,53 +9492,90 @@ def run_sweep(cons,tgt,Vs,Ve,Np,flt=None,job=None,on_point=None,vapp=None,refine
         if job is not None:
             if job.stop: break
             job.k=k; job.ev=0
-        if trace and good[0]>=0 and abs(Vt)>=3. and abs(Vt)>abs(float(R["V"][good[0]])):
+        nb=len(bvs); dark=good[0]<0 or abs(Iof(R_at(good[0])))<4.*Fof(R_at(good[0]))     # (no knee to be seen)
+        outw=trace and good[0]>=0 and abs(Vt)>=3. and abs(Vt)>abs(float(R["V"][good[0]]))
+        g0=good[0]; rec=aim(Vt) if outw and gchk and trc[0]<0 and not climbed[0] and not noaim[0] else None
+        if ended[0]: stop_fail=float(Vt); break
+        if bycur and outw:
+            rec=fold(Vt); bycur=rec is not None; folded=not bycur
+            if fld[0]==fld[0]: stop_fail=float(Vt); break
+        if job is not None and job.stop: break
+        if rec is not None: pass
+        elif outw:
             # towards breakdown: the avalanche generation coupled into the Newton Jacobian (with it lagged, the
             # leakage below the knee sits at the current floor, so the Gummel loop accepts a multiplication that
             # has not settled, and from that state no step into the knee converges); a state whose current fell
             # is the ill-conditioned false solution the core's NW_IIJ note describes: solved again without it
-            st0=get_state(); Vg=float(R["V"][good[0]]); lo=R_at(good[0]); old=int(api_nwiij(2))
+            # (past the knee Newton alone: where it fails the current drive gets on at once, the slower loops hardly ever)
+            st0=st_save(); Vg=float(R["V"][good[0]]); lo=R_at(good[0]); old=int(api_nwiij(2))
+            nwt=trc[0]>=0 and not folded and can_climb() and int(api_getmeth())==0
+            if nwt: api_method(1)
             try: rec=solve_at(Vt,guess_at(Vt))
-            finally: api_nwiij(old)
-            if rec["conv"] and abs(Iof(rec))<0.5*abs(Iof(lo))-4.*Fof(lo) and st0 is not None:
+            finally:
+                api_nwiij(old)
+                if nwt: api_method(0)
+            if rec["conv"] and abs(Iof(rec))<0.5*abs(Iof(lo))-4.*Fof(lo) and st0[0] is not None:
                 for kk in R: del R[kk][-1]
-                for c in tgt: api_setV(c,Vg)
-                set_state(st0); rec=solve_at(Vt,guess_at(Vt))
+                st_back(st0,Vg); rec=solve_at(Vt,guess_at(Vt))
         else:
             rec=solve_at(Vt,guess_at(Vt))
-        idrv.append(False)
-        g0=good[0]
-        if trace and abs(Vt)>=3. and good[0]>=0 and not (job is not None and job.stop):
+        if len(idrv)<len(R["V"]): idrv.append(False)
+        over=lost[0] and len(bvs)>nb and dark and not (outw and told(Vt))                # (and nothing left to try)
+        if not rec["conv"] and over and (k==len(Vv)-1 or (abs(Vv[k+1])>abs(Vt) and Vv[k+1]*Vt>0)):
+            # beyond the breakdown, on the way out: no state exists from there on, and no retry finds one;
+            # the core holds the last state below it, which takes the failed point's place
+            Vr=float(api_Vsol(tgt[0])); drop(len(R["V"])-1); stop_fail=float(Vt)
+            if Vr==Vr and (good[0]<0 or abs(Vr-float(R["V"][good[0]]))>1e-6*max(1.,abs(Vr))):
+                solve_at(Vr,0.); idrv.append(False)
+                if not R["conv"][-1]: drop(len(R["V"])-1)
+            break
+        if trace and abs(Vt)>=3. and good[0]>=0 and not over and not (job is not None and job.stop):
             if not rec["conv"]:
                 fr=R_at(len(R["V"])-1); drop(len(R["V"])-1)  # (the failed record, set aside)
-                r2=retry(Vt) if kbud() else None
+                r2=None
+                if outw and told(Vt):
+                    r2=aim(Vt)
+                    if ended[0]: stop_fail=float(Vt); break
+                if r2 is None and trc[0]>=0 and not folded and can_climb():
+                    r2=fold(Vt); bycur=r2 is not None; folded=not bycur
+                    if fld[0]==fld[0]: stop_fail=float(Vt); break
+                if r2 is None and trc[0]<0 and not climbed[0] and steep():
+                    # 0.4: on a rise that stands clear of the round-off the current drive goes first (a voltage step fails there more
+                    # often than not, and takes 15-60 s on a 2-D device to do so)
+                    climbed[0]=True; r2=climb(Vt)
+                    if fld[0]==fld[0]: stop_fail=float(Vt); break
+                if r2 is None and kbud(): r2=retry(Vt)
+                if r2 is None and outw and told(Vt):          # (the sweep's own steps were too coarse for it)
+                    r2=aim(Vt)
+                    if ended[0]: stop_fail=float(Vt); break
                 # 0.3.3: the current drive straight after the smaller steps when the last good point's current
                 # is well above its resolution floor (a snapback knee: there the voltage steps only stall)
                 if r2 is None and trc[0]<0 and not climbed[0] and kbud() and can_climb():
                     climbed[0]=True; r2=climb(Vt)
+                    if fld[0]==fld[0]: stop_fail=float(Vt); break
                 if r2 is None and trc[0]<0 and nover[0]<2 and kbud():
                     nover[0]+=1; r2=overshoot(Vt)
-                if (r2 is None and trc[0]<0 and nback[0]<1 and gst[0] is not None and 0<=gk[0]<good[0]
+                if (r2 is None and trc[0]<0 and nback[0]<1 and gkst[0] is not None and 0<=gk[0]<good[0]
                         and kbud()):
                     # the smaller steps reached a state from which nothing goes on (an unsettled solution the
                     # knee's ill-conditioning let through): those steps go, and the climb starts again from the
                     # grid's last good point with another first step
                     nback[0]+=1
                     for kk_ in range(len(R["V"])-1,gk[0],-1): drop(kk_)
-                    good[0]=gk[0]
-                    for c in tgt: api_setV(c,float(R["V"][gk[0]]))
-                    set_state(gst[0])
+                    good[0]=gk[0]; gst[0]=gkst[0]; st_back(gst[0],float(R["V"][gk[0]]))
                     r2=retry(Vt,0.1)
                     if r2 is None: r2=overshoot(Vt)
                 if r2 is None and trc[0]<0 and not climbed[0] and kbud():
                     climbed[0]=True; r2=climb(Vt)
+                    if fld[0]==fld[0]: stop_fail=float(Vt); break
                 if r2 is not None: rec=r2
                 else:
                     for kk in R: R[kk].append(fr[kk])
                     idrv.append(False)
             if rec["conv"] and trc[0]<0:
                 lo=R_at(good[0])
-                if abs(Iof(rec))>100.*max(abs(Iof(lo)),Fof(lo)):
+                if abs(Iof(rec))>100.*max(abs(Iof(lo)),Fof(lo)) and not (gchk and abs(Iof(rec))<Ibl and 0.<=float(api_iicalc())<0.02):
+                    # (not where the device still blocks and hardly anything ionises: a first step out of 0 V)
                     knee(len(R["V"])-1)
                     if trc[0]<0: trc[0]=0                    # (tried: once per sweep)
                     elif abs(float(rec["V"])-Vt)>1e-6*max(1.,abs(Vt)) and not (job is not None and job.stop):
@@ -8979,14 +9585,28 @@ def run_sweep(cons,tgt,Vs,Ve,Np,flt=None,job=None,on_point=None,vapp=None,refine
                         if r3 is not None: rec=r3
             if rec["conv"]: fill(g0,len(R["V"])-1)
         if rec["conv"]:
-            good[0]=len(R["V"])-1
-            if trace and trc[0]<0 and abs(Vt)>=3.: gk[0]=good[0]; gst[0]=get_state()
+            mark(len(R["V"])-1)
+            if trace and trc[0]<0 and abs(Vt)>=3.: gk[0]=good[0]; gkst[0]=gst[0]
         nfail=0 if rec["conv"] else nfail+1
         # (while a knee is still to be traced, two more points: a step past the knee lands on the high-current
         # branch, which is well posed, and the trace then fills the knee from there)
         if max_fail and nfail>=max_fail+(2 if trace and trc[0]<0 and kbud() else 0) and k<len(Vv)-1:
             stop_fail=float(Vt); break
-        if flt and refine and prev is not None:
+        if nrun>=0:                                     # past an open terminal's runaway: two points of the branch above
+            nrun+=1
+            if max_fail and nrun>=2 and k<len(Vv)-1: stop_fail=float(Vt); break
+        elif flt and gen and prev is not None and jump(prev,rec):
+            # the open terminal's transistor ran away between the two: the voltage to 1/32 of the step (0.4)
+            a,b=prev,rec; nrun=0
+            for _ in range(5):
+                if job is not None and job.stop: break
+                m=solve_at(0.5*(a["V"]+b["V"]),a["Vf"])
+                if job is not None: job.extra=getattr(job,"extra",0)+1
+                if not m["conv"]: break
+                if imax(m)**2>=imax(a)*imax(b): b=m              # (the half in which the current rises more)
+                else: a=m
+            if not bvs: bvs.append(dict(V=0.5*(a["V"]+b["V"]),kind=3,site=None))
+        elif flt and refine and prev is not None:
             stack=[(prev,rec)]
             while stack and budget>0 and not (job is not None and job.stop):
                 a,b=stack.pop()
@@ -9007,7 +9627,9 @@ def run_sweep(cons,tgt,Vs,Ve,Np,flt=None,job=None,on_point=None,vapp=None,refine
     out["conv"]=out["conv"].astype(bool) if len(out["conv"]) else np.zeros(0,bool)
     out["traced"]=trc[0] if trc[0]>0 else -1
     out["false_dropped"]=nfalse[0]; out["refilled"]=nfill[0]; out["trace_dir"]=tdir[0]
-    out["stop_fail"]=stop_fail
+    out["stop_fail"]=stop_fail; out["fold"]=fld[0]
+    b=bvs[0] if bvs else dict(V=float("nan"),kind=0,site=None)
+    out["bv_gain"]=float(b["V"]); out["bv_kind"]=int(b["kind"]); out["bv_site"]=np.array(b["site"] or [float("nan")]*3,float)
     return out
 
 SWEEP_DRIVES=("voltage","current","load line","arc length")
@@ -9021,7 +9643,7 @@ def _sweep_drive_t(sw):
     return dict(ivdrive=dr,ivI0=float(sw.get("I0",1e-12)),ivI1=float(sw.get("I1",1e-5)),ivR=float(sw.get("R",1e6)))
 
 def run_sweep_circuit(cons,tgt,mode,S0,S1,Np,Rload=0.,job=None,on_point=None,vapp=None,log=None,vmax=None,
-                      max_fail=3,v0=None,follow=True,vstop=None):
+                      max_fail=3,v0=None,follow=True,vstop=None,vback=None):
     """A DC sweep with the terminal `tgt` (contact indices, driven together)
     in a circuit, solved by the coupled Newton with the terminal's voltage as
     one more unknown (api3_dc_circuit):
@@ -9042,7 +9664,8 @@ def run_sweep_circuit(cons,tgt,mode,S0,S1,Np,Rload=0.,job=None,on_point=None,vap
     drive goes there at once (run_sweep's trace: next to a knee where the
     voltage steps have just failed, more of them only fail again); vstop:
     the current drive ends once the voltage passes it (towards the
-    current's sign).  A failed point is retried in halves of its step (down
+    current's sign), on the current at which it is vstop; vback: ... or once it has come back by this share of its
+    largest value (snapback).  A failed point is retried in halves of its step (down
     to 1/64); max_fail targets in a row that fail end the sweep.  Returns run_sweep's dict in the order of
     the sweep (V: the terminal's voltage, I: every contact's current, F,
     conv, Qn, Qp ...) plus Vs (the source: A or V), mode and stop_fail."""
@@ -9055,7 +9678,8 @@ def run_sweep_circuit(cons,tgt,mode,S0,S1,Np,Rload=0.,job=None,on_point=None,vap
         if c not in tgt: api_setV(c,vapp[c])
     if v0 is not None:
         for c in tgt: api_setV(c,float(v0))
-    api_resolve()
+    if follow or v0 is not None or any(c not in tgt and not abs(api_Vsol(c)-vapp[c])<1e-9 for c in range(nc)):
+        api_resolve()                                # (follow=False: the drive goes on from the state in hand as it is)
     R=dict(V=[],I=[],F=[],conv=[],Vf=[],nev=[],t=[],Qn=[],Qp=[],dcm=[],Vs=[])
     def record(src):
         Qn,Qp=carrier_charge()
@@ -9106,21 +9730,45 @@ def run_sweep_circuit(cons,tgt,mode,S0,S1,Np,Rload=0.,job=None,on_point=None,vap
     def mid(a,b):
         return math.copysign(math.sqrt(a*b),a) if (mode=="I" and log and a*b>0) else 0.5*(a+b)
     cur=[float(Ia)]                                  # the source value of the present state
-    def reach(b,depth):
-        """solve at b from the present state; on failure halve the step (recursively, every point reached recorded)"""
+    def past(): return mode=="I" and vstop is not None and sg*(float(api_Vsol(tgt[0]))-float(vstop))>=0
+    def reach(b,depth,end=True):
+        """solve at b from the present state; on failure halve the step (recursively, every point reached recorded).
+        end: a part that takes the voltage past vstop is enough"""
         if job is not None and job.stop: return False
         if solve(b):
             cur[0]=b; record(b); return True
         if depth>=6: return False
         m=mid(cur[0],b)
-        return reach(m,depth+1) and reach(b,depth+1)
+        return reach(m,depth+1,end) and (end and past() or reach(b,depth+1,end))
+    def land(Va,Sa):
+        """the current at which the voltage is vstop, between the source Sa (Va, short of it) and the last point (past it):
+        that point moves there.  A voltage step back to vstop can fail where the current is steep"""
+        f=lambda V: sg*(V-float(vstop)); ln=log and Sa*cur[0]>0
+        xa,xb=(math.log(abs(Sa)),math.log(abs(cur[0]))) if ln else (Sa,cur[0]); fa,fb=f(Va),f(float(api_Vsol(tgt[0])))
+        n=len(R["V"])-1; side=0
+        for _ in range(8):
+            if abs(f(float(api_Vsol(tgt[0]))))<=1e-6*max(1.,abs(vstop)) or not (fa<0.<=fb): break
+            x=xb-fb*(xb-xa)/(fb-fa); y=math.copysign(math.exp(x),cur[0]) if ln else x
+            if not reach(y,3,False): break
+            g=f(float(api_Vsol(tgt[0])))
+            if g<0.: xa,fa=x,g; fb*=0.5 if side<0 else 1.; side=-1
+            else: xb,fb=x,g; fa*=0.5 if side>0 else 1.; side=1
+        record(cur[0])
+        for kk in R: del R[kk][n:-1]
+    vtop=0.
     for k,x in enumerate(tg):
         if job is not None:
             if job.stop: break
             job.k=k; job.ev=0
+        Va,Sa=float(api_Vsol(tgt[0])),cur[0]
         if reach(float(x),0):
             nfail=0
-            if mode=="I" and vstop is not None and sg*(float(api_Vsol(tgt[0]))-float(vstop))>=0: break
+            if past():
+                if len(R["V"])>1 and sg*(R["V"][-2]-float(vstop))<0: Va,Sa=R["V"][-2],R["Vs"][-2]     # (reached in parts)
+                if sg*(Va-float(vstop))<0: land(Va,Sa)
+                break
+            va=abs(float(api_Vsol(tgt[0]))); vtop=max(vtop,va)
+            if mode=="I" and vback and va<(1.-float(vback))*vtop: break
         else:
             nfail+=1
             if nfail>=max_fail: stop_fail=float(x); break
@@ -9458,20 +10106,21 @@ def run_transient(cons,drv,wave,circ,t_end,job=None,on_step=None,rtol=1e-3,dt_ma
     out=(D*9)()
     stats=dict(steps=0,rejected=0,failed=0,its=0,newton=newton,settle_steps=0,t0=time.time())
     gstate={"I_prev":None}
+    ord_=[order]; be=False                           # the order of the step being solved; be: see below
     def step(h,src,guess):
         """One time level at source value src: (ok, out). Newton: the circuit
         inside the core; Gummel: direct drive, or a secant on the terminal
         voltage for a circuit."""
         VS=VSc[0]
-        if kind=="V": return api_trstep2(h,order,guess,VS,mask,1,src,0.,0.,out),list(out)
-        if kind=="RL" and newton: return api_trstep2(h,order,guess,VS,mask,2,R,Lh,src,out),list(out)
-        if kind=="I" and newton: return api_trstep2(h,order,guess,VS,mask,3,src,0.,0.,out),list(out)
+        if kind=="V": return api_trstep2(h,ord_[0],guess,VS,mask,1,src,0.,0.,out),list(out)
+        if kind=="RL" and newton: return api_trstep2(h,ord_[0],guess,VS,mask,2,R,Lh,src,out),list(out)
+        if kind=="I" and newton: return api_trstep2(h,ord_[0],guess,VS,mask,3,src,0.,0.,out),list(out)
         return _tr_secant(h,src,guess)
     def _tr_secant(h,src,guess):
         # Gummel path with a circuit: G V + I = S solved by a secant on V (each
         # evaluation a full time-level solve at that voltage)
         nh=stats.get("nh",1); hp=stats.get("hp",h)
-        if nh>=3 and order>=2: w=h/hp; a0,a1,a2=(1+2*w)/(1+w),-(1+w),w*w/(1+w)
+        if nh>=3 and ord_[0]>=2: w=h/hp; a0,a1,a2=(1+2*w)/(1+w),-(1+w),w*w/(1+w)
         else: a0,a1,a2=1.,-1.,0.
         Ih=gstate.get("Ih",[0.,0.]); Zl=Vh=0.
         if kind=="I": G,S=0.,src
@@ -9482,7 +10131,7 @@ def run_transient(cons,drv,wave,circ,t_end,job=None,on_step=None,rtol=1e-3,dt_ma
         V=gstate.get("Vd",src if kind!="I" else 0.)
         hist=[]; ok=False; o=None
         for ev in range(30):
-            ok=api_trstep2(h,order,0 if ev==0 else 1,VSc[0],mask,1,V,0.,0.,out); o=list(out)
+            ok=api_trstep2(h,ord_[0],0 if ev==0 else 1,VSc[0],mask,1,V,0.,0.,out); o=list(out)
             if not ok: return False,o
             I=sum(api_conI(c) for c in drv); F=G*V+I-S
             hist.append((V,F))
@@ -9562,7 +10211,7 @@ def run_transient(cons,drv,wave,circ,t_end,job=None,on_step=None,rtol=1e-3,dt_ma
     snap_last=bool(st_on and snap_span is not None)
     rec=dict(t=[],Vs=[],V=[],I=[],Ic=[],Q=[],Qn=[],Qp=[],Vo=[],its=[],err=[],order=[])
     if lw is not None: rec["light"]=[]
-    if th is not None: rec.update(Tmax=[],Tw=[],Ph=[],Pout=[],Eth=[])
+    if th is not None: rec.update(Tmax=[],Tw=[],Ph=[],Pout=[],Eth=[],Tcon=[])
     snaps=[]
     def record(t,src,o):
         Qb=(D*nc)(); Icb=(D*nc)(); Idb=(D*nc)(); api_trget(Qb,Icb,Idb)
@@ -9647,6 +10296,7 @@ def run_transient(cons,drv,wave,circ,t_end,job=None,on_step=None,rtol=1e-3,dt_ma
         if td_>0: cyc={}                              # cycle 1 starts at the delay
     st_done=False; last_jump=0; dvalid=[]; cut=False; jumped=False
     e_prev=None; was_cut=False                       # the PI step controller's memory
+    avl=bool(api_getmodels()&M_II); gst=(D*2)(); Imx=0.   # avalanche (api3_tr_growth): its memory, the largest current
     while t<t_end*(1-1e-12) and stats["steps"]<max_steps:
         if job is not None and job.stop: break
         while bi<len(bps) and bps[bi]<=t*(1+1e-12)+1e-300: bi+=1
@@ -9666,13 +10316,18 @@ def run_transient(cons,drv,wave,circ,t_end,job=None,on_step=None,rtol=1e-3,dt_ma
         # (a jump belongs to the next step, which restarts the integration)
         te_=t+h-1e-9*h if (tb_corner and abs(t+h-tb)<=1e-12*max(t_end,1e-30)) else t+h
         src=wave_value(wave,te_); lset(te_)
+        # 0.4: a depletion edge that empties its nodes within a step leaves the second-order formula no positive
+        # density to go to: after such a failure, backward Euler for every step that would ask for one
+        ord_[0]=1 if (be and api_trneg(h)>0) else order
         ok,o=step(h,src,0)
         if _TR_DEBUG: print(f"  tr t={t:.4e} h={h:.3e} ok={ok} its={o[3]:.0f} ord={o[4]:.0f} lte={o[0]:.2e},{o[1]:.2e},{o[2]:.2e} "
                             f"jump={o[8] if len(o)>8 else -1:.2e} V={o[7]:.5g} nh={nh}",file=sys.stderr)
         if ok and tr_false_level(o):                   # 0.3.2: a level that jumped away from its own history
             ok=False; stats["false"]=stats.get("false",0)+1
         if not ok:
-            api_trback(); stats["failed"]+=1; h*=0.25; cut=True
+            api_trback(); stats["failed"]+=1; cut=True
+            if nh>=3 and ord_[0]>=2 and api_trneg(h)>0: be=True; continue
+            h*=0.25
             if h<dtmin: break
             continue
         p=int(o[4]) if o[4] else 1
@@ -9683,6 +10338,9 @@ def run_transient(cons,drv,wave,circ,t_end,job=None,on_step=None,rtol=1e-3,dt_ma
             h*=max(0.2,0.9*e**(-1./(p+1)))
             if h<dtmin: break
             continue
+        gr=api_trgrow(h,Imx,gst) if avl else 0.       # 0.4: an avalanche that builds up is followed, not skipped
+        if gr*h>0.5 and h>10.*dtmin:
+            api_trback(); stats["av_cut"]=stats.get("av_cut",0)+1; cut=True; h=0.35/gr; continue
         if th is not None:                            # 0.3.4: the heat equation over the step, from this level's heat
             rch,oh=th.trial(h)
             if rch==0: api_trback(); stats["heat_fail"]=True; break
@@ -9693,7 +10351,7 @@ def run_transient(cons,drv,wave,circ,t_end,job=None,on_step=None,rtol=1e-3,dt_ma
                 continue
         t+=h; nh=api_tracc(t); stats["steps"]+=1; stats["its"]+=int(o[3]); hp=h; was_cut=cut; cut=False
         if th is not None: th.accept(h,oh)
-        Inow=sum(api_conI(c) for c in drv)
+        Inow=sum(api_conI(c) for c in drv); Imx=max(Imx,abs(Inow))
         gstate["Ih"]=[Inow,gstate["Ih"][0]]; gstate["Vd"]=o[7] if o[7] else gstate.get("Vd",0.)
         if Cl>0 and not newton: gstate["Vo"]=[gstate.get("Vo_new",0.),gstate["Vo"][0]]
         record(t,src,o)
@@ -9766,6 +10424,7 @@ def run_transient(cons,drv,wave,circ,t_end,job=None,on_step=None,rtol=1e-3,dt_ma
             fac=min(2.,max(0.5,fac))
             if was_cut and _TR_PI: fac=min(fac,1.)
             h*=fac; e_prev=e_
+        if gr>0.: h=min(h,0.4/gr)
         if th is not None and th.last is not None and th.last[2]>0.:
             h=min(h,hp*th.dT/th.last[2])               # (the next step: about dTmax of heating)
     api_trend()
@@ -9864,7 +10523,7 @@ def parse_netlist(text):
       Ename + - c+ c- gain       Fname + - Vname|Lname gain (gain x that branch's current, + through F to -)
       Mname + - r=.. l=.. k=.. [e=..] [j=.. b=.. tl=.. w0=..]   a DC motor: armature R, L and back-EMF
              (e: constant, else k x speed with J dw/dt = k i - b w - tl)
-      device Contact=node ...    where the simulated device's contacts sit
+      device Contact=node ...    where the simulated device's contacts sit ("a name with spaces"=node)
     waves: pulse(v0 v1 td tr tf pw [period]), sin(offset ampl f [td]), step(v0 v1 td [tr]), pwl(t1 v1 ...).
     Returns dict(elems, device, nodes, text)."""
     lines=[]
@@ -9879,9 +10538,10 @@ def parse_netlist(text):
         tok=re.findall(r"\w+\s*\([^)]*\)|[^\s]+=\w*\([^)]*\)|[^\s]+",ln)
         try:
             if tok[0].lower()=="device":
-                for t in tok[1:]:
-                    if "=" not in t: raise ValueError("device Contact=node ...")
-                    c,n=t.split("=",1); device[c.strip()]=n.strip()
+                pr=re.findall(r'"([^"]+)"\s*=\s*(\S+)|([^\s="]+)\s*=\s*(\S+)',ln[len(tok[0]):])   # ("a name with spaces"=node: 0.4)
+                if not pr or re.sub(r'"[^"]+"\s*=\s*\S+|[^\s="]+\s*=\s*\S+',"",ln[len(tok[0]):]).strip():
+                    raise ValueError("device Contact=node ...")
+                for a_,b_,c_,d_ in pr: device[(a_ or c_).strip()]=(b_ or d_).strip()
                 continue
             nm=tok[0]; ty=nm[0].upper()
             if ty not in NL_TYPES: raise ValueError(f"unknown element {nm} (R C L V I D S E F M)")
@@ -10255,6 +10915,10 @@ def nl_dc_op(S,dev,pnodes,pidx,rest,m,hist,uic,stats,xs,job=None,maxit=40):
         try: dV=np.linalg.solve(Gn+Jd,-f)
         except np.linalg.LinAlgError: dV=-f/np.maximum(np.abs(np.diag(Gn+Jd)),1e-12)
         lim=np.maximum(0.25*np.abs(V),50.)                 # (at most 50 V, or a quarter of the voltage, a step)
+        # (0.4: the ports that know where they go first - a gate from its driver, before the drain's forced
+        # current looks for its voltage through a channel that is still off)
+        big=np.abs(dV)>lim
+        if big.any() and np.any(np.abs(dV[~big])>1e-6*max(1.,float(np.max(np.abs(V))))): dV=np.where(big,0.,dV)
         sc=min(1.,float(np.min(lim/np.maximum(np.abs(dV),1e-30)))) if npn else 1.   # (no ports: the circuit's diodes only)
         Vn=V+sc*dV
         # (a diode on a port: its voltage update limited as SPICE does - the port moves less)
@@ -10421,7 +11085,7 @@ def nl_rre(X):
     return X[0]+U[:,:-1]@g
 
 def run_netlist(cons,net,t_end,m=1.,job=None,on_step=None,rtol=1e-3,dt_max=None,nsnap=TR_MAX_SNAPS,
-                vapp=None,max_steps=1000000,uic=None,order=2,steady=None,heat=None,_th=None):
+                vapp=None,max_steps=1000000,uic=None,order=2,steady=None,heat=None,_th=None,stop_when=None):
     """Time-domain run of the device in the circuit net (parse_netlist), die
     values; m simulated cells make the die (the device's currents x m).
     Starts from the circuit's operating point at t = 0 (uic, default: when
@@ -10431,14 +11095,15 @@ def run_netlist(cons,net,t_end,m=1.,job=None,on_step=None,rtol=1e-3,dt_max=None,
     S, D, I: the current from their + to their - node), power {element:
     p(t)} (absorbed), ports and stats.  heat: the temperature map in time
     (as run_transient; it starts at the ambient everywhere, or at heat['T0'],
-    before the circuit's operating point is searched)."""
+    before the circuit's operating point is searched).  stop_when (0.4): called
+    with every record; a text ends the run there (stats['ended'])."""
     if heat and _th is None:
         if str(heat.get("start","ambient") or "ambient")=="steady" and heat.get("T0") is None:
             raise ValueError("a netlist's heat in time starts at the ambient (the steady start needs the Transient's own source)")
         th=HeatRun(cons,heat,_SETUP_T[0])
         try:
             return run_netlist(cons,net,t_end,m=m,job=job,on_step=on_step,rtol=rtol,dt_max=dt_max,nsnap=nsnap,vapp=vapp,
-                               max_steps=max_steps,uic=uic,order=order,steady=steady,_th=th)
+                               max_steps=max_steps,uic=uic,order=order,steady=steady,_th=th,stop_when=stop_when)
         finally: th.end()
     th=_th
     if not api_trnewton(): raise ValueError("a circuit netlist needs the coupled Newton (this mesh is too large for it)")
@@ -10603,7 +11268,7 @@ def run_netlist(cons,net,t_end,m=1.,job=None,on_step=None,rtol=1e-3,dt_max=None,
     api_trbegin()
     # ---- records
     rec=dict(t=[],Vs=[],V=[],I=[],Ic=[],Q=[],Qn=[],Qp=[],Vo=[],its=[],err=[],order=[])
-    if th is not None: rec.update(Tmax=[],Tw=[],Ph=[],Pout=[],Eth=[])
+    if th is not None: rec.update(Tmax=[],Tw=[],Ph=[],Pout=[],Eth=[],Tcon=[])
     nodes={n:[] for n in S.nodes}; branches={e["name"]:[] for e in net["elems"]}; snaps=[]
     snap_t=list(np.linspace(0.,t_end,max(2,int(nsnap)))) if nsnap else []
     def elem_currents(x,t,h,a,first=False):
@@ -10643,6 +11308,7 @@ def run_netlist(cons,net,t_end,m=1.,job=None,on_step=None,rtol=1e-3,dt_max=None,
                 if th is not None: th.snap()
             snap_t.pop(0)
         if on_step: on_step(len(rec["t"])-1,r)
+        return r
     record(0.,None,xs[0],(1.,-1.,0.),1.,first=True)
     # ---- the run
     t=0.; nh=1; bi=0; restart=True; h=None; hp=None; e_prev=None; cut=False; was_cut=False
@@ -10651,7 +11317,8 @@ def run_netlist(cons,net,t_end,m=1.,job=None,on_step=None,rtol=1e-3,dt_max=None,
     corners_r={round(x,18) for x in corners}
     def nodes_v(e,ii):
         p,q=e["n"]; return (nodes[p][ii] if p!="0" else 0.)-(nodes[q][ii] if q!="0" else 0.)
-    worst_=[None]
+    worst_=[None]; be=False                                # (be: backward Euler where BDF2 has no positive density, as run_transient)
+    avl=bool(api_getmodels()&M_II); gst=(D*2)()            # (avalanche: api3_tr_growth and its memory)
     dtmin=1e-9*t_end
     while t<t_end*(1-1e-12) and stats["steps"]<max_steps:
         if job is not None and job.stop: break
@@ -10662,7 +11329,7 @@ def run_netlist(cons,net,t_end,m=1.,job=None,on_step=None,rtol=1e-3,dt_max=None,
             hr=(tb-t)/50.; h=hr if h is None else min(h,hr)
         h=min(h,dt_max,tb-t)
         if tb-t-h<0.2*h: h=tb-t if (not cut or tb-t<=h*(1+1e-9)) else 0.5*(tb-t)
-        ordr=2 if (order>=2 and nh>=3) else 1
+        ordr=2 if (order>=2 and nh>=3 and not (be and api_trneg(h)>0)) else 1
         if ordr==2: w=h/hp; a=((1+2*w)/(1+w),-(1+w),w*w/(1+w))
         else: a=(1.,-1.,0.)
         # a step that ends on a corner sees the sources just before it
@@ -10673,7 +11340,9 @@ def run_netlist(cons,net,t_end,m=1.,job=None,on_step=None,rtol=1e-3,dt_max=None,
         if not ok:
             if _TR_DEBUG: print(f"  t={t:.4e} h={h:.3e} FAILED ({'device' if o and not o[3] else 'diodes/device'}, its {o[3] if o else '?'}, "
                                 f"passes {stats['passes']})",file=sys.stderr)
-            api_trback(); stats["failed"]+=1; h*=0.25; cut=True
+            api_trback(); stats["failed"]+=1; cut=True
+            if ordr==2 and api_trneg(h)>0: be=True; continue
+            h*=0.25
             if h<dtmin: break
             continue
         p_=int(o[4]) if o[4] else 1
@@ -10705,6 +11374,9 @@ def run_netlist(cons,net,t_end,m=1.,job=None,on_step=None,rtol=1e-3,dt_max=None,
             h*=max(0.2,0.9*e**(-1./(p_+1)))
             if h<dtmin: break
             continue
+        gr=api_trgrow(h,Isc[0]/m,gst) if avl else 0.       # 0.4: an avalanche that builds up is followed, not skipped
+        if gr*h>0.5 and h>10.*dtmin:
+            api_trback(); stats["av_cut"]=stats.get("av_cut",0)+1; cut=True; h=0.35/gr; continue
         if th is not None:                                 # 0.3.4: the heat equation over the step (run_transient)
             rch,oh=th.trial(h)
             if rch==0: api_trback(); stats["heat_fail"]=True; break
@@ -10717,8 +11389,17 @@ def run_netlist(cons,net,t_end,m=1.,job=None,on_step=None,rtol=1e-3,dt_max=None,
         if th is not None: th.accept(h,oh)
         xp_[0]=xs[0]; hp_[0]=h; xs[0]=x
         st=S.states(x)
-        record(t,o,x,a,h)
+        r_=record(t,o,x,a,h)
         if th is not None and th.runaway: stats["heat_runaway"]=float(t)
+        if stop_when is not None:
+            w_=stop_when(r_)
+            if w_: stats["ended"]=str(w_)
+        if (stats.get("ended") or (th is not None and th.runaway)) and nsnap and (not snaps or snaps[-1][0]<t):
+            stt=get_state()                                # (the last state, before its snapshot was due)
+            if stt is not None:
+                snaps.append((float(t),[np.asarray(q_,np.float64) for q_ in stt]))
+                if th is not None: th.snap()
+        if stats.get("ended"): break
         for kk,v in st.items():
             sh_h2[kk]=hist[kk][1]; hist[kk]=(v,hist[kk][0]); sh_sc[kk]=max(sh_sc.get(kk,0.),abs(v))
             tmax[kk_type[kk]]=max(tmax.get(kk_type[kk],0.),abs(v))
@@ -10776,6 +11457,7 @@ def run_netlist(cons,net,t_end,m=1.,job=None,on_step=None,rtol=1e-3,dt_max=None,
             fac=min(2.,max(0.5,fac))
             if was_cut and _TR_PI: fac=min(fac,1.)
             h*=fac; e_prev=e_
+        if gr>0.: h=min(h,0.4/gr)
         if th is not None:
             if th.runaway: break                           # (past TH_TMAX_STOP: the models end there)
             if th.last is not None and th.last[2]>0.: h=min(h,hp*th.dT/th.last[2])
@@ -10789,7 +11471,7 @@ def run_netlist(cons,net,t_end,m=1.,job=None,on_step=None,rtol=1e-3,dt_max=None,
     R["power"]={e["name"]:(Vn(e["n"][0])-Vn(e["n"][1]))*R["branches"][e["name"]] for e in net["elems"]}
     R["power"]["device"]=m*np.sum(R["V"]*R["I"],axis=1)
     R["ports"]=dict(nodes=pnodes,masks=pmask,dev=dict(net["device"]))
-    stats["dt"]=time.time()-stats["t0"]; stats["t_end"]=t; stats["done"]=bool(t>=t_end*(1-1e-9))
+    stats["dt"]=time.time()-stats["t0"]; stats["t_end"]=t; stats["done"]=bool(t>=t_end*(1-1e-9) or "ended" in stats)
     R["stats"]=stats; R["m"]=m
     if th is not None:
         R["Tsnap"]=th.Tsnap; R["Tend"]=th_map()[0]; R["heat"]=th.info()
@@ -10948,13 +11630,13 @@ def tr_end_time(s):
     if w.get("kind")=="pwl" and w.get("pts"): base=max(float(a) for a,_ in w["pts"])
     return 3.*base if base>0 else 1e-6
 
-def tr_heat_check(s,groups):
+def tr_heat_check(s,groups,cons=None):
     """Problems of the heat-in-time settings (0.3.4)."""
     h=(s or {}).get("heat") or {}; out=[]
     if not h.get("on"): return out
     try: sk=_sink_dict(h.get("sinks"))
     except ValueError as e: return [f"heat sinks: {e}"]
-    names=set(g for g,_ in groups)
+    names=set(g for g,_ in groups)|{c.label for c in cons or []}
     if not sk: out.append("the heat in time needs a heat sink (Solver page → Heat sinks, e.g. Drain=0)")
     elif not any(k in names for k in sk): out.append(f"no heat sink names a terminal ({', '.join(sk)}; the device has {', '.join(sorted(names))})")
     if not 0.01<=float(h.get("dTmax",2.) or 0.)<=100.: out.append("max ΔT per step 0.01 ... 100 K")
@@ -10966,9 +11648,10 @@ def tr_heat_check(s,groups):
         out.append(f"the stop temperature 310 ... {TH_TMAX_STOP:.0f} K")
     return out
 
-def tr_check(s,groups):
-    """Problems of a transient settings dict (a list of text; empty = runnable)."""
-    out=tr_heat_check(s,groups); w=s.get("wave") or {}; k=w.get("kind")
+def tr_check(s,groups,cons=None):
+    """Problems of a transient settings dict (a list of text; empty = runnable).  cons: the contacts, whose own
+    labels a heat sink may name besides the terminals."""
+    out=tr_heat_check(s,groups,cons); w=s.get("wave") or {}; k=w.get("kind")
     if (s.get("circ") or {}).get("kind")=="net":
         if s.get("tgt") not in [g for g,_ in groups]: out.append("choose the terminal to plot")
         try:
@@ -11005,18 +11688,23 @@ def run_transient_dev(cons,s,L,power=None,vapp=None,job=None,on_step=None,nsnap=
     settings s (tr_settings), the driven net s['tgt'], die values scaled to
     the simulated cell (tr_cells).  Returns the run_transient dict plus m
     (cells per die), tgt (contact indices), s, and its metrics (tr_metrics)."""
-    s=tr_settings(s); groups=con_groups(cons)
-    bad=tr_check(s,groups)
+    s=tr_settings(s); q=s.get("test") or None
+    if q: q=run_transient_test(s,cons,job)               # 0.4: a ruggedness test makes its circuit and its end time
+    if q: s=rug_fill(dict(s,test=q),cons)
+    groups=con_groups(cons); bad=tr_check(s,groups,cons)
     if bad: raise ValueError("; ".join(bad))
     tgt=group_of(cons,s["tgt"]); m=tr_cells(L,power)
     c=dict(s["circ"]); w=dict(s["wave"])
     if c["kind"]=="net":                                 # a netlist: die values throughout
         net=parse_netlist(s["netlist"]); t_end=tr_end_time(s); dtm=float(s.get("dtmax",0.) or 0.) or None
         R=run_netlist(cons,net,t_end,m=m,job=job,on_step=on_step,rtol=float(s.get("rtol",1e-3)),dt_max=dtm,nsnap=nsnap,
-                      vapp=vapp,steady=tr_steady(s),heat=tr_heat(s))
+                      vapp=vapp,steady=tr_steady(s),heat=tr_heat(s),stop_when=rug_stop(q,cons,m) if q else None)
         R.update(tgt=tgt,s=s,t_end=float(R["t"][-1]) if len(R["t"]) else t_end,T=nl_period(net))
         R["metrics"]=tr_metrics(R); R["metrics"].update(nl_metrics(R,net)); mt=R["metrics"]
         for k in ("E","P","eta","Qf","Qr"): mt.pop(k,None)                    # (the device's, below)
+        if q:
+            for k in TR_RECOVERY_KEYS: mt.pop(k,None)
+            mt["rug"]=rug_metrics(R,q,cons,L); return R
         try:
             qg=nl_gate_charge(R,net,cons)                                    # (a current into the gate: its charge)
             sw=None if qg else nl_switching(R,net,cons)                      # (a voltage through R_G: switching)
@@ -11221,7 +11909,7 @@ def tr_results(path,device,R,note=""):
         states.append(dict(name=f"snap{i}",label=f"t = {fmt_time(ts)}",t=float(ts),
                            Vs=[float(v) for v in np.asarray(R["V"])[k]],state=st))
     xa={f"tr_{k}":np.asarray(R[k]) for k in ("t","Vs","V","I","Ic","Q","Qn","Qp","Vo","its","err","order","light",
-                                               "Tmax","Tw","Ph","Pout","Eth") if k in R}
+                                               "Tmax","Tw","Ph","Pout","Eth","Tcon") if k in R}
     ts_=[a for a in (R.get("Tsnap") or []) if a is not None]
     if ts_ and len(ts_)==len(R.get("snaps") or []): xa["trT_snap"]=np.asarray(ts_,np.float32)   # (the maps at the snapshots)
     if R.get("Tend") is not None: xa["trT_end"]=np.asarray(R["Tend"],np.float64)
@@ -11258,6 +11946,9 @@ def tr_source_text(s):
     """A short description of a transient settings dict's source and circuit."""
     s=tr_settings(s)
     lw=s.get("light") if isinstance(s.get("light"),dict) and (s.get("light") or {}).get("kind") else None
+    if s.get("test"):                                          # 0.4: a ruggedness test
+        try: return f"{s.get('tgt')}: "+rug_source_text(s["test"])
+        except ValueError: pass
     txt=_tr_source_text(s)
     if lw is not None:
         k=lw.get("kind"); v0,v1=float(lw.get("v0",0.)),float(lw.get("v1",1.))
@@ -11292,6 +11983,11 @@ def tr_summary(mt,short=False,tiny=False,cycles=None):
     only (a panel's title).  Stabilized cycles: after how many (cycles=None:
     not in the short form unless it was NOT stable).  The heat in time
     (0.3.4): the hottest node's peak."""
+    if mt.get("rug"):                                          # 0.4: a ruggedness test's own line
+        if not tiny: return rug_text(mt["rug"])
+        q=mt["rug"]; v={"uis":f"{q.get('IAS',0.):.3g} A","sc":fmt_time(q.get("tp",0.)),"tlp":f"{q.get('It',0.):.3g} A",
+                        "hbm":f"{q.get('V',0.):.4g} V"}[q["kind"]]
+        return f"{q['kind'].upper()} {v} "+("held" if q.get("ok") else "failed")+(f", {q['Tpk']:.0f} K" if "Tpk" in q else "")
     txt=_tr_summary0(mt,short,tiny,cycles)
     if "Tpk" in mt and not tiny:
         txt+=(f" · T_max {mt['Tpk']:.1f} K at {fmt_time(mt['t_Tpk'])} (+{mt['dTpk']:.1f} K)"
@@ -11404,8 +12100,12 @@ def avalanche_bv(V,J,conv,thr=0.,vmin=3.,floor=None,knee=None):
             if hit:
                 b=hit[0]; a=([k0]+[k for k in kk if k<b])[-1]
                 la,lb=np.log(max(J[a],1e-300)),np.log(J[b]); f=(np.log(100.*ref)-la)/(lb-la) if lb>la else 1.
-                f=min(max(f,0.),1.)
-                return float(V[a]+f*(V[b]-V[a])),"the knee traced by a current drive: the current 100 x its value before it"
+                f=min(max(f,0.),1.); Vb=float(V[a]+f*(V[b]-V[a]))
+                # (0.4: 100 x on a branch that has come back already - the trigger, as below)
+                kt=max([k0]+[k for k in kk if k<b],key=lambda k:abs(V[k])); Vtop=abs(V[kt])
+                if abs(Vb)<Vtop-max(0.01*Vtop,0.05):
+                    return float(V[kt]),"the trigger of a snapback: the highest voltage before the current drive's voltage falls back"
+                return Vb,"the knee traced by a current drive: the current 100 x its value before it"
             # 0.3.2: a knee with snapback (a transistor's BV_CES, the emitter turned on by the avalanche holes): the
             # current drive's voltage falls back while its current rises, so the 100 x multiplication may never come
             # at a higher voltage - the breakdown is the trigger, the highest voltage before the trace turns back
@@ -11450,6 +12150,30 @@ def avalanche_bv(V,J,conv,thr=0.,vmin=3.,floor=None,knee=None):
             return float(V[a]),(f"the current jumps from below its resolution ({ref[a]:.2g} A/cm²) to {J[b]:.3g} A/cm² "
                                 f"between {V[a]:.4g} and {V[b]:.4g} V")
     return None,"no breakdown in the sweep range"
+
+BV_GAIN_HOW={1:"the avalanche gain reaches 1 - every generated pair makes another one on its way out",
+             2:"the current runs away while the avalanche gain is still below 1: the carriers the avalanche leaves in a "
+                "floating body or buffer open the source",
+             3:"the open terminal's transistor runs away: what the avalanche sends into its base comes back multiplied by "
+                "the gain, (M - 1) x beta = 1"}
+def gain_bv(R):
+    """(BV, how) of a sweep that the avalanche gain ended (run_sweep's bv_gain, bv_kind; 0.4), or None."""
+    k=int(R.get("bv_kind",0) or 0); V=float(R.get("bv_gain",float("nan")))
+    if k not in BV_GAIN_HOW or V!=V: return None
+    st=np.asarray(R.get("bv_site",[float("nan")]*3),float).ravel(); how=BV_GAIN_HOW[k]
+    Vs=np.asarray(R.get("V",[]),float); at=[i for i in range(len(Vs)) if R["conv"][i] and Vs[i]*V>=0. and abs(Vs[i])<=abs(V)*(1+1e-9)]
+    if k==1 and at:                                    # (the last state below it: its currents against their floors)
+        i=max(at,key=lambda j: abs(Vs[j]))
+        if not np.any(np.abs(np.asarray(R["I"][i],float))>=4.*np.abs(np.asarray(R["F"][i],float))):
+            how+="; the leakage itself lies far below the currents' resolution"
+    return V,how+(f"; most of it at x = {st[0]:.0f}, y = {st[1]:.0f} nm" if len(st)==3 and st[0]==st[0] else "")
+def sweep_bv(R,V,J,conv,thr=0.,floor=None,knee=None):
+    """The breakdown voltage of a sweep record R, (BV, how) or (None, why): where the avalanche gain
+    reaches 1 when the sweep ended there (gain_bv) - unless the current density reached a stated
+    leakage (thr) before that - else read from the current (avalanche_bv)."""
+    g=gain_bv(R); bv,how=avalanche_bv(V,J,conv,thr=thr,floor=floor,knee=knee)
+    if g is not None and not (thr>0 and bv is not None and how.startswith("|J| reaches") and abs(bv)<abs(g[0])): return g
+    return bv,how
 
 def early_voltage(V,I,conv):
     """Early voltage of an output characteristic (I_C vs V_CE at fixed V_BE,
@@ -12187,9 +12911,13 @@ def bjt_run_cell(row,col,folder=None,job=None,nthreads=None):
         if stop(): return None
         Ic=np.abs(tot(R,Cc)); Fo=np.abs(np.asarray(R["F"],float)[:,Cc].sum(axis=1)); Vc=np.asarray(R["V"],float)
         cvb=np.asarray(R["conv"],bool)
-        bv,how=avalanche_bv(Vc,Ic/max(sum(A[c] for c in Cc)*1e4,1e-30),cvb,thr=0.,floor=Fo/max(sum(A[c] for c in Cc)*1e4,1e-30))
+        bv,how=sweep_bv(R,Vc,Ic/max(sum(A[c] for c in Cc)*1e4,1e-30),cvb,floor=Fo/max(sum(A[c] for c in Cc)*1e4,1e-30))
         cur.update(bV=Vc,bIc=Ic,bF=Fo,bconv=cvb,BV=abs(bv) if bv is not None else float("nan"),BV_how=how or "")
-        s=pull(); cut=_bjt_cut(s,row)            # (the sweep leaves the last converged point solved)
+        k3=[k for k in range(len(Vc)) if cvb[k] and Vc[k]<float(R["bv_gain"])] if int(R["bv_kind"])==3 else []
+        if k3:                                   # the map: the last state before the runaway
+            for c in Cc: api_setV(c,Vc[k3[-1]])
+            solve_floating(B,float(R["Vf"][k3[-1]]),0.,float(Vc[k3[-1]]),job)
+        s=pull(); cut=_bjt_cut(s,row)            # (else the sweep leaves its last converged point solved)
         sweeps.append(dict(name="open base: collector to BV_CEO",R=R,
                            info=dict(tkey="Collector",fkey="Base",okey="Collector",vapp=v)))
         states.append(dict(name="bv_end",label="open base, the last converged point",Vs=list(s["Vs"]),conv=True,
@@ -12633,7 +13361,7 @@ def cmp_metrics(R,info):
     if tkey==okey and Aok>0 and np.max(np.abs(V))>=3.:
         Ja=a/Aok
         if aval:
-            bvv,how=avalanche_bv(V,Ja,cv,thr=float(info.get("bv") or 0.),floor=Fo/Aok,knee=R.get("idrv"))
+            bvv,how=sweep_bv(R,V,Ja,cv,thr=float(info.get("bv") or 0.),floor=Fo/Aok,knee=R.get("idrv"))
             if bvv is not None: m.update(BV=abs(float(bvv)),BV_how=how)
             elif cv.any():
                 m["BV_above"]=float(np.max(np.abs(V[cv])))
@@ -13301,6 +14029,7 @@ api_thstep  = _opt("api3_th_step",I,D,DP,default=0)            # dt, out[12]: a 
 api_thacc   = _opt("api3_th_accept",I,default=0)               # the trial map into the models
 api_thset   = _opt("api3_th_set",I,DP,default=0)               # a map (node order) into the models directly
 api_thget   = _opt("api3_th_get",I,DP,DP,default=0)            # the map in the models, the last heat (W per node)
+api_thcon   = _opt("api3_th_con",I,DP,default=0)               # the hottest node of every contact in the map (0.4)
 api_thend   = _opt("api3_th_end",V)                            # the models back at the device's temperature
 api_thinfo  = _opt("api3_th_info",I,IP,default=0)              # nodes on material copies (and the copies made)
 api_heatcv  = _opt("api3_heat_cv",I,I,D,D,D,D,default=0)       # mat idx, rho (kg/m^3), c300 (J/kg/K), c1, beta; rho <= 0: the default
@@ -13433,8 +14162,11 @@ class HeatRun:
         if o[0]>self.Tstop: self.runaway=True
     def rec(self,o):
         """The record's heat values of a level: T_max (K), Tw (heat-weighted mean rise, K), Ph (heat made, W),
-        Pout (into the sinks, W), Eth (stored heat since t = 0, J) - per simulated cell."""
-        return dict(Tmax=float(o[0]),Tw=float(o[10]),Ph=float(o[3]+o[4]),Pout=float(o[6]),Eth=float(self.E))
+        Pout (into the sinks, W), Eth (stored heat since t = 0, J) - per simulated cell - and Tcon, the
+        hottest node of every contact (K; a gate: of the surface under it)."""
+        n=len(self.R); Tc=(D*max(n,32))(); ok=api_thcon(Tc)
+        return dict(Tmax=float(o[0]),Tw=float(o[10]),Ph=float(o[3]+o[4]),Pout=float(o[6]),Eth=float(self.E),
+                    Tcon=[float(v) for v in Tc[:n]] if ok else [float("nan")]*n)
     def snap(self):
         T,_=th_map(); self.Tsnap.append(None if T is None else T.astype(np.float32))
     def end(self):
@@ -13610,6 +14342,624 @@ def tr_heat_metrics(R):
     if hi.get("runaway"): out["runaway"]=True
     return out
 
+# ══════════════════════════════════════════════════════════════
+#  BREAKDOWN AND RUGGEDNESS (0.4)
+#  The breakdown voltage from the avalanche gain, without a sweep range to
+#  choose; and one pulse that takes a device to its limit, in time and with
+#  its heat: the avalanche of an unclamped inductor (UIS), a short circuit,
+#  an ESD pulse (a transmission line's, the human body model's).  A test is
+#  a few numbers, the "test" block of a transient's settings (rug_settings):
+#  it makes the circuit (rug_netlist) and the end time (rug_fill), ends the
+#  run when nothing more can happen (rug_stop) and reads the verdict from
+#  the waveforms (rug_metrics).
+# ══════════════════════════════════════════════════════════════
+BV_LOOP=1.02     # the gain with the potential's answer decides from 1.02 x the frozen one's (below, only the mobilities differ)
+BV_JLEAK=1e-3    # A/cm2 of footprint: a terminal that carries this without avalanche no longer blocks
+
+def gain_breakdown(cons,tgt,others=None,sign=None,V0=0.,Vmax=2e4,tol=2e-4,job=None,on_point=None,maxit=90):
+    """The breakdown voltage of the terminal tgt (contact indices) from the avalanche gain (0.4): the pairs
+    that one generated pair makes on its way out.  The device is solved with the avalanche model off - a state
+    exists at every voltage, however far past the breakdown - and its field gives the gain: at the potential
+    as it stands (gain0: the ionisation integral, in three dimensions), and with the potential free to answer
+    (carriers that collect in a floating or weakly held base open the junction beside it: an IGBT, a
+    thyristor, an open base).  The larger one decides; it reaches 1 at the breakdown.  Steps from V0 towards sign x Vmax
+    (None: the direction the junctions block, block_sign) that follow the gain, then a bracketed root to
+    within tol.  others: {contact: V} of the rest (default 0 V).  The device is set up.  -> dict(V, gain,
+    gain0, I (tgt, A per cell, without avalanche), F (its resolution), BV or None, BV0 (the avalanche alone,
+    None: the same), kind (1 the avalanche, 2 with the transistor's help, 0 none found), how (text), site
+    (nm), Vleak (from here on more than BV_JLEAK flows without avalanche; None), ok), the points by voltage.
+    The models are as before at the end, and the core then starts again from equilibrium."""
+    nc=len(cons); tgt=list(tgt); pts=[]
+    out=dict(V=[],gain=[],gain0=[],I=[],F=[],BV=None,BV0=None,kind=0,how="",site=None,Vleak=None,ok=False,tgt=tgt)
+    for c in range(nc): api_setV(c,V0 if c in tgt else float((others or {}).get(c,0.)))
+    md=api_getmodels(); api_models(md&~M_II)
+    A=1e4*(api_xs(api_Nx()-1)-api_xs(0))*(api_zs(api_Nz()-1)-api_zs(0))          # footprint, cm2
+    def at(x):
+        """The gains at |V| = x (None: no solution there)."""
+        for c in tgt: api_setV(c,sg*x)
+        if not api_resolve(): return None
+        g=float(api_iicalc()); L=float(api_iiloop()) if g>1e-4 else -1.
+        G=L if L>BV_LOOP*g else g; I=sum(api_conI(c) for c in tgt)
+        pts.append((x,G,g,float(I),float(sum(api_conF(c) for c in tgt)),ii_site()))
+        if on_point: on_point(len(pts)-1,dict(V=sg*x,gain=G,gain0=g,I=float(I)))
+        return G
+    def one(k):
+        """Where the gain (k = 1; 2: gain0) would be 1 (|V|): between the points around it, else from the two highest
+        ones - straight in V close to 1, ln g against 1/V (Chynoweth's law) further off; one point alone: g ~ V^4,
+        a middle of Miller's exponents."""
+        L=sorted(p for p in pts if p[k]<1. and p[0]>0.); H=[p for p in pts if p[k]>=1.]
+        if not L or L[-1][k]<1e-9: return None
+        L=[p for p in L[:-1] if p[0]<0.97*L[-1][0]][-1:]+L[-1:]             # (far enough apart for a slope)
+        x1,g1=L[-1][0],L[-1][k]
+        if H:
+            b=min(H); a=-math.log(g1); return x1+(b[0]-x1)*a/(a+math.log(b[k]) or 1.)
+        if len(L)<2 or L[0][k]<1e-12 or not g1>L[0][k]: return x1*g1**-0.25
+        x0,g0=L[0][0],L[0][k]
+        if g1>0.7: return x1+(1.-g1)*(x1-x0)/(g1-g0)
+        q=1./x1-math.log(g1)*(1./x1-1./x0)/(math.log(g1)-math.log(g0))
+        return 1./q if q>0. else None
+    try:
+        if not api_resolve(): out["how"]=f"the start, {V0:g} V, did not converge"; return out
+        sg=block_sign(cons,tgt) if sign is None else 1. if sign>=0 else -1.
+        x=abs(V0); G=at(x)
+        if G is None or pts[0][2]<0.: out["how"]="no material of this device has an impact-ionisation model (or this mesh none)"; return out
+        lo,hi=(x,G),None; h=max(0.5,min(2.,0.01*Vmax)); fails=0; side=0; flo=fhi=0.; far=0.
+        for it in range(maxit):
+            if job is not None and job.stop: out["how"]="stopped"; return out
+            if hi is None:                                                  # up, to the first gain above 1
+                a=one(1); s_=h if a is None else min(h,1.02*(a-lo[0])+1e-3*a if lo[1]>0.3 else 0.9*(a-lo[0])+1e-3*a)
+                x=lo[0]+max(s_,tol*max(lo[0],1.))
+                if x>Vmax:
+                    if lo[0]>=Vmax*(1.-1e-9): out["how"]=f"no breakdown up to {Vmax:g} V (gain {lo[1]:.3g})"; break
+                    x=Vmax
+            else:                                                           # between: ln g, straight (Illinois)
+                w=hi[0]-lo[0]
+                if w<=tol*hi[0]: break
+                x=min(max(lo[0]+w*flo/(flo-fhi),lo[0]+0.02*w),hi[0]-0.02*w)
+            G=at(x)
+            if G is None:                                                   # no solution there: closer to the last one
+                fails+=1; far=x
+                for c in tgt: api_setV(c,sg*lo[0])
+                api_resolve(); h=0.3*(x-lo[0])
+                if hi is not None or fails>10 or h<tol*max(lo[0],1.):
+                    out["how"]=f"the solver stops at {far:.4g} V, the gain at {lo[0]:.4g} V is {lo[1]:.3g}"; break
+                continue
+            f=math.log(max(G,1e-300))
+            if G<1.:
+                h=max(2.*h,0.5*x) if G<1e-6 else max(h,0.5*x)
+                lo=(x,G); flo=f; fhi*=0.5 if side==-1 and hi is not None else 1.; side=-1
+            else:
+                if hi is None: flo=math.log(max(lo[1],1e-300))
+                else: flo*=0.5 if side==1 else 1.
+                hi=(x,G); fhi=max(f,1e-300); side=1
+            if hi is not None and abs(f)<2.*tol: break                      # (g ~ V^3 at least: within tol)
+        if hi is not None:
+            q=lo if lo[1]>0. and abs(math.log(lo[1]))<abs(math.log(hi[1])) else hi
+            a,b=math.log(max(lo[1],1e-300)),math.log(hi[1])
+            BV=lo[0]+(hi[0]-lo[0])*a/(a-b) if b>a else q[0]
+            p=min(pts,key=lambda p:abs(p[0]-BV)); two=p[1]>1.05*p[2]
+            out.update(BV=sg*BV,kind=2 if two else 1,ok=True,site=p[5],how=
+                       "the avalanche with the transistor it opens reaches a loop gain of 1 (a floating or weakly held base; "
+                       f"the avalanche's own gain is only {p[2]:.2g} here)" if two else
+                       "the avalanche gain reaches 1: every generated pair makes another one on its way out")
+            if two and p[2]>0.05: out["BV0"]=sg*(one(2) or float("nan"))    # (from far below 1 only a guess)
+        elif not out["how"]: out["how"]=f"no end after {maxit} steps"
+    finally:
+        api_models(md); pts.sort()
+        for k,n in ((1,"gain"),(2,"gain0"),(3,"I"),(4,"F")): out[n]=[p[k] for p in pts]
+        out["V"]=[sg*p[0] for p in pts] if pts else []
+        L=[p for p in pts if abs(p[3])>=BV_JLEAK*A]
+        if L and (out["BV"] is None or L[0][0]<abs(out["BV"])): out["Vleak"]=sg*L[0][0]
+    return out
+
+RUG_KINDS=[("uis","Avalanche energy (UIS)"),("sc","Short circuit"),("tlp","ESD: transmission-line pulse (TLP)"),
+           ("hbm","ESD: human body model (HBM)")]
+RUG_DEFAULT={"uis":dict(I=10.,L=100e-6,VDD=25.,RG=25.,Von=10.,Voff=0.,edge=0.,BV=0.),
+             "sc":dict(V=600.,tp=10e-6,Von=15.,Voff=0.,RG=10.,Ls=0.,tail=0.),
+             "tlp":dict(I=0.5,tr=10e-9,tw=100e-9,Z0=50.),
+             "hbm":dict(V=2000.,C=100e-12,R=1500.,L=5e-6)}
+RUG_FIELDS={                       # key, label, unit, hint: the window's rows and the agent's options
+    "uis":[("I","Current at turn-off","A","The inductor's current when the gate turns off (die)"),
+           ("L","Inductance","H","The unclamped load: its energy, L I²/2 and what the supply adds, goes into the avalanche"),
+           ("VDD","Supply","V","The supply behind the inductor (0: the energy is L I²/2)"),
+           ("RG","Gate resistor","Ω","Between the driver and the gate (die)"),
+           ("Von","Gate on","V","The driver's level before the turn-off"),("Voff","Gate off","V","The driver's level after it"),
+           ("edge","Switching edge","s","Of the gate driver, or of the ideal switch beside a device without a gate; 0: 50 ns, at most a "
+                                        "fifth of the avalanche.  A few ns let a bare diode overshoot and ring (thousands of steps)"),
+           ("BV","Breakdown voltage","V","Only for the run's length and the comparison; 0: found first, from the avalanche gain")],
+    "sc":[("V","Supply","V","Held straight across the device"),("tp","Pulse width","s","How long the gate stays on"),
+          ("Von","Gate on","V","The driver's level during the pulse"),("Voff","Gate off","V","before and after it"),
+          ("RG","Gate resistor","Ω","Between the driver and the gate (die; 0: none)"),
+          ("Ls","Stray inductance","H","In the power loop (die; 0: none)"),
+          ("tail","Watch after turn-off","s","For a failure after the pulse, by the leakage of the hot device; 0: twice the pulse")],
+    "tlp":[("I","Pulse current","A","What the line drives into a short; the device takes I - V / Z0 (die)"),
+           ("tr","Rise time","s","of the pulse (10 ns; 0.2 to 10 ns are in use)"),
+           ("tw","Width","s","of the pulse (100 ns: about the energy of the human body model's)"),
+           ("Z0","Line impedance","Ω","of the pulser: the load line of the snapback")],
+    "hbm":[("V","Pre-charge","V","of the capacitor (2 kV: the usual target of a pin)"),
+           ("C","Capacitor","F","100 pF: the charged person"),("R","Resistor","Ω","1.5 kΩ: the person's skin"),
+           ("L","Series inductance","H","sets the current's rise, 2.2 L / R (5 µH: 7 ns; the standard asks for 2 to 10 ns)")]}
+RUG_RUN={"uis":dict(rtol=5e-3,dTmax=5.),"sc":dict(rtol=2e-3,dTmax=10.),"tlp":dict(rtol=5e-3,dTmax=10.),
+         "hbm":dict(rtol=5e-3,dTmax=10.)}          # the run's accuracy and the heat's step, where none are given
+RUG_KEY={"uis":"I","sc":"tp","tlp":"I","hbm":"V"}  # what a search moves
+RUG_EDGE=50e-9                                     # s: the gate driver's edges
+RUG_VLOW=0.6                                       # a voltage below this share of its peak, the current still flowing: collapsed
+RUG_TMET=933.                                      # K: aluminium, the metal of most power and ESD contacts, melts
+
+def rug_settings(q):
+    """A complete ruggedness test: the kind's defaults (RUG_DEFAULT) under what q gives.  Further keys:
+    hi, the stressed terminal ("": rug_terms finds it); Tmet, the temperature (K) at which a contact's
+    metal melts (0: not watched); t_end, the run's end (s; 0: from the test)."""
+    k=str((q or {}).get("kind") or "uis").lower()
+    if k not in RUG_DEFAULT: raise ValueError(f"unknown ruggedness test {k!r} ({', '.join(a for a,_ in RUG_KINDS)})")
+    out=dict(kind=k,hi="",Tmet=RUG_TMET,t_end=0.,**RUG_DEFAULT[k])
+    for a,v in (q or {}).items():
+        if a in ("kind","hi"): continue
+        if a not in out: raise ValueError(f"the {k} test has no {a!r} (it has {', '.join(x for x in out if x!='kind')})")
+        try: out[a]=float(v)
+        except (TypeError,ValueError): raise ValueError(f"{a} must be a number")
+        if not math.isfinite(out[a]): raise ValueError(f"{a} must be a number")
+    out["hi"]=str((q or {}).get("hi") or "")
+    return out
+
+def rug_terms(cons,q=None):
+    """The terminals of a ruggedness test: (the stressed one, the gate or None, the others - all at 0 V).
+    Stressed: q's hi, else the drain, collector or cathode (the anode of a thyristor: a gate that is no
+    insulated one beside an anode and a cathode), else the first terminal that is neither a gate nor a source,
+    emitter, anode, body or substrate.  A gate: insulated, or called one."""
+    gs=con_groups(cons); names=[k for k,_ in gs]; low=lambda k: k.strip().lower()
+    ins=[k for k,idx in gs if all(getattr(cons[c],"bc",0)==2 for c in idx) or low(k).startswith("gate")]
+    hi=str((q or {}).get("hi") or "")
+    if hi and hi not in names: raise ValueError(f"no terminal {hi!r} (the device has {', '.join(names)})")
+    if not hi:
+        has=lambda pre: next((k for k in names if low(k).startswith(pre)),"")
+        scr=has("anode") and has("cathode") and any(getattr(cons[c],"bc",0)!=2 for k,idx in gs if low(k).startswith("gate") for c in idx)
+        for pre in ("anode",) if scr else ("drain","collector","cathode"): hi=hi or has(pre)
+        hi=hi or next((k for k in names if k not in ins and not low(k).startswith(
+            ("source","emitter","anode","bulk","body","substrate","base"))),"") or next((k for k in names if k not in ins),names[0])
+    gates=[k for k in ins if k!=hi]
+    gate=next((k for k in gates if low(k).startswith("gate")),gates[0] if gates else None)
+    return hi,gate,[k for k in names if k not in (hi,gate)]
+
+def rug_check(q,cons,models=None):
+    """Problems of a ruggedness test (a list of text; empty = runnable)."""
+    try: q=rug_settings(q); hi,gate,_=rug_terms(cons,q)
+    except ValueError as e: return [str(e)]
+    k=q["kind"]; bad=[]; lab={a:b for a,b,_,_ in RUG_FIELDS[k]}
+    for a in dict(uis=("L",),sc=("tp",),tlp=("tr","tw","Z0"),hbm=("C","R","L"))[k]:
+        if not q[a]>0.: bad.append(f"{lab[a].lower()} must be > 0")
+    for a in dict(uis=("RG","edge","BV"),sc=("RG","Ls","tail"),tlp=(),hbm=())[k]:
+        if q[a]<0.: bad.append(f"{lab[a].lower()} must be ≥ 0")
+    x=RUG_KEY[k]
+    if q[x]==0.: bad.append(f"{lab[x].lower()} must not be 0")
+    if k=="sc" and not gate: bad.append("a short circuit needs a gate that turns the device on (this device has none)")
+    if k=="sc" and q["V"]==0.: bad.append("supply must not be 0")
+    if k=="uis" and q["VDD"]*q["I"]<0.: bad.append("the supply and the current must have the same sign")
+    if k=="uis" and q["BV"] and q["BV"]<=1.05*abs(q["VDD"]): bad.append("the breakdown voltage must lie above the supply")
+    if k!="sc" and models is not None and not int(models)&M_II: bad.append("switch impact ionisation on (Solver page)")
+    if q["Tmet"]<0.: bad.append("the metal's melting point must be ≥ 0 (0: not watched)")
+    return bad
+
+def nl_val(x):
+    """A value as a netlist writes it (470u, 2.5k)."""
+    x=float(x); a=abs(x)
+    if a==0.: return "0"
+    for u,f in (("meg",1e6),("k",1e3),("",1.),("m",1e-3),("u",1e-6),("n",1e-9),("p",1e-12),("f",1e-15)):
+        if a>=f*(1.-1e-9): return f"{x/f:.6g}{u}"
+    return f"{x:.6g}"
+
+def rug_td(q):
+    """When the test's pulse starts (s): UIS - the gate turns off after 1 us, or sooner when the supply
+    would raise the inductor's current by more than 1 % by then; a tenth of an edge otherwise."""
+    if q["kind"]=="uis":
+        u=0.01*q["L"]*abs(q["I"])/abs(q["VDD"]) if q["VDD"] else 1.
+        return float(min(1e-6,max(u,1e-8)))
+    return 2e-7 if q["kind"]=="sc" else 0.1*q["tr"] if q["kind"]=="tlp" else 0.
+
+def rug_edge(q):
+    """The gate driver's (or the switch's) edge, s: RUG_EDGE, for a UIS at most a fifth of the avalanche (10 ns at
+    least: the voltage rises within a tenth of it, and an avalanche that has to catch up with that rings)."""
+    if q["kind"]!="uis": return RUG_EDGE
+    if q["edge"]>0.: return q["edge"]
+    VDD=abs(q["VDD"]); return float(min(RUG_EDGE,max(1e-8,0.2*q["L"]*abs(q["I"])/((q["BV"] or 1.3*VDD+10.)-VDD))))
+
+def rug_end(q):
+    """The end of the test's run (s): UIS - the avalanche ends the run itself, half as much again as its
+    estimate here; a short circuit - the pulse and the watch after it; TLP - the end of the pulse's top;
+    HBM - seven time constants."""
+    k=q["kind"]
+    if q["t_end"]>0.: return q["t_end"]
+    if k=="uis":
+        VDD=abs(q["VDD"]); BV=q["BV"] or 1.3*VDD+10.
+        return rug_td(q)+rug_edge(q)+5e-7+1.5*q["L"]*abs(q["I"])/(BV-VDD)
+    if k=="sc": return rug_td(q)+2.*RUG_EDGE+q["tp"]+(q["tail"] or 2.*q["tp"])
+    if k=="tlp": return rug_td(q)+q["tr"]+q["tw"]
+    return 7.*q["R"]*q["C"]
+
+def rug_netlist(cons,q):
+    """The circuit of a ruggedness test (a netlist's text, die values)."""
+    q=rug_settings(q); k=q["kind"]; hi,gate,rest=rug_terms(cons,q); v=nl_val; e=v(rug_edge(q)); td=v(rug_td(q))
+    nm=lambda x: f'"{x}"' if re.search(r"[\s=]",x) else x
+    pins=lambda h,g: "device "+" ".join([f"{nm(hi)}={h}"]+([f"{nm(gate)}={g}"] if gate else [])+[f"{nm(x)}=0" for x in rest])
+    if k=="uis":
+        L=["* unclamped inductive switching (UIS): the inductor's current goes on through the avalanche",
+           f"Vdd vdd 0 dc {v(q['VDD'])}",f"L1 vdd d {v(q['L'])} ic={v(q['I'])}"]
+        if gate:
+            L+=[f"Vg g1 0 step({v(q['Von'])} {v(q['Voff'])} {td} {e})"]
+            if q["RG"]>0: L+=[f"Rg g1 g {v(q['RG'])}",pins("d","g")]
+            else: L+=[pins("d","g1")]
+        else: L+=[f"S1 d 0 ctrl=step(1 0 {td} {e}) ron=1m roff=1meg   ; the switch that opens",pins("d","0")]
+    elif k=="sc":
+        d="d" if q["Ls"]>0 else "dc"
+        L=["* short circuit: the supply straight across the device while its gate is on",f"Vdc dc 0 dc {v(q['V'])}"]
+        if q["Ls"]>0: L+=[f"Ls dc d {v(q['Ls'])}"]
+        L+=[f"Vg g1 0 pulse({v(q['Voff'])} {v(q['Von'])} {td} {e} {e} {v(q['tp'])})"]
+        if q["RG"]>0: L+=[f"Rg g1 g {v(q['RG'])}",pins(d,"g")]
+        else: L+=[pins(d,"g1")]
+    elif k=="tlp":
+        L=[f"* transmission-line pulse (TLP): {fmt_time(q['tw'])} from a {q['Z0']:g} ohm line",
+           f"Vp p 0 pulse(0 {v(q['Z0']*q['I'])} {td} {v(q['tr'])} {v(q['tr'])} {v(q['tw'])})",
+           f"R0 p d {v(q['Z0'])}",pins("d","0")]
+    else:
+        L=["* human body model (HBM): a charged person touches the pin",f"C1 a 0 {v(q['C'])} ic={v(q['V'])}",
+           f"R1 a b {v(q['R'])}",f"L1 b d {v(q['L'])} ic=0",pins("d","0")]
+    return "\n".join(L)+"\n"
+
+def rug_fill(s,cons):
+    """A transient's settings with their ruggedness test (s['test']) worked out: the circuit, the terminal
+    to plot, the end time.  Settings without a test come back as they are."""
+    if not (s or {}).get("test"): return s
+    s=tr_settings(s); q=s["test"]=rug_settings(s["test"])
+    s["circ"]["kind"]="net"; s["netlist"]=rug_netlist(cons,q); s["tgt"]=rug_terms(cons,q)[0]
+    s["t_end"]=rug_end(q); s["steady"]["on"]=False
+    return s
+
+def rug_tran(cons,q,sinks=None,**kw):
+    """The transient settings of a ruggedness test on a device: q (rug_settings) with the heat in time on
+    the sinks {contact: R_th or layers}; kw: rtol, dtmax, heat (merged)."""
+    q=rug_settings(q); r=RUG_RUN[q["kind"]]; h=dict(on=True,sinks=dict(sinks or {}),Tamb=None,dTmax=r["dTmax"],start="ambient")
+    h.update(kw.pop("heat",None) or {})
+    return rug_fill(tr_settings({"test":q,"rtol":r["rtol"],"heat":h,**kw}),cons)
+
+def rug_sinks(t,q):
+    """Heat sinks for a test on a device that names none: the rest of a die (its own substrate's material,
+    170 um of SiC, 250 um else), solder, 1.27 mm of copper and 0.2 K cm2/W below the contact at the bottom -
+    for an ESD pulse, which is over before the heat leaves the die, 300 um and 1 K cm2/W; {} when the device
+    has no contact there."""
+    cons=t["cons"]; full=lambda c:(c.i1p-c.i0p)*(c.j1p-c.j0p)
+    bot=[c for c in cons if c.bc!=2 and c.face==3] or [c for c in cons if c.bc!=2 and c.face in (0,1) and full(c)>0.99]
+    if not bot: return {}
+    c=max(bot,key=full); mat="SiC" if any("SiC" in r.mat for r in t["regs"]) else "Si"
+    net=(getattr(c,"net","") or "").strip()                 # (its terminal's name, unless that has contacts elsewhere too)
+    key=net if net and all(x in bot for x in cons if getattr(x,"net","")==net) else c.label
+    if q["kind"] in ("tlp","hbm"): return {key:f"300um {mat} + 1"}
+    return {key:f"{170 if mat=='SiC' else 250}um {mat} + 50um solder + 1.27mm Cu + 0.2"}
+
+def run_transient_test(s,cons,job=None):
+    """What a ruggedness test (s['test']) does before its run: checked and completed (ValueError), the device
+    taken to equilibrium - every contact at 0 V, the models at the device's temperature - and, for a UIS test
+    that does not know it, the breakdown voltage found (gain_breakdown: the gate off, the rest at 0 V).
+    Returns the complete test."""
+    q=rug_settings(s["test"]); bad=rug_check(q,cons)
+    if bad: raise ValueError("; ".join(bad))
+    def rest():
+        api_thend()
+        for c in range(len(cons)): api_setV(c,0.)
+        if not api_solve() and not (job is not None and job.stop): raise RuntimeError("the device does not converge at 0 V")
+    rest()
+    if q["kind"]=="uis" and not q["BV"]:
+        hi,gate,_=rug_terms(cons,q)
+        b=gain_breakdown(cons,group_of(cons,hi),{c:q["Voff"] for c in group_of(cons,gate)} if gate else None,sign=q["I"],job=job)
+        if b["BV"] is None: raise ValueError(f"the UIS test needs the breakdown voltage: {b['how']}")
+        q["BV"]=abs(float(b["BV"])); rest()
+    return q
+
+def rug_stop(q,cons,m=1.):
+    """run_netlist's stop_when for a test: ends the run when nothing more can happen - UIS: the inductor's
+    current is gone, or the voltage has fallen for good below 60 % of its peak with the current still
+    flowing (second breakdown: a real die ends there, in a filament); a short circuit: well after the
+    pulse the current is off and the device cools; HBM: the capacitor is empty."""
+    q=rug_settings(q); k=q["kind"]; ih=group_of(cons,rug_terms(cons,q)[0]); td=rug_td(q)
+    sg=1. if q[RUG_KEY[k] if k!="sc" else "V"]>=0. else -1.
+    st=dict(Vpk=0.,Ipk=0.,calm=0,T=0.,I=0.,low=0,tl=0.)
+    def f(r):
+        t=r["t"]; V=sg*r["V"][ih[0]]; I=sg*m*sum(r["I"][c] for c in ih); T=float(r.get("Tmax",0.) or 0.); w=None
+        if k=="uis":
+            if t<=td+rug_edge(q): return None
+            st["Vpk"]=max(st["Vpk"],V); VDD=abs(q["VDD"])
+            if I<=0.01*abs(q["I"]): w="the inductor's current is gone"
+            elif st["Vpk"]>max(1.2*VDD,0.6*q["BV"],1.) and V<max(RUG_VLOW*st["Vpk"],VDD):
+                st["low"]+=1; st["tl"]=st["tl"] or t
+                if V<VDD or (st["low"]>=5 and t-st["tl"]>0.02*(t-td)): w="the voltage collapsed"
+            else: st["low"]=0; st["tl"]=0.
+        elif k=="sc":
+            st["Ipk"]=max(st["Ipk"],I); off=td+2.*RUG_EDGE+q["tp"]
+            if t>off+max(0.2*(rug_end(q)-off),0.):
+                st["calm"]=st["calm"]+1 if (I<=st["I"] and T<=st["T"] and I<=1e-3*st["Ipk"]) else 0
+                if st["calm"]>=6: w="the current is off and the device cools"
+        elif k=="hbm":
+            st["Ipk"]=max(st["Ipk"],I)
+            if t>3.*q["L"]/q["R"] and I<=0.01*st["Ipk"]: w="the capacitor is empty"
+        st["I"],st["T"]=I,T
+        return w
+    return f
+
+def rug_metrics(R,q,cons,L):
+    """The numbers and the verdict of a ruggedness run (run_transient_dev's R) - die values: ok, crit (why
+    not: 'T' the hottest node reached the end of the models, 'metal' a contact's metal melts, 'collapse' the
+    voltage fell with the current still flowing, 'runaway' the current grows after the turn-off, 'unfinished'),
+    t_fail (s after the pulse's start), Tpk; and per kind
+    uis: IAS, EAS, tAV, VAV, E_LI (L I^2 / 2 x V_AV / (V_AV - V_DD)), BV0; sc: Jpk, Jend (A/cm2), Esc (J), esc
+    (J/cm2), t_met (s, {contact: when its metal melts}), t_T; tlp: Vt, It (mean of the pulse's 70 to 90 %),
+    Jt (A per um of width), Vpk, snap; hbm: Ipk, Jpk, trise, Vpk, E."""
+    q=rug_settings(q); k=q["kind"]; hi,gate,_=rug_terms(cons,q); ih=group_of(cons,hi); m=float(R.get("m",1.))
+    t=np.asarray(R["t"],float); V=np.asarray(R["V"],float)[:,ih[0]]; I=m*np.asarray(R["I"],float)[:,ih].sum(axis=1)
+    sg=1. if q[RUG_KEY[k] if k!="sc" else "V"]>=0. else -1.; V=sg*V; I=sg*I
+    trap=getattr(np,"trapezoid",None) or np.trapz; st=R.get("stats") or {}; td=rug_td(q)
+    A=m*float(L[0])*float(L[2])*1e-14; W=m*float(L[2])*1e-3                    # cm^2, um
+    Tm=np.asarray(R["Tmax"],float) if R.get("Tmax") is not None and len(R["Tmax"])==len(t) else None
+    out=dict(kind=k,hi=hi,ok=True,crit="",why="",A_cm2=A,W_um=W,Tmet=q["Tmet"],**{a:q[a] for a,_,_,_ in RUG_FIELDS[k]})
+    if len(t)<3: out.update(ok=False,crit="unfinished",why="no time steps"); return out
+    Tstop=float((R.get("heat") or {}).get("Tstop",TH_TMAX_STOP) or TH_TMAX_STOP)
+    def bad(crit,why,tf=None):
+        if out["ok"] or (tf is not None and tf<out.get("t_fail",1e30)):
+            out.update(ok=False,crit=crit,why=why)
+            if tf is not None: out["t_fail"]=float(tf)
+    def between(a,b):                                      # (the samples of [a, b], its ends interpolated)
+        mk=(t>a)&(t<b); return np.concatenate([[a],t[mk],[b]])
+    E=float(trap(V*I,t))
+    if Tm is not None: out["Tpk"]=float(np.nanmax(Tm)); out["t_Tpk"]=float(t[int(np.nanargmax(Tm))])
+    if k=="uis":
+        out["IAS"]=float(np.max(I[t>=td-1e-15])) if np.any(t>=td-1e-15) else float(I[-1])
+        VDD=abs(q["VDD"]); aft=t>td; Vpk=float(V[aft].max()) if aft.any() else 0.
+        thr=VDD+0.3*(Vpk-VDD); out["Vpk"]=Vpk
+        t0=tr_cross(t,V,thr,after=td,falling=False) if Vpk>VDD else None
+        if t0 is None: bad("unfinished","the device did not turn off into its avalanche")
+        else:
+            t1=min([x for x in (tr_cross(t,V,thr,after=t0),tr_cross(t,I,0.01*out["IAS"],after=t0)) if x is not None] or [float(t[-1])])
+            tq=between(t0,t1); Iq=np.interp(tq,t,I); Pq=np.interp(tq,t,V*I); Q=float(trap(Iq,tq)); Ea=float(trap(Pq,tq))
+            out.update(tAV=float(t1-t0),EAS=Ea,VAV=Ea/Q if Q>0 else float("nan"))
+            Va=out["VAV"]
+            if Va==Va and Va>VDD: out["E_LI"]=0.5*q["L"]*out["IAS"]**2*Va/(Va-VDD)
+            if q["BV"]: out["BV0"]=q["BV"]
+            il=float(I[-1])
+            if str(st.get("ended","")).startswith("the voltage"):
+                kf=int(np.argmax(np.where(t>=t0,V,-1e30))); tc=tr_cross(t,V,RUG_VLOW*V[kf],after=t[kf]) or t1
+                Tc_=f" at {float(np.interp(tc,t,Tm)):.0f} K" if Tm is not None else ""
+                bad("collapse",f"{fmt_time(tc-td)} after the turn-off the voltage falls from {V[kf]:.4g} V{Tc_} with "
+                               f"{float(np.interp(tc,t,I)):.3g} A still flowing - the hot junction's own carriers, or the "
+                               "parasitic bipolar transistor, take the current over (second breakdown)",tc-td)
+            elif il>0.02*out["IAS"] and not (Tm is not None and Tm[-1]>=Tstop): bad("unfinished","the run ended with the inductor's current still flowing")
+    elif k=="sc":
+        on=td+0.5*RUG_EDGE; off=on+RUG_EDGE+q["tp"]; J=I/A
+        kp=int(np.argmax(I)); out.update(Ipk=float(I[kp]),Jpk=float(J[kp]),t_pk=float(t[kp]-on))
+        te=min(off-0.5*RUG_EDGE,float(t[-1])); out.update(Iend=float(np.interp(te,t,I)),Jend=float(np.interp(te,t,J)))
+        tq=between(float(t[0]),min(off+RUG_EDGE,float(t[-1]))); Eq=float(trap(np.interp(tq,t,V*I),tq))
+        out.update(Esc=Eq,esc=Eq/A,Etot=E,t_on=float(min(q["tp"],t[-1]-on)))
+        aft=t>off+2.*RUG_EDGE
+        if aft.sum()>4:
+            Ja=J[aft]; ka=int(np.argmin(Ja)); out["Jtail"]=float(Ja[-1])
+            if Ja[-1]>1.5*Ja[ka] and Ja[-1]>1e-2*out["Jpk"]:
+                bad("runaway",f"{(t[aft][ka]-off)*1e6:.3g} µs after the turn-off the leakage of the hot device grows again "
+                              f"({Ja[ka]:.3g} to {Ja[-1]:.3g} A/cm²): thermal runaway",float(t[aft][ka]-on))
+        if not st.get("done",True) and not (Tm is not None and Tm[-1]>=Tstop): bad("unfinished",f"the run ended at {fmt_time(t[-1])}")
+    elif k=="tlp":
+        a=td+q["tr"]+0.7*q["tw"]; b=td+q["tr"]+0.9*q["tw"]; out["Vpk"]=float(V.max())
+        if t[-1]>=b*(1-1e-9):
+            tq=between(a,b); out.update(Vt=float(trap(np.interp(tq,t,V),tq)/(b-a)),It=float(trap(np.interp(tq,t,I),tq)/(b-a)))
+            out["Jt"]=out["It"]/W; out["snap"]=bool(out["Vt"]<0.8*out["Vpk"])
+        elif not (Tm is not None and Tm[-1]>=Tstop): bad("unfinished",f"the run ended at {fmt_time(t[-1])}")
+        out["E"]=E
+    else:
+        kp=int(np.argmax(I)); Ip=float(I[kp]); out.update(Ipk=Ip,Jpk=Ip/W,Vpk=float(V.max()),E=E)
+        a,b=(tr_cross(t[:kp+1],I[:kp+1],f*Ip,falling=False) for f in (0.1,0.9))
+        if a is not None and b is not None: out["trise"]=b-a
+        if not st.get("done",True) and not (Tm is not None and Tm[-1]>=Tstop): bad("unfinished",f"the run ended at {fmt_time(t[-1])}")
+    # the heat's ends: the metal of a contact, the models
+    t0=td if k!="sc" else td+0.5*RUG_EDGE
+    if Tm is not None:
+        Tc=np.asarray(R["Tcon"],float) if R.get("Tcon") is not None else None
+        if q["Tmet"]>0. and Tc is not None and Tc.ndim==2 and len(Tc)==len(t):
+            tm={}
+            for name,idx in con_groups(cons):
+                if name==gate or all(getattr(cons[c],"bc",0)==2 for c in idx): continue
+                y=np.nanmax(Tc[:,idx],axis=1); x=tr_cross(t,y,q["Tmet"],falling=False)
+                out.setdefault("Tcon",{})[name]=float(np.nanmax(y))
+                if x is not None: tm[name]=float(x-t0)
+            if tm:
+                out["t_met"]=tm; n_=min(tm,key=tm.get)
+                bad("metal",f"the metal of {n_} melts ({q['Tmet']:g} K{', aluminium' if abs(q['Tmet']-RUG_TMET)<1. else ''}) "
+                            f"{fmt_time(tm[n_])} after the start",tm[n_])
+        if np.nanmax(Tm)>=Tstop*(1.-1e-9):
+            x=tr_cross(t,Tm,Tstop,falling=False); x=float(t[-1]) if x is None else x; out["t_T"]=float(x-t0)
+            bad("T",f"the hottest node reached {Tstop:.0f} K, the end of the models, {fmt_time(x-t0)} after the start",x-t0)
+    return out
+
+def rug_source_text(q):
+    """A short description of a ruggedness test's stress."""
+    q=rug_settings(q); k=q["kind"]; v=nl_val; u=lambda x,s_: f"{v(x)}{s_}".replace("u","µ").replace("meg","M")
+    if k=="uis": return f"UIS, {q['I']:.4g} A from {u(q['L'],'H')} at {q['VDD']:g} V"
+    if k=="sc": return f"short circuit, {q['V']:.4g} V for {fmt_time(q['tp'])}, gate {q['Voff']:g}→{q['Von']:g} V"
+    if k=="tlp": return f"TLP, {q['I']:.4g} A for {fmt_time(q['tw'])} ({fmt_time(q['tr'])} edges, {q['Z0']:g} Ω)"
+    return f"HBM, {q['V']:.4g} V ({u(q['C'],'F')}, {u(q['R'],'Ω')})"
+
+def rug_text(mt):
+    """One line of a ruggedness run's numbers (rug_metrics)."""
+    k=mt.get("kind"); fE=lambda v: f"{v*1e3:.3g} mJ" if abs(v)>=1e-4 else f"{v*1e6:.3g} µJ"
+    T=f", T_max {mt['Tpk']:.0f} K" if "Tpk" in mt else ""; bad="" if mt.get("ok") else f" - FAILED: {mt.get('why')}"
+    if k=="uis":
+        if "EAS" not in mt: return f"UIS at {mt.get('I',0):.4g} A{bad}"
+        return (f"UIS {'survived' if mt['ok'] else 'at'} {mt['IAS']:.4g} A: {fE(mt['EAS'])} in {fmt_time(mt['tAV'])} at "
+                f"{mt['VAV']:.4g} V{T}{bad}")
+    if k=="sc":
+        return (f"short circuit {'survived' if mt['ok'] else 'of'} {fmt_time(mt['tp'])} at {mt['V']:.4g} V: {mt['esc']:.3g} J/cm², "
+                f"{mt['Jpk']:.4g} A/cm² peak{T}{bad}")
+    if k=="tlp":
+        if "Vt" not in mt: return f"TLP at {mt.get('I',0):.4g} A{T}{bad}"
+        return (f"TLP {mt['Jt']*1e3:.3g} mA/µm at {mt['Vt']:.4g} V"+(f" (after a peak of {mt['Vpk']:.4g} V)" if mt.get("snap") else "")+f"{T}{bad}")
+    return (f"HBM {'survived' if mt['ok'] else 'at'} {mt['V']:.4g} V: {mt['Ipk']:.3g} A peak ({mt['Jpk']*1e3:.3g} mA/µm), "
+            f"{mt['Vpk']:.4g} V, {fE(mt['E'])}{T}{bad}")
+
+def rug_search(run,q,tol=0.05,nmax=12,job=None,on_point=None):
+    """How much the device takes: UIS - the largest current it survives (its avalanche energy), a short
+    circuit - the longest pulse (its withstand time), HBM - the highest pre-charge.  run(test) -> metrics
+    (rug_metrics).  From q's own value up by 40 % a run until one fails (down until one holds), then between
+    the two until they are within tol.  A short circuit that fails during its pulse tells the time itself:
+    the next pulse ends just before it.  -> dict(points [(value, metrics)], lo (the largest that held,
+    None), hi (the smallest that failed, None), key)."""
+    q=rug_settings(q); key=RUG_KEY[q["kind"]]; x=abs(q[key]); sg=1. if q[key]>=0. else -1.; lo=hi=None; pts=[]
+    for n in range(int(nmax)):
+        if job is not None and job.stop: break
+        mt=run(dict(q,**{key:sg*x}))
+        if job is not None and job.stop: break
+        pts.append((x,mt))
+        if on_point: on_point(len(pts)-1,x,mt)
+        if mt.get("crit")=="unfinished": break               # (no verdict: the search has nothing to go by)
+        if mt["ok"]: lo=x if lo is None else max(lo,x)
+        else:
+            hi=x if hi is None else min(hi,x)
+            tf=mt.get("t_fail")
+            if q["kind"]=="sc" and tf is not None and 0.<tf<hi: hi=float(tf)
+        if lo is not None and hi is not None and hi<=lo*(1.+tol): break
+        if hi is None: x=1.4*lo
+        elif lo is None: x=0.93*hi if q["kind"]=="sc" else hi/1.4
+        else: x=math.sqrt(lo*hi)
+        if q["kind"]=="sc" and hi is not None and (lo is None or lo<0.93*hi): x=max(x,0.93*hi)
+    return dict(points=pts,lo=lo,hi=hi,key=key,kind=q["kind"])
+
+def rug_tlp_curve(run,q,currents,job=None,on_point=None):
+    """The TLP curve: one pulse per current (A, die), each into a cold device, until one fails.  -> dict(points
+    [(I, metrics)], Vt1, It1 (the trigger: the highest voltage of the first pulse that snapped back, None
+    without a snapback), Vh, Ron (the line through the snapped-back points: its voltage at no current, its
+    slope, ohm), It2 (the largest current that held, A), Ifail (the first that failed, None))."""
+    q=rug_settings(q); pts=[]; out=dict(kind="tlp",key="I",Vt1=None,It1=None,Vh=None,Ron=None,It2=None,Ifail=None)
+    for x in currents:
+        if job is not None and job.stop: break
+        mt=run(dict(q,I=float(x)))
+        if job is not None and job.stop: break
+        pts.append((float(x),mt))
+        if on_point: on_point(len(pts)-1,float(x),mt)
+        if mt["ok"]: out["It2"]=mt["It"]
+        else: out["Ifail"]=float(x); break
+    sn=[mt for _,mt in pts if mt.get("snap")]
+    if sn: out.update(Vt1=max(sn[0]["Vpk"],max([mt["Vt"] for _,mt in pts if "Vt" in mt and not mt["snap"]] or [0.])),It1=sn[0]["It"])
+    ln=[mt for mt in (sn or [mt for _,mt in pts if "Vt" in mt]) if mt["ok"]]
+    if len(ln)>=2:
+        p=np.polyfit([mt["It"] for mt in ln],[mt["Vt"] for mt in ln],1); out.update(Ron=float(p[0]),Vh=float(p[1]))
+    out["points"]=pts; return out
+
+def rug_wave(R,q,cons):
+    """The waveforms of a ruggedness run for a plot: t, V and I of the stressed terminal (die), T (the hottest
+    node), Tcon {contact: K}, t0 (the pulse's start)."""
+    q=rug_settings(q); hi,gate,_=rug_terms(cons,q); ih=group_of(cons,hi); m=float(R.get("m",1.)); n=len(R["t"])
+    Tc=np.asarray(R["Tcon"],float) if R.get("Tcon") is not None and len(R["Tcon"])==n else None
+    nan=np.full(n,np.nan)
+    return dict(t=np.asarray(R["t"],float),V=np.asarray(R["V"],float)[:,ih[0]],I=m*np.asarray(R["I"],float)[:,ih].sum(axis=1),
+                T=np.asarray(R["Tmax"],float) if R.get("Tmax") is not None and len(R["Tmax"])==n else nan,
+                Tcon={k:np.nanmax(Tc[:,idx],axis=1) for k,idx in con_groups(cons)
+                      if k!=gate and not all(getattr(cons[c],"bc",0)==2 for c in idx)} if Tc is not None else {},
+                t0=rug_td(q)+(0.5*RUG_EDGE if q["kind"]=="sc" else 0.))
+
+def rug_out_text(o):
+    """The result of a search (rug_search) or a TLP curve (rug_tlp_curve), in words."""
+    k=o["kind"]; pts=o.get("points") or []; at=lambda x: next((mt for v,mt in pts if x is not None and abs(v-x)<=1e-9*abs(x)),None)
+    if k=="tlp":
+        if not pts: return "no pulse was run"
+        f=[mt for _,mt in pts if not mt["ok"]]; W=pts[-1][1].get("W_um") or 1.; p=[]
+        if o.get("Vt1") is not None: p.append(f"trigger V_t1 {o['Vt1']:.3g} V")
+        if o.get("Vh") is not None: p.append(f"holding voltage {o['Vh']:.3g} V, on-resistance {o['Ron']:.3g} Ω")
+        if o.get("It2") is not None:
+            p.append((f"I_t2 above {o['It2']:.3g} A ({o['It2']/W*1e3:.3g} mA/µm), " if f else
+                      f"held up to {o['It2']:.3g} A ({o['It2']/W*1e3:.3g} mA/µm), no failure in the list")
+                     +(f"failed at {o['Ifail']:.3g} A: {f[-1].get('why')}" if f else ""))
+        elif f: p.append(f"failed at the first current: {f[-1].get('why')}")
+        return "TLP curve: "+"; ".join(p)
+    lo,hi=at(o.get("lo")),None; bad=[(v,mt) for v,mt in pts if not mt["ok"] and mt.get("crit")!="unfinished"]
+    if bad: hi=min(bad,key=lambda a:a[0])
+    val={"uis":lambda x:f"{x:.4g} A","sc":fmt_time,"hbm":lambda x:f"{x:.4g} V"}[k]
+    name={"uis":"largest avalanche current","sc":"short-circuit withstand time","hbm":"HBM withstand voltage"}[k]
+    un=next((mt for _,mt in pts if mt.get("crit")=="unfinished"),None)
+    if o.get("lo") is None and hi is None: return f"{name}: no verdict"+(f" ({un['why']})" if un else "")
+    if lo is None: return f"{name}: below {val(o['hi'])} - {hi[1].get('why')}"
+    ex={"uis":lambda m:f"{m['EAS']*1e3:.3g} mJ","sc":lambda m:f"{m['esc']:.3g} J/cm²","hbm":lambda m:f"{m['V']/m['W_um']:.3g} V/µm"}[k](lo)
+    T=f", T_max {lo['Tpk']:.0f} K" if "Tpk" in lo else ""
+    return (f"{name}: {val(o['lo'])} ({ex}{T})"+(f"; fails at {val(o['hi'])}: {hi[1].get('why')}" if hi else
+            f" and more: no failure found"+(f" ({un['why']})" if un else "")))
+
+def rug_csv(rows):
+    """The runs of a search as CSV: one line per pulse, the numbers of rug_metrics."""
+    keys=[]; flat=[]
+    for x,mt in rows:
+        d={a:v for a,v in mt.items() if isinstance(v,(int,float,str,bool))}
+        for c,v in (mt.get("Tcon") or {}).items(): d[f"T_{c}"]=v
+        for c,v in (mt.get("t_met") or {}).items(): d[f"t_met_{c}"]=v
+        flat.append(d); keys+= [a for a in d if a not in keys]
+    q=lambda v: '"'+v.replace('"',"'")+'"' if isinstance(v,str) else (f"{v:.9g}" if isinstance(v,float) else str(v))
+    return "\n".join([",".join(keys)]+[",".join(q(d[a]) if a in d else "" for a in keys) for d in flat])+"\n"
+
+def open_terminals(t,names):
+    """The device t with the terminals of these names left open: their contacts taken out, so that the region
+    behind each floats (BV_CEO: the base).  ValueError for a name it does not have, or if fewer than two stay."""
+    names=[str(n).strip() for n in names if str(n).strip()]
+    if not names: return t
+    have=[k for k,_ in con_groups(t["cons"])]; bad=[n for n in names if n not in have]
+    if bad: raise ValueError(f"no terminal {bad[0]!r} (the device has {', '.join(have)})")
+    if len(have)-len(set(names))<2: raise ValueError("at least two terminals must stay connected")
+    out={c for n in names for c in group_of(t["cons"],n)}
+    return dict(t,cons=[c for k,c in enumerate(t["cons"]) if k not in out])
+
+def bv_text(b):
+    """gain_breakdown's result in words."""
+    n=len(b.get("V") or []); st=b.get("site"); how=b.get("how")
+    if b.get("BV") is None: return f"no breakdown voltage: {how}"
+    t=f"{b['BV']:.5g} V: {how}"
+    if st: t+=f"; most of it is generated at x = {st[0]:.0f}, y = {st[1]:.0f} nm"
+    if b.get("BV0") and b["BV0"]==b["BV0"]: t+=f"; the avalanche alone would take it to about {b['BV0']:.3g} V"
+    if b.get("Vleak"): t+=(f"; but from {b['Vleak']:.3g} V on the terminal carries more than {1e3*BV_JLEAK:g} mA/cm² without "
+                           "avalanche (punch-through, tunnelling, or a channel that is not off)")
+    return t+f" ({n} bias points)"
+
+def bv_csv(b):
+    return "V (V),gain,gain at the frozen potential,I without avalanche (A per cell),resolution of I (A)\n"+"".join(
+        f"{v:.9g},{g:.9g},{g0:.9g},{i:.6g},{f:.3g}\n" for v,g,g0,i,f in zip(b["V"],b["gain"],b["gain0"],b["I"],b["F"]))
+
+def time_unit(t):
+    """(unit, seconds) that suits a time axis up to t."""
+    return next(((u,f) for u,f in (("s",1.),("ms",1e-3),("µs",1e-6),("ns",1e-9)) if abs(t)>=2.*f),("ps",1e-12))
+
+def block_sign(cons,tgt):
+    """The sign of the voltage that the junctions behind a terminal (contact indices) block, from the device
+    in the core (rectangular mesh, solved once): + with n-type material behind it, - with p-type, the other
+    way round under a Schottky contact.  Three junctions on the shortest way to a contact on the other type
+    (an IGBT's collector, a thyristor's anode) turn it over: the forward direction, blocked by the middle one."""
+    Nx,Ny,Nz=api_Nx(),api_Ny(),api_Nz(); N=Nx*Ny*Nz
+    if N<=0: return 1.
+    def fld(q):
+        b=(D*N)(); api_bulk(q,b); return np.frombuffer(b,dtype=np.float64,count=N).copy()
+    kd,cm=fld(13),fld(18).astype(int); ty=np.where(kd==0,np.sign(fld(14)),0.).astype(int)
+    own=np.isin(cm,[c+1 for c in tgt]); seen=own.copy()
+    def around(k):
+        """The neighbours of the nodes k not seen yet (then seen)."""
+        i,r=k%Nx,k//Nx; j,l=r%Ny,r//Ny
+        nb=np.unique(np.concatenate([k[i>0]-1,k[i<Nx-1]+1,k[j>0]-Nx,k[j<Ny-1]+Nx,k[l>0]-Nx*Ny,k[l<Nz-1]+Nx*Ny]))
+        nb=nb[~seen[nb]&(kd[nb]!=1)]; seen[nb]=True
+        return nb
+    f=np.flatnonzero(own)
+    while len(f) and not np.any(kd[f]==0): f=around(f)                      # (a metal region: to the semiconductor)
+    f=f[kd[f]==0]; bc=np.array([0]+[getattr(c,"bc",0) for c in cons]); sch=bc[cm[f]]==1
+    tot=int(np.where(sch,-ty[f],ty[f]).sum())
+    if not tot: return 1.
+    s=s0=1 if tot>0 else -1; sg=float(s0); f=f[~sch&(ty[f]!=-s)]
+    if 2*np.count_nonzero(sch)>len(sch): return sg
+    other=bc!=2; other[[0]+[c+1 for c in tgt]]=False
+    for n in range(4):                                                     # n junctions crossed so far
+        nxt=[]
+        while len(f):
+            if np.any(other[cm[f]]&(ty[f]==-s0)): return -sg if n==3 else sg
+            nb=around(f); f=nb[(ty[nb]!=-s)&(kd[nb]==0)]; nxt.append(nb[ty[nb]==-s])
+        f=np.concatenate(nxt) if nxt else f; s=-s
+    return sg
+
 def cap_matrix_ac(groups,f):
     """The capacitance matrix at the frequency f (Hz) from small-signal AC at
     the present solution: K[i,j] = Im Y_ij / w (F per simulated cell) of the
@@ -13628,8 +14978,11 @@ def cap_matrix_ac(groups,f):
 
 def cap_roles(groups,bcs,tkey):
     """Terminals of a C-V sweep of the terminal tkey.  With insulated gates
-    and a swept terminal that is not a gate: the MOSFET set - gate (every gate
-    contact), drain (the swept terminal), source (all the rest) - whose
+    and a swept terminal that is not a gate: the MOSFET set - gate (every
+    terminal whose contacts are all insulated or that is called Gate: a p-GaN
+    or junction gate and the field plate on its net, 0.4 - a plate on the
+    source's net belongs to the source), drain (the swept terminal), source
+    (all the rest) - whose
     matrix gives the datasheet capacitances C_iss = K[0,0] (input, drain
     shorted to source), C_oss = K[1,1] (output, gate shorted to source) and
     C_rss = -K[0,1] (reverse transfer, C_gd).  Otherwise the swept terminal
@@ -13640,9 +14993,10 @@ def cap_roles(groups,bcs,tkey):
     if tkey not in gd: return None
     sw=list(gd[tkey]); rest=[c for k,idx in groups if k!=tkey for c in idx]
     if not rest: return None
-    gate=[c for c in rest if bcs[c]==2]
-    if gate and not all(bcs[c]==2 for c in sw):
-        src=[c for c in rest if bcs[c]!=2]
+    isg=lambda k,idx: all(bcs[c]==2 for c in idx) or str(k).strip().lower().startswith("gate")
+    gate=[c for k,idx in groups if k!=tkey and isg(k,idx) for c in idx]
+    if gate and not isg(tkey,sw):
+        src=[c for c in rest if c not in gate]
         if src: return dict(kind="mos",groups=[("gate",gate),(tkey,sw),("source",src)],ref=2)
     return dict(kind="two",groups=[(tkey,sw),("others",rest)],ref=1)
 
@@ -14129,7 +15483,7 @@ import queue, json, copy, textwrap
 import tkinter.font as tkfont
 from matplotlib.ticker import FuncFormatter
 
-VERSION="0.3.4"
+VERSION="0.4.0"
 # the settings file: SEMISIM_SETTINGS (a file path) wins - the tests use it;
 # on Windows os.path.expanduser ignores HOME, so HOME cannot redirect it there
 SETTINGS_FILE=os.environ.get("SEMISIM_SETTINGS") or os.path.join(os.path.expanduser("~"),".semisim3d.json")
@@ -14336,7 +15690,7 @@ Typical workflow for a new design: load the closest template, change regions and
 ("Status and terms", f"""
 # Status and terms
 SemiSim 3D {VERSION} is an early public version - a test version: it is still being tested, so read its results with care.
-- The physics is checked against textbook theory (`validate.py`, 552 checks), not yet against measurements of real devices. How the simulator works - the equations, the numerics, the checks - is explained with animations in `docs/PHYSICS.md`.
+- The physics is checked against textbook theory (`validate.py`, 583 checks), not yet against measurements of real devices. How the simulator works - the equations, the numerics, the checks - is explained with animations in `docs/PHYSICS.md`.
 - Results can be wrong, and some effects are not modelled at all (see Limitations). Check anything important against measurements, the literature or an established simulator.
 - The `RW:` templates are modelled on the device class and ratings of real parts, not on their real dies; currents are per simulated cell.
 - macOS support, native Windows support (new in 0.2.5), the WSL2 full-screen workaround and the light theme (new in 0.2.6) are new and have been tried on few computers so far.
@@ -14508,8 +15862,8 @@ The bias is ramped adaptively from the previous state. MOS gates are ramped firs
 - `Start / End / Points`: the voltage range.
 - `Floating terminal (I = 0)`: optional. At every point this terminal is solved for zero current, like the output of a logic gate with no load. This gives transfer curves. Steep parts of the curve are refined automatically when `Adaptive refinement` is on.
 - `Plot current of`: the terminal whose current appears in the linear panel. `auto` uses the swept terminal, or the terminal with the largest current if the swept one is an insulated gate.
-- `BV knee`: a current density (A/cm²) for breakdown. With impact ionisation on (Solver page) the breakdown voltage is where the current reaches it - 0: where the current runs away. With impact ionisation off it only places a heuristic knee marker.
-- With impact ionisation on, a sweep ends once two points in a row fail to converge (at and just past avalanche breakdown every point would fail, and each failed point costs the solver its whole step-halving search).
+- `BV knee`: a current density (A/cm²) for breakdown. With impact ionisation on (Solver page) the breakdown voltage is where the current reaches it - 0: where the avalanche gain reaches 1 (or, where that does not tell, where the current runs away). With impact ionisation off it only places a heuristic knee marker.
+- With impact ionisation on, a sweep climbs the avalanche knee by a current drive (Help → Impact ionisation) and goes on past it. It ends where the I-V folds back, or once two points in a row fail to converge (each failed point costs the solver its whole step-halving search).
 - `Capacitances (C-V)`: at every point also the capacitances - quasi-static (2-4 extra solves per point; see 'MOSFET: R_DS(on), capacitances'), or with `at f (Hz)` above 0 from small-signal AC at that frequency (a high-frequency C-V, since 0.3.0). Not with a floating terminal.
 - `Drive`: what drives the swept terminal (since 0.2.9). `voltage` (the default) steps its voltage from Start to End. `current`: a current source - the coupled Newton solves the terminal's voltage together with the device (G V + I = S with G = 0: the voltage is one more unknown). The terminal first follows its voltage, from the present state towards the current's sign (up to the larger of Start and End), until its current reaches `I start`; then the current steps to `I end` (log steps when both have the same sign and span more than a decade). A current sweep goes through snapback - the voltage falls while the current rises: avalanche carriers turning on a bipolar path (BV_CES → BV_CEO of a transistor with its base shorted to the emitter, a grounded-gate NMOS), a thyristor's breakover - where a voltage sweep jumps or stops converging. `load line`: a source from Start to End (V) behind `Load R` (Ω): the operating point slides along V + R·I = V_source, as on a curve tracer with a series resistor. Currents and R are per simulated cell. `arc length`: follows the curve itself, from Start towards End, until the current reaches `I end` - through folds in voltage and in current alike (pseudo-arc-length continuation, Keller 1977). Each point is predicted along the curve's tangent and corrected on the line through the prediction perpendicular to the tangent - in the plane of V over a tenth of the window and asinh(I/I₀), I₀ a thousand current floors, so a step changes a resolved current by a share of itself; that line is a load line, solved like the `load line` drive, or a voltage step where the curve is flatter than 1:2. The step adapts; `Points` sets the start (it takes as many points as the curve needs). All three start at `Start` (voltage steps from the present state). A failed point is retried in halves of its step (down to 1/64). They need the coupled Newton (box mesh: quasi-1-D, 2-D extruded along z, or small 3-D; solver method not `gummel`), and take no floating terminal and no capacitances. The I-V tab then reports the snapback's trigger point (V_t1, I_t1) and holding point (V_h, I_h). The template `Snapback: NPN, base shorted to emitter (current drive)` shows one: 34.3 V at 0.23 µA, back to 31.9 V at 5.9 µA per cell. In these solves the impact ionisation's own dependence on the fields and currents is in the Newton Jacobian: without it the generation is a lagged source, the current does not see the voltage through it, and a current-driven point at breakdown cannot be found. (A voltage sweep keeps it lagged: with it, the iteration reaches points so close to breakdown that a tiny update no longer means a small residual.) Checked in validate.py section 37: a current source and a load line reproduce a voltage-driven point to 1e-8 V; the snapback template's trigger equals the voltage sweep's breakdown within 1 %, the curve traced back down and by arc length is the same.
 ## Power device (die values)
@@ -14596,10 +15950,10 @@ Drift-diffusion: Poisson's equation plus electron and hole continuity with Schar
 - The same switch for 4H-SiC electrons (inversion channels at SiO2): surface phonons and roughness with the parameters of Uhnevionak (thesis, Erlangen 2015; the set of its 34 nm-oxide device) plus Coulomb scattering on the interface charge, 1/µ = 1/µ_bulk + D (1/µ_ac + 1/µ_sr + 1/µ_C), µ_C = µ1 (T/300) [1 + (n/(n_trans (N_C/N0)))^1.5] / ((N_C/N0)^0.5 f(E⊥)), f = 1 − exp(−(E⊥/2e5 V/cm)²), µ1 = 40 cm²/Vs, N0 = 1e11 cm⁻², n_trans from the body doping (2.8e16…1.55e18 cm⁻³ for N_A = 1e15…5e17). N_C, the interface charge per area, is what sits at the nearest SiC/oxide interface: the oxide charge of a face gate, fixed charge on the oxide nodes or at the surface, and the charge trapped in interface states (Defects page: 'Interface traps 4H-SiC/SiO2: band tail'), updated as they fill. Screened by the channel electrons, it fades at high gate drive. A long-channel NMOS with NO-annealed band-tail traps (D_edge 1.5e13) peaks at µ_FE ≈ 34 cm²/Vs and gives ~12 at 1 MV/cm (measured 30-40 and 10-20); with N_A = 5e17 its current rises with temperature above threshold. Holes keep their bulk mobility (no parameters).
 - Gate tunnelling: Tsu-Esaki current with WKB transmission through the gate stack for electrons (conduction band) and holes (valence band), both directions (semiconductor → gate and gate → semiconductor). Direct tunnelling and Fowler-Nordheim are the same formula. Barriers from the electron affinities: SiO2 3.1 eV (tunnelling mass 0.42), HfO2 1.5 eV (0.18), Al2O3 2.7 eV (0.35), Si3N4 2.0 eV (0.5). The supply of an inversion or accumulation layer comes from its pressure on the interface, so the result does not depend on the mesh or on MLDA. The gate current appears in the Results table and the I-V semi-log panel; the 3D Slicer shows log10|J gate| at the interface nodes.
 ## Impact ionisation (Solver page; off by default, on in the avalanche templates)
-- Electron-hole pairs are generated at G = (α_n|J_n| + α_p|J_p|)/q, with α = γ a exp(−(γ b/F)^m) (Chynoweth law), F the field along each carrier's current, and γ = tanh(ħω/2kT₀)/tanh(ħω/2kT) the optical-phonon temperature factor (ħω = 63 meV, T₀ = 300 K): breakdown voltages rise with temperature.
-- Coefficients: Si van Overstraeten - de Man (holes: two field ranges, split at 4e5 V/cm); GaAs Bulman et al. (m = 1.6 / 1.75); 4H-SiC Hatakeyama et al. (along the c axis); GaN Ji et al. Germanium, InP and the alloys have none (no avalanche there).
+- Electron-hole pairs are generated at G = (α_n|J_n| + α_p|J_p|)/q, with α = γ a exp(−(γ b/F)^m) (Chynoweth law), F the field along each carrier's current, and γ = tanh(ħω/2kT₀)/tanh(ħω/2kT) the optical-phonon temperature factor (ħω = 63 meV in Si, 190 meV in 4H-SiC, T₀ = 300 K): breakdown voltages rise with temperature.
+- Coefficients: Si van Overstraeten - de Man (holes: two field ranges, split at 4e5 V/cm; since 0.4 the split moves with γ, so that the two laws meet at every temperature: +0.8 % BV at 400 K for 1e16 cm⁻³, nothing at 300 K); GaAs Bulman et al. (m = 1.6 / 1.75); 4H-SiC Hatakeyama et al. (along the c axis); GaN Ji et al. Germanium, InP and the alloys have none (no avalanche there).
 - The generation is a source in both continuity equations (and in the balance of floating regions), updated every Gummel iteration.
-- Near breakdown the multiplication grows without bound (M ~ 10-50) and the Gummel iteration, which solves the equations one after the other, stops converging; the I-V tab takes BV where 1/I, extrapolated from the last converged points, reaches zero. Past breakdown the current is held back only by the series resistance and the space charge of the avalanche carriers, and the solver may converge again on that high-current branch (a jump in the I-V curve).
+- Near breakdown the multiplication grows without bound. A sweep finds the breakdown voltage on its way there, from the avalanche gain of its states (the pairs that one pair makes on its way out: 1 at the breakdown), steps up to it and climbs the knee by a current drive (0.4); the I-V tab reports that voltage as BV. Past breakdown the current is held back only by the series resistance and the space charge of the avalanche carriers, and the sweep goes on along that high-current branch - until the I-V folds back (snapback: the voltage falls while the current rises), where it ends and says so. A current that stays under the resolution (SiC, GaN) shows no knee: the sweep ends at the breakdown. Where the gain does not tell (band-to-band tunnelling, a punch-through, an open terminal) BV is where a traced current is 100× its value before the knee, or where 1/I, extrapolated from the last converged points, reaches zero. Analysis → Breakdown and ruggedness finds the breakdown voltage without a sweep.
 - Checked in validate.py section 17: Si p+/n junctions break down where the ionisation integral of the simulated field reaches 1 (within 0.2 %, at 300 and 400 K), 3 % under Baliga's closed form.
 ## Band-to-band tunnelling (Solver page; off by default, on in the Zener template)
 - In a field above ~0.7 MV/cm (silicon) an electron tunnels from the valence band straight into the conduction band: Zener breakdown of heavily doped junctions, the gate-induced drain leakage (GIDL) of MOSFETs, the on-current of tunnel FETs.
@@ -14644,22 +15998,22 @@ Drift-diffusion: Poisson's equation plus electron and hole continuity with Schar
 ("Limitations", """
 # Limitations and troubleshooting
 ## Not modelled
-- impact ionisation is a local-field model by default (no dead space, no energy relaxation): very short high-field regions (below ~100 nm) break down at too low a voltage - the Solver page's non-local option (0.3.3) relaxes the field along the current (the dead space), a first version: in channels it does not replace an energy-balance model; snapback is traced by a current-driven sweep (Sweep page: Drive), but isothermally - no second (thermal) breakdown; the runaway shows only when the leakage it multiplies is above the current resolution (in tiny cells with long lifetimes shorten τ0 on the Solver page - it raises the leakage, not BV); no coefficients for Ge, InP and the alloys;
+- impact ionisation is a local-field model by default (no dead space, no energy relaxation): very short high-field regions (below ~100 nm) break down at too low a voltage - the Solver page's non-local option (0.3.3) relaxes the field along the current (the dead space), a first version: in channels it does not replace an energy-balance model; snapback is traced by a current-driven sweep (Sweep page: Drive), but isothermally - the second (thermal) breakdown shows in a transient with the heat in time (Help → Breakdown and ruggedness); the runaway shows only when the leakage it multiplies is above the current resolution (in tiny cells with long lifetimes shorten τ0 on the Solver page - it raises the leakage, not BV); no coefficients for Ge, InP and the alloys;
 - the silicon ionisation coefficients (van Overstraeten & de Man) are fitted for 1.75–6e5 V/cm only - an abrupt Si junction at 1e17 cm⁻³ breaks down at 14 V here against about 11 V measured;
 - band-to-band tunnelling is local by default (the generation sits at each node's field, not spread along the path), generation only (no forward tunnel current: an Esaki diode has no peak and valley; the non-local path model, since 0.3.2, has them), without phonon- or trap-assisted tunnelling, with silicon's parameters measured and the other materials' scaled; with avalanche on, the local ionisation model (no dead space) multiplies too much in junctions thinner than ~50 nm, so a 2-3 V Zener's temperature coefficient comes out at about −0.03 %/K where real ones show −0.05 to −0.08 %/K;
 - incomplete ionisation of dopants: 4H-SiC only (N, Al), with Boltzmann statistics and in steady state; no Mott transition, so heavily doped n+/p+ SiC stays partly ionised (the level depths fall with doping but not to a metal); p-GaN (Mg) and the other materials are fully ionised - p-GaN is far too conductive;
 - Fermi-Dirac statistics (since 0.3.0, Solver page, off by default): a degeneracy factor of the densities of states - no band non-parabolicity, and incomplete ionisation stays Boltzmann; with band-gap narrowing on, part of the degeneracy is counted twice (Slotboom's BGN was fitted with Boltzmann statistics); with the Gummel loop alone a large degenerate device can stall (the LM2940 template);
 - negative differential mobility: GaAs and InP electrons saturate smoothly at v_sat (no transferred-electron velocity peak, no Gunn effect), so short GaAs/InP channels carry 2–3x too little current near the peak field;
-- temperature dependence: silicon's saturation velocity follows Canali et al.; the other materials keep their 300 K v_sat, and the SiC/GaN Auger and ionisation coefficients have no temperature dependence;
+- temperature dependence: the saturation velocity follows Canali et al. in silicon and Hatakeyama et al. in 4H-SiC (0.4), the other materials keep their 300 K values; the ionisation coefficients fall with temperature in silicon and (0.4) 4H-SiC, not in GaN and GaAs; the SiC and GaN Auger coefficients have no temperature dependence;
 - currents near avalanche: the multiplied current is converged to its resolution floor; below ~1e-16 A per cell it can still move by a few per cent between solves (the floor shown in the results says by how much);
 - light: Beer-Lambert along one axis - no reflections inside the device, no interference or light trapping (texture, back reflector), no free-carrier absorption, one pair per photon; absorption data for Si, GaAs and Ge only (other materials stay dark); the photons of AM1.5G beyond 2000 nm are left out;
 - quantisation beyond MLDA: no subband energies, and MLDA underestimates the dark space at very high fields; no quantum confinement in heterostructure 2DEGs;
 - gate tunnelling: no image-force barrier lowering, no trap-assisted tunnelling, no valence-electron (EVB) tunnelling;
 - thermionic emission at heterointerfaces;
 - ballistic transport, strain and remote-phonon scattering in high-k stacks: nanoscale on-currents are drift-diffusion estimates;
-- self-heating (since 0.3.0) is phase 1: the bias point only, one temperature for the electrical models (the power-weighted mean of the heat map), Joule and recombination heat without the Peltier and Thomson terms, no thermal transients (Z_th), rectangular mesh only; the simulated cell is a slice of the die, so lateral spreading and the package belong in the heat sink's R_th; sweeps, transients and snapback stay isothermal (no second breakdown);
+- self-heating: Joule and recombination heat without the Peltier and Thomson terms, rectangular mesh only; the simulated cell is a slice of the die, every cell as hot as it, so lateral spreading and the package belong in the heat sink; sweeps and snapback traces stay isothermal (the bias point can take the temperature map, transients the heat in time, 0.3.4);
 - small-signal AC (since 0.3.0): rectangular mesh only (the coupled Newton's); no parasitics outside the simulated cell (pad capacitances, lead inductances); the quasi-static capacitances (C-V sweep without a frequency) split a channel's charge between source and drain approximately;
-- transients: isothermal; a circuit netlist needs the coupled Newton (quasi-1-D and 2-D devices) and holds at most four device nodes; hard switching of a 2-D device takes minutes, and hours if the circuit rings undamped (give the stray inductance a snubber); a large 3-D mesh runs on the Gummel loop - minutes where a quasi-1-D or 2-D device takes seconds;
+- transients: isothermal unless `Heat in time` is on; a circuit netlist needs the coupled Newton (quasi-1-D and 2-D devices) and holds at most four device nodes; hard switching of a 2-D device takes minutes, and hours if the circuit rings undamped (give the stray inductance a snubber); a large 3-D mesh runs on the Gummel loop - minutes where a quasi-1-D or 2-D device takes seconds;
 - SiC MOSFET channels: the surface model (Lombardi switch) is checked against measured field-effect mobilities of NO-annealed Si-face devices, not fitted to a process - roughness and the Coulomb parameters vary from oxide to oxide (the thesis's 25.5 nm set gives 3x the mobility); the Coulomb term needs the interface charge to be in the device (band-tail traps, oxide charge) and sees it at the nearest interface only; hole channels and other faces ((11-20) trench sidewalls conduct ~2x better) have no own parameters;
 - anisotropic mobility: only the low-field mobility of 4H-SiC (velocity saturation and impact ionisation stay isotropic, GaN is isotropic), with the c-axis along x, y or z (no 4° off-cut);
 - doping profiles are analytic (Gaussian or erfc through a rectangular mask window on a domain face, added to the regions): no process simulation - no segregation at oxides, no oxidation-enhanced or concentration-dependent diffusion, no channelling tails - and one face per profile;
@@ -14672,8 +16026,8 @@ Drift-diffusion: Poisson's equation plus electron and hole continuity with Schar
 - Increase `Gummel its/step` in the Solver page.
 - Try the other solver (Solver page: `gummel` where `auto` struggles, `auto` where the Gummel loop does): a step where Newton fails is already retried by the Gummel loop in `auto`.
 - Very high injection (IGBT on-state far above rating) and floating high-voltage regions converge slowly. The status bar and the red strip over the plots say so, and the last fully solved state is kept.
-- IGBT forward blocking (gate off, collector positive) does not converge yet: the n- base floats between two junctions with almost no current (the open-base case) and both solvers stall below 1 V (the Gummel iteration, and Newton's nearly singular Jacobian there). Its on-state works, and so do the blocking sweeps of the VDMOS and the superjunction MOSFET; take an IGBT's blocking voltage from the same drift region in a diode or a MOSFET.
-- Breakdown sweeps: use steps small against the breakdown voltage (a few per cent of it); a coarse step can stop the sweep at a numerical failure that the BV rule takes for the runaway.
+- A device that blocks through a floating region (an IGBT with its gate off, a thyristor, an open base) carries almost no current, and its region's potential hangs on that. Since 0.4 such a device, and a wide-gap one whose leakage is far below the resolution, starts from a direct solution of the three equations when Newton's method finds no way in; its sweeps still take small steps near the breakdown. The breakdown voltage itself needs no sweep: Analysis → Breakdown and ruggedness.
+- Breakdown sweeps find the breakdown voltage by themselves, whatever their step (0.4: from the avalanche gain). Where that does not tell (band-to-band tunnelling, an open terminal) use steps of a few per cent of the breakdown voltage: a coarse step can stop the sweep at a numerical failure that the BV rule takes for the runaway.
 ## Performance
 - Use all CPU cores (Solver page).
 - 2-D cross-sections: Nz = 3–6 nodes. Keep a 2-D device the same along z (the templates are): `auto` then solves one z-layer by Newton's method - the fast path for sweeps and transients.
@@ -14741,11 +16095,11 @@ The base-collector depletion region grows with V_CE and eats into the neutral ba
 Figure of merit: V_A·β (both wanted high).
 
 ## Breakdown vs speed
-A thin, heavily doped collector is fast (a short transit, a high Kirk current) but breaks down early; a thick, light one holds the voltage but is slow. With the base open the transistor amplifies its own avalanche current, so BV_CEO ≈ BV_CBO / β^(1/n) is several times below the junction's breakdown. The product f_T·BV_CEO is limited by the material: the Johnson limit E_c v_sat / 2π ≈ 480 GHz·V for silicon - none of the designs comes close to it, but the product says how well a design uses it.
-- Plain: thin heavy collector (1e17, 0.5 µm): the fastest (12.5 GHz) but BV_CEO only 3.5 V.
-- Fix 1, thick light collector (1e16, 3 µm): BV_CEO 21.5 V at 5.5 GHz - the product 2.7 times higher.
-- Fix 2, stepped collector (1e16 for 1 µm, then 1e17): the light layer next to the base holds the field, the heavy layer below shortens the path to the contact; almost the same product (BV_CEO 18 V, f_T 6.3 GHz) with twice the Kirk current of fix 1.
-The characteristics show the open-base collector current: it stays at the leakage (below the solver's current resolution) until the avalanche runs away; the red crosses are the voltages where no steady state exists any more, the dashed line BV_CEO from avalanche_bv. The maps show the field just before breakdown.
+A thin, heavily doped collector is fast (a short transit, a high Kirk current) but breaks down early; a thick, light one holds the voltage but is slow. With the base open the transistor amplifies its own avalanche current, so it runs away where (M − 1)·β = 1: a few per cent of multiplication, several times below the junction's breakdown. The product f_T·BV_CEO is limited by the material: the Johnson limit E_c v_sat / 2π ≈ 480 GHz·V for silicon - none of the designs comes close to it, but the product says how well a design uses it.
+- Plain: thin heavy collector (1e17, 0.5 µm): the fastest (12.5 GHz) but BV_CEO only 2.6 V.
+- Fix 1, thick light collector (1e16, 3 µm): BV_CEO 12.2 V at 5.5 GHz - twice the product.
+- Fix 2, stepped collector (1e16 for 1 µm, then 1e17): the light layer next to the base holds the field, the heavy layer below shortens the path to the contact: almost the same BV_CEO (11.7 V) at a higher f_T (6.3 GHz), the best product of the row, and twice the Kirk current of fix 1.
+The characteristics show the open-base collector current: it rises with the leakage until the avalanche runs away - a jump by decades onto the branch at high injection, where the gain has fallen; the dashed line is BV_CEO (red crosses, where there are any: voltages that did not converge). The maps show the field just before breakdown.
 Figure of merit: f_T·BV_CEO.
 
 Not modelled: self-heating (thermal runaway is the real danger of crowding in power devices), SiGe bandgap grading and polysilicon emitters, and the parasitic capacitances of the metal; the numbers are drift-diffusion estimates for these idealised 2-D structures.
@@ -14876,6 +16230,32 @@ Analysis → `Thermal impedance Z_th at this bias`: the present solution's heat 
 - `Z_th of a power MOSFET die (TO-220)`: Run, then Analysis → Thermal impedance: 4.15 K/W steady, 0.46 K/W at 1 ms.
 Limits: every cell of the die as hot as the simulated one (no current crowding between cells, no filaments); the layers are 1-D (no spreading in the solder and the copper); the coupling is staggered (first order in the step, kept close by max ΔT/step); no Peltier and Thomson heat; above ~600 K most models leave their fitted range. validate.py section 50 checks it.
 """),
+("Breakdown and ruggedness", """
+# Breakdown voltage and ruggedness (0.4)
+Analysis → `Breakdown and ruggedness…`: how much voltage a device blocks, and what it takes - an inductor's energy in avalanche (UIS), a short circuit, an ESD pulse (TLP, HBM). The breakdown search is a set of bias points; the four tests are transients with the heat in time (Help → The heat in time) whose circuit the program writes from a few numbers. Agent: `bv DEVICE`, `rugged uis|sc|tlp|hbm DEVICE`.
+## The breakdown voltage from the avalanche gain
+The avalanche gain is the number of pairs that one generated pair makes on its way out of the device: 1 at the breakdown, where the avalanche feeds itself. The device is solved without avalanche - such a state exists at every voltage, below and past the breakdown - and its field gives the gain. So there is no current to run away, no knee to crawl along and no leakage to resolve: silicon, SiC or GaN takes seconds, not a sweep of minutes.
+- `Stressed terminal`: the one that blocks; the others stay at 0 V, the gate at `Gate off`. `Direction`: blocking (what the junctions behind the terminal block; an IGBT or a thyristor: forward), positive or negative. `Open terminals`: contacts left unconnected, their regions floating (`Base`: BV_CEO). `At most`: where the search gives up.
+- The gain is taken twice: in the field as it stands (`the avalanche alone`: the ionisation integral, in three dimensions), and with the potential free to answer. In an IGBT, a thyristor or a transistor with an open or shorted base the avalanche's carriers collect in the base and open the junction beside it, and the transistor multiplies the avalanche: there the second gain reaches 1 first, and that is the device's breakdown voltage.
+- The text says where the pairs are made, and from which voltage more than 1 mA/cm² flows without avalanche (punch-through, a channel that is not off).
+- What a real part adds: its edge termination (often the weakest place), and the spread between cells.
+## The tests
+- `Avalanche energy (UIS)`: the inductor's current is flowing when the gate turns off; the drain rises to the breakdown voltage and stays there until the inductor is empty. E_AS = L·I²/2 · V_AV/(V_AV − V_DD). It fails when the voltage collapses with the current still flowing: at about 700 K in silicon the hot junction's own carriers, or the parasitic bipolar transistor, take the current over. A device without a gate (a diode) gets an ideal switch beside it.
+- `Short circuit`: the supply straight across the device while its gate is on. It fails when a contact's metal melts, when the hottest node reaches 1500 K (the end of the models), or when after the turn-off the hot device's leakage grows again (delayed thermal runaway).
+- `ESD: transmission-line pulse (TLP)`: a 50 Ω line drives a rectangular pulse of 100 ns into the terminal; voltage and current are read at 70 to 90 % of the pulse. `TLP curve` runs a list of currents, each into a cold device: the trigger V_t1, the holding voltage, the on-resistance and the failure current I_t2.
+- `ESD: human body model (HBM)`: 100 pF charged to the voltage empty through 1.5 kΩ (and 5 µH, which set the 6 ns rise).
+- `Metal melts at`: watched under every contact, 933 K for aluminium; 0 leaves it out.
+- `Active area` or `Device width`: the die the currents are for (the simulated cell is one slice of it). `Heat sinks`: as on the Solver page; when the device names none, the rest of a die, solder and copper.
+## Running them
+`Run once` writes the test into the Sweep page's Transient form and starts it: the waveforms, the Temperature panel and the time slider are on the Transient tab, and the verdict is in the window's table. `Find the limit` repeats the pulse with a higher or lower stress until the largest that held and the smallest that failed are within 5 %: the avalanche current, the short-circuit withstand time, the HBM voltage. `Put on the Sweep page` only fills the form (its netlist can then be changed by hand: choose `Circuit netlist` again and the test is let go). Device files: `transient.test = {"kind": "uis", "I": 25, "L": 4.7e-4, "VDD": 25, "RG": 25}`.
+## Templates (Devices → Ruggedness)
+`⏱ Transient` (F6) runs each one.
+- `Si power MOSFET, avalanche energy (UIS)`: the IRLZ44N-like cell under its data sheet's conditions (25 A, 470 µH, 25 V): 203 mJ against the 210 mJ of the data sheet, the junction at 565 K; it fails above 33.6 A.
+- `SiC MOSFET 1200 V, short circuit`: 800 V across it for 3 µs at V_GS = 15 V: 1250 A/cm² at the peak, 2.9 J/cm², the hottest node 958 K, the source's aluminium 766 K - it survives. The aluminium melts after 4.7 µs (after 3.2 µs with 18 V on the gate).
+- `Si IGBT 1200 V, short circuit`: 600 V for 10 µs: 564 A/cm² at the peak, 2.5 J/cm², 522 K - its heat is made in 110 µm of silicon, not in 10 µm of SiC.
+- `ggNMOS ESD clamp, TLP pulse` and `… human body model`: 100 µm wide. A 0.5 A pulse triggers it at 9.2 V and it holds 4.8 V (510 K); the curve ends at 6.8 mA/µm, 0.9 A destroys it. A 1 kV discharge peaks at 0.62 A (525 K); it takes 1.59 kV and is destroyed at 1.66 kV.
+Limits: every cell of the die takes the same current and is as hot as the simulated one - no filaments, no weak cell, no hot spot under a bond wire: real parts fail earlier than this and are rated lower still. Above about 600 K the material data are extrapolated. The metal is watched for melting only (no bond wires, no oxide wear, no cracks). validate.py sections 52 and 53 check the gain and the tests.
+"""),
 ("Grains and variability", """
 # Grains, variability and the Monte-Carlo (0.3.4)
 Real devices are not perfect copies of their drawing: metal gates and poly-silicon are made of grains, and at tens of nanometres every transistor has its own number of dopants and its own edges. The Defects page has two parts for this below the defect list; everything random comes from a seed, so the same seed gives the same device.
@@ -14910,6 +16290,7 @@ Limits: a metal's grains are a pattern of work functions on its nodes; grain bou
 - `diagnose DEVICE` - why it does not converge: one remedy at a time (smaller steps, gates first, one model off, a finer mesh, a shorter lifetime) until one works.
 - `grid DEVICE --vary "regs[1].doping=1e15,1e16,1e17" --run` - a comparison grid for Analysis → Compare devices, solved in the background (overnight).
 - `transient DEVICE` - the time-domain run of the device's Transient settings (Sweep page), or of a source given on the command line (`--shape sine --freq 1e6 --R 10`, `--tau 1e-7` for the lifetime): the results file with the time slider, the waveforms as CSV, a plot and the numbers (I_RM, t_rr, Q_rr, softness; η and the power of a periodic source). `assess` judges them: Q_rr against the plasma stored at the zero crossing, I_RM against di/dt·t_a, Kingston's storage time for an abrupt switch, the half period against the lifetime, typical t_rr of diode classes.
+- `bv DEVICE` - the breakdown voltage from the avalanche gain, without a sweep range to choose (`--terminal Drain`, `--open Base`: BV_CEO); `rugged uis|sc|tlp|hbm DEVICE` - avalanche energy, short circuit and ESD pulses with the heat in time, `--search` for the largest one it survives (Help → Breakdown and ruggedness).
 - `ac DEVICE --in Gate --out-terminal Drain --f0 1e6 --f1 1e11` - small-signal AC at the device's bias: Y(f), f_T, f_max, g_m, the capacitances (`--out-terminal none`: a one-port); `run DEVICE --cap --cap-f 1e6` - a high-frequency C-V; `run DEVICE --selfheat "Drain=0"` - the self-heated bias point; `transient DEVICE --heat "Drain=248um Si + 0.14"` - the heat in time; `zth DEVICE --sinks "Drain=..."` - the thermal impedance Z_th(t) with its Foster network; `mc DEVICE --seeds 16` - a Monte-Carlo over the seeds of its grains and variability.
 - `waveform DEVICE --terminal Anode --shape sine --amplitude 0.7 --freq 50` - the quasi-static response, I(t) = I_DC(V(t)) + dQ/dt, with the frequency up to which that picture holds (a quick sketch; `transient` is the real thing).
 The checks are estimates from closed-form theory (the depletion approximation, the 1-D ionisation integral, long-channel MOS formulas) computed with the same material parameters as the core - a guide for setting up a run and reading its results, not a replacement for either. `tests/test_agent.py` checks the toolkit against the core. For Claude, the repository has an agent (`.claude/agents/semisim-device-engineer.md`) and a skill (`.claude/skills/semisim-device-design`); see docs/AGENT.md.
@@ -16388,6 +17769,7 @@ class App(tk.Tk):
         an.add_command(label="Capacitances at this bias…",command=self._cap_here)
         an.add_command(label="On-resistance by region…",command=self._ron_here)
         an.add_command(label="Thermal impedance Z_th at this bias…",command=self._zth_here)
+        an.add_command(label="Breakdown and ruggedness: avalanche energy, short circuit, ESD…",command=self._rug_win)
         an.add_command(label="Hot carriers: gate current and ageing…",command=self._hot_win)
         an.add_command(label="Memory cell: program, erase, retention, SRAM margins…",command=self._mem_win)
         an.add_command(label="Light: where it enters and what it makes…",command=self._light_win)
@@ -18602,7 +19984,9 @@ class App(tk.Tk):
         try:
             s=self._tr_settings(strict=False); n=self._tr_cells()
             T=wave_period(s["wave"]); te=tr_end_time(s); st=tr_steady(s)
-            if s["circ"].get("kind")=="net":
+            if s.get("test"):
+                txt=f"Ruggedness test (Analysis → Breakdown and ruggedness): {rug_source_text(s['test'])} · runs at most {fmt_time(te)}"
+            elif s["circ"].get("kind")=="net":
                 try:
                     net=parse_netlist(s.get("netlist") or ""); Tn=nl_period(net)
                     txt=(f"Netlist: {len(net['elems'])} elements, the device on "
@@ -18683,10 +20067,27 @@ class App(tk.Tk):
                 nums=(nums+[0.]*4)[:4]
             s["light"]=dict(kind="pulse",v0=0.,v1=1.,td=nums[0],tr=nums[1],tw=nums[2],tf=nums[3],
                             f=nums[4] if len(nums)>4 else 0.,duty=0.5,pts=[])
+        q=self._tr_test_now(s)                              # 0.4: the ruggedness test the netlist came from
+        if q: s["test"]=q
         return s
+    def _tr_test_now(self,s):
+        """The ruggedness test of the form (0.4), while the netlist is still the one it made; the end time
+        of the form goes with it.  None: none, or its circuit was edited (a plain circuit run then)."""
+        q=getattr(self,"_tr_test",None)
+        if not q or (s.get("circ") or {}).get("kind")!="net": return None
+        same=lambda a: [" ".join(x.split()) for x in str(a).splitlines() if x.strip()]
+        if same(s.get("netlist"))!=same(self._tr_test_net): return None
+        q=dict(q,t_end=0.); te=float(s.get("t_end",0.) or 0.)
+        if te>0. and abs(te-rug_end(q))>1e-3*te: q["t_end"]=te
+        return q
     def _tr_apply(self,s):
         """Put a transient settings dict into the form."""
-        s=tr_settings(s); w=s["wave"]; c=s["circ"]
+        s=tr_settings(s); self._tr_test=None; self._tr_test_net=""
+        if s.get("test"):
+            try:
+                s=rug_fill(s,self._device_dict()["cons"]); self._tr_test=dict(s["test"]); self._tr_test_net=s["netlist"]
+            except Exception as e: self._log(f"Transient: the ruggedness test does not fit this device ({e})"); s.pop("test",None)
+        w=s["wave"]; c=s["circ"]
         self.tr_kind.set(dict(TR_WAVES).get(w.get("kind"),TR_WAVES[0][1]))
         self.tr_circ.set(dict(TR_CIRCUITS).get(c.get("kind"),TR_CIRCUITS[0][1]))
         for v,k,sc in ((self.tr_v0,"v0",1.),(self.tr_v1,"v1",1.),(self.tr_f,"f",1.),(self.tr_duty,"duty",100.),
@@ -18724,7 +20125,7 @@ class App(tk.Tk):
         try: s=self._tr_settings()
         except ValueError as e: messagebox.showerror("Cannot run the transient",str(e)); return
         cons=t["cons"]; groups=con_groups(cons)
-        bad=tr_check(s,groups)
+        bad=tr_check(s,groups,cons)
         if bad: messagebox.showerror("Cannot run the transient","Transient: "+"; ".join(bad)+"."); return
         sig=device_signature(t,solver,models,T,graded)
         vapp=[c.V for c in cons]; L=(t["Lx"],t["Ly"],t["Lz"]); pw=self._power()
@@ -18739,7 +20140,8 @@ class App(tk.Tk):
             # 0.3.2: a device set up afresh starts from its DC state at the Contacts-page voltages, as the agent and
             # the comparison grid start it - from the unsolved initial guess a circuit's operating-point search
             # crawled (the MOSFET double-pulse template: over 10 minutes before its first step instead of 10 s)
-            if fresh and not job.stop: api_resolve()
+            # (a ruggedness test starts at rest: every contact at 0 V)
+            if fresh and not job.stop and not s.get("test"): api_resolve()
             R=run_transient_dev(cons,s,L,pw,vapp=vapp,job=job,on_step=on_step)
             self._c_ok=True
             s_=pull_heated(R.get("Tend"))                        # (the heat in time: the last map in its Tlat)
@@ -18782,6 +20184,7 @@ class App(tk.Tk):
                                note=f"transient, t = {fmt_time(R['t'][-1]) if len(R['t']) else 0}")
             self._new_solution_views()
         self._tr_slider_range(); self._plot_tr(); self.nb.select(self.tt)
+        self._rug_single(R)
     def _device_json_safe(self):
         try: return self._device_json()
         except Exception: return None
@@ -20528,6 +21931,296 @@ class App(tk.Tk):
         ax.legend(loc="lower right",fontsize=8,framealpha=0.5)
         ax.set_title("Transient thermal impedance (single pulse)",fontsize=10,color=C["text"])
         fig.tight_layout(); cv.draw_idle(); self._zth_fig=fig
+    # ─── BREAKDOWN AND RUGGEDNESS (0.4; Analysis menu) ───
+    _RUG_BV=("bv","Breakdown voltage (avalanche gain)")
+    _RUG_NOTE={
+        "bv":"The stressed terminal's voltage rises in steps that follow the avalanche gain - the pairs that one generated pair "
+             "makes on its way out, the transistor that they open included (an IGBT, an open base) - until it reaches 1: the "
+             "breakdown. No sweep range to choose, and it works where the leakage is too small to show a knee (4H-SiC, GaN). The "
+             "gate stays at its off level, the rest at 0 V. A device that snaps back at a higher current holds less than this.",
+        "uis":"The gate turns off and the inductor's current goes on through the device in avalanche until its energy is spent. "
+              "Failed: the voltage collapses with the current still flowing (a parasitic bipolar, the hot junction's own carriers), "
+              "a contact's metal melts, or the hottest node leaves the models' range (1500 K). Find the limit: the largest current.",
+        "sc":"The gate turns the device on straight across the supply. Failed: a contact's metal melts, the hottest node leaves the "
+             "models' range (1500 K), or the hot device's leakage runs away after the turn-off. Find the limit: the longest pulse.",
+        "tlp":"A line of 50 Ω discharges a 100 ns pulse into the pin, the gate and the rest at 0 V: one point of the high-current I-V "
+              "curve (the mean of the pulse's 70 to 90 %). TLP curve: one pulse per current, each into a cold device, until one "
+              "fails - the trigger, the holding voltage, the on-resistance and the failure current I_t2.",
+        "hbm":"A charged person touches the pin: 100 pF through 1.5 kΩ, the gate and the rest at 0 V. Failed: a contact's metal "
+              "melts or the hottest node leaves the models' range (1500 K). Find the limit: the highest pre-charge."}
+    def _rug_win(self):
+        """Analysis → Breakdown and ruggedness (0.4): the breakdown voltage from the avalanche gain, and the
+        avalanche energy (UIS), short-circuit and ESD (TLP, HBM) tests - one run (on the Transient page, with
+        its slider), or a search for what the device takes."""
+        if getattr(self,"_rug_top",None) is not None and self._rug_top.winfo_exists():
+            self._rug_top.lift(); return
+        top=tk.Toplevel(self); top.configure(bg=C["panel"]); top.title("Breakdown and ruggedness"); self._rug_top=top
+        sw,sh=self.winfo_screenwidth(),self.winfo_screenheight()
+        top.geometry(f"{min(1120,sw-60)}x{min(800,sh-100)}+{self.winfo_rootx()+40}+{self.winfo_rooty()+30}")
+        top.minsize(680,520); top.bind("<Escape>",lambda e:top.destroy())
+        F=self.F["ui"]; hd=tk.Frame(top,bg=C["panel"]); hd.pack(fill=tk.X,padx=8,pady=(8,2))
+        kinds=[self._RUG_BV]+RUG_KINDS; self._rug_kinds=kinds
+        q0=getattr(self,"_tr_test",None); k0=(q0 or {}).get("kind") or getattr(self,"_rug_k0","bv")
+        self._rug_kind=tk.StringVar(value=dict(kinds).get(k0,kinds[0][1]))
+        tk.Label(hd,text="Test",bg=C["panel"],fg=C["text"],font=F).pack(side=tk.LEFT,padx=(4,4))
+        cb=ttk.Combobox(hd,textvariable=self._rug_kind,values=[b for _,b in kinds],state="readonly",width=36,font=F)
+        cb.pack(side=tk.LEFT); cb.bind("<<ComboboxSelected>>",lambda e:self._rug_form())
+        self._rug_fm=tk.Frame(top,bg=C["panel"]); self._rug_fm.pack(fill=tk.X,padx=8,pady=2)
+        self._rug_note=tk.Label(top,text="",bg=C["panel"],fg=C["sub"],font=self.F["small"],justify="left",anchor="w",wraplength=1040)
+        self._rug_note.pack(fill=tk.X,padx=10)
+        bf=tk.Frame(top,bg=C["panel"]); bf.pack(fill=tk.X,padx=8,pady=4)
+        self._rug_b1=self._btn(bf,"Run once",self._rug_once); self._rug_b1.pack(side=tk.LEFT,padx=3)
+        self._rug_b2=self._btn(bf,"Find the limit",self._rug_find); self._rug_b2.pack(side=tk.LEFT,padx=3)
+        self._rug_b3=self._btn(bf,"Put on the Sweep page",self._rug_put,bg=C["border"]); self._rug_b3.pack(side=tk.LEFT,padx=3)
+        Tip(self._rug_b1,"One pulse, on the Transient tab: waveforms, temperature, the slider for every moment's maps",self.F["small"])
+        Tip(self._rug_b3,"Write the test's circuit, end time and heat settings into the Sweep page's Transient form (Run there)",self.F["small"])
+        self._btn(bf,"Close",top.destroy,bg=C["border"]).pack(side=tk.RIGHT,padx=3)
+        self._btn(bf,"Copy CSV",self._rug_csv,bg=C["border"]).pack(side=tk.RIGHT,padx=3)
+        pw=ttk.PanedWindow(top,orient=tk.VERTICAL); pw.pack(fill=tk.BOTH,expand=True,padx=6,pady=(0,6))
+        lf=tk.Frame(pw,bg=C["panel"]); pf=tk.Frame(pw,bg=C["bg"]); pw.add(lf,weight=1); pw.add(pf,weight=3)
+        self._rug_tv=ttk.Treeview(lf,columns=("s","v","d"),show="headings",height=5,selectmode="browse")
+        for c,t_,w in (("s","Stress",150),("v","Verdict",90),("d","What happened",780)):
+            self._rug_tv.heading(c,text=t_); self._rug_tv.column(c,width=w,minwidth=60,anchor="w",stretch=(c=="d"))
+        vs=ttk.Scrollbar(lf,orient="vertical",command=self._rug_tv.yview); self._rug_tv.configure(yscrollcommand=vs.set)
+        self._rug_tv.pack(side=tk.LEFT,fill=tk.BOTH,expand=True); vs.pack(side=tk.RIGHT,fill=tk.Y)
+        self._rug_tv.bind("<<TreeviewSelect>>",lambda e:self._rug_draw())
+        self._rug_fig,self._rug_cv=mfig(pf)
+        self._rug_form(q0); self._rug_fill_rows(); self._rug_draw()
+    def _rug_k(self):
+        return {b:a for a,b in self._rug_kinds}.get(self._rug_kind.get(),"bv")
+    def _rug_form(self,q=None):
+        """The fields of the chosen test: from q, else the ones typed last for it, else its defaults."""
+        k=self._rug_k(); self._rug_k0=k; fm=self._rug_fm; F=self.F["ui"]
+        for w in fm.winfo_children(): w.destroy()
+        mem=self.__dict__.setdefault("_rug_mem",{})
+        try: cons=self._device_dict()["cons"]
+        except Exception: cons=[]
+        terms=[g for g,_ in con_groups(cons)] if cons else []
+        old=dict(mem.get(k) or {})
+        if q and q.get("kind")==k: old.update({a:f"{float(v):g}" for a,v in q.items() if a not in ("kind","hi")}); old["hi"]=q.get("hi") or ""
+        v=self._rug_vars={}
+        rows=([("Voff","Gate off","V","The gate's level (the other terminals at 0 V)"),
+               ("Vmax","At most","V","Where the search ends without a breakdown")] if k=="bv" else list(RUG_FIELDS[k]))
+        dv=dict(Voff=0.,Vmax=20000.) if k=="bv" else RUG_DEFAULT[k]
+        def put(r,c,label,var,hint=None,w=10):
+            tk.Label(fm,text=label,bg=C["panel"],fg=C["text"],font=F).grid(row=r,column=2*c,sticky="e",padx=(10,3),pady=2)
+            e=tk.Entry(fm,textvariable=var,width=w,bg=C["field"],fg=C["text"],insertbackground=C["text"],font=F,relief="flat",
+                       highlightthickness=1,highlightbackground=C["border"],highlightcolor=C["accent"])
+            e.grid(row=r,column=2*c+1,sticky="w",pady=2)
+            if hint: Tip(e,hint,self.F["small"])
+            return e
+        for n,(key,lab,unit,hint) in enumerate(rows):
+            v[key]=tk.StringVar(value=old.get(key,f"{dv[key]:g}")); put(n//4,n%4,f"{lab} ({unit})",v[key],hint)
+        r=(len(rows)-1)//4+1
+        try: hi=rug_terms(cons,None)[0] if cons else ""
+        except Exception: hi=""
+        if k=="bv":
+            ways=("blocking","positive","negative"); v["dir"]=tk.StringVar(value=old.get("dir") if old.get("dir") in ways else ways[0])
+            tk.Label(fm,text="Direction",bg=C["panel"],fg=C["text"],font=F).grid(row=0,column=4,sticky="e",padx=(10,3),pady=2)
+            cb=ttk.Combobox(fm,textvariable=v["dir"],values=ways,state="readonly",width=10,font=F); cb.grid(row=0,column=5,sticky="w",pady=2)
+            Tip(cb,"The voltage's sign: the one the junctions behind the terminal block (an IGBT or a thyristor: forward), or a chosen one",
+                self.F["small"])
+            v["open"]=tk.StringVar(value=old.get("open") or "")
+            put(0,3,"Open terminals",v["open"],"Terminals left unconnected, their regions floating (Base: BV_CEO; Emitter: BV_CBO); empty: none",w=14)
+        v["hi"]=tk.StringVar(value=old.get("hi") if old.get("hi") in terms else hi)
+        tk.Label(fm,text="Stressed terminal",bg=C["panel"],fg=C["text"],font=F).grid(row=r,column=0,sticky="e",padx=(10,3),pady=2)
+        cb=ttk.Combobox(fm,textvariable=v["hi"],values=terms,state="readonly",width=14,font=F); cb.grid(row=r,column=1,sticky="w",pady=2)
+        Tip(cb,"The terminal that takes the pulse; every other one (but the gate) sits at 0 V",self.F["small"])
+        if k!="bv":
+            Lx=self._fnum(self.Lx,1.); ar=self._fnum(self.pw_area); esd=k in ("tlp","hbm")
+            v["size"]=tk.StringVar(value=old.get("size") or f"{ar*1e6/(Lx*1e-3) if esd else ar:.4g}")
+            put(r,1,"Device width (µm)" if esd else "Active area (mm²)",v["size"],
+                "The die the currents are for (Sweep page → Power device → Active area"+
+                (": this width x the cell's length)" if esd else ")")+"; 0: one simulated cell")
+            sk=self.sh_sinks.get().strip()
+            if not sk and cons:
+                try: sk=", ".join(f"{a}={sink_fmt(b)}" for a,b in rug_sinks(self._device_dict(),dict(kind=k)).items())
+                except Exception: sk=""
+            v["sinks"]=tk.StringVar(value=old.get("sinks") or sk)
+            put(r,2,"Heat sinks",v["sinks"],"contact = the layers below it + R_th (K·cm²/W), as on the Solver page",w=46).grid(columnspan=5)
+            v["Tmet"]=tk.StringVar(value=old.get("Tmet",f"{RUG_TMET:g}"))
+            put(r+1,0,"Metal melts at (K)",v["Tmet"],"A contact's metal: aluminium 933 K, copper 1358 K; 0: not watched")
+            if k=="tlp":
+                v["Is"]=tk.StringVar(value=old.get("Is") or "0.2, 0.3, 0.5, 0.8, 1.2, 1.6, 2, 2.5, 3")
+                put(r+1,1,"TLP curve: currents (A)",v["Is"],"One pulse per current, until one fails",w=46).grid(columnspan=5)
+        self._rug_note.configure(text=self._RUG_NOTE[k])
+        self._rug_b2.configure(text={"tlp":"TLP curve","bv":"Find the breakdown"}.get(k,"Find the limit"))
+        for b in (self._rug_b1,self._rug_b3): b.pack_forget()
+        if k!="bv":                                       # (a breakdown search is no pulse: nothing to run once)
+            self._rug_b1.pack(side=tk.LEFT,padx=3,before=self._rug_b2); self._rug_b3.pack(side=tk.LEFT,padx=3,after=self._rug_b2)
+    def _rug_read(self):
+        """The form: (kind, test or {Voff, Vmax, hi}, sinks, area in mm2); ValueError with a readable message."""
+        k=self._rug_k(); v=self._rug_vars; mem=self.__dict__.setdefault("_rug_mem",{}); mem[k]={a:x.get() for a,x in v.items()}
+        def num(a,lab):
+            try: return nl_num(str(v[a].get()).strip().replace("µ","u"))
+            except Exception: raise ValueError(f"{lab}: '{v[a].get()}' is not a number")
+        if k=="bv":
+            op=[x.strip() for x in v["open"].get().split(",") if x.strip()]
+            if v["hi"].get() in op: raise ValueError("The stressed terminal cannot be open")
+            return k,dict(Voff=num("Voff","Gate off"),Vmax=abs(num("Vmax","At most")),hi=v["hi"].get(),open=op,
+                          sign=dict(positive=1.,negative=-1.).get(v["dir"].get())),None,0.
+        q=dict(kind=k,hi=v["hi"].get(),Tmet=num("Tmet","Metal melts at"),**{a:num(a,lab) for a,lab,_,_ in RUG_FIELDS[k]})
+        try: sk=parse_sinks(v["sinks"].get())
+        except ValueError as e: raise ValueError(f"Heat sinks: {e}")
+        if not sk: raise ValueError("Name a heat sink: contact = R_th (K·cm²/W), with the layers below it (e.g. Drain=250um Si + 0.2)")
+        size=num("size","Size")
+        if size<0.: raise ValueError("The size must be ≥ 0")
+        return k,q,sk,(size*self._fnum(self.Lx,1.)*1e-9 if k in ("tlp","hbm") else size)
+    def _rug_put(self,quiet=False):
+        """The test into the Sweep page's Transient form (its circuit, end time, heat), the sinks and the area with it."""
+        try:
+            k,q,sk,area=self._rug_read(); cons=self._device_dict()["cons"]
+            bad=rug_check(q,cons)
+            if bad: raise ValueError("; ".join(bad).capitalize()+".")
+        except ValueError as e: messagebox.showerror("Ruggedness test",str(e),parent=self._rug_top); return False
+        if q["kind"]!="sc" and not self.m_ii.get():
+            self.m_ii.set(True); self._log("Ruggedness test: impact ionisation switched on (Solver page)")
+        self.pw_area.set(float(f"{area:.6g}")); self.sh_sinks.set(", ".join(f"{a}={sink_fmt(b)}" for a,b in sk.items()))
+        self._tr_apply(rug_tran(cons,q,sk)); self.run_mode.set("transient"); self._run_mode_changed()
+        txt=rug_source_text(q); self._log(f"Sweep page: {txt}")
+        if not quiet: self.sv.set(f"On the Sweep page: {txt} - ⏱ Transient (F6) starts it")
+        return True
+    def _rug_once(self):
+        if self.busy or not self._rug_put(quiet=True): return
+        self._transient()
+    def _rug_find(self):
+        if self.busy: return
+        try:
+            k,q,sk,area=self._rug_read(); t,solver,models,T,graded=self._snapshot()
+            if t.get("mesh")=="tri": raise ValueError("The tests run on the rectangular mesh (Mesh page).")
+            if k=="bv": t=open_terminals(t,q["open"])
+            cons=t["cons"]
+            if k!="sc" and not models&M_II:
+                self.m_ii.set(True); models|=M_II; self._log("Ruggedness test: impact ionisation switched on (Solver page)")
+            if k!="bv":
+                bad=rug_check(q,cons,models)
+                if bad: raise ValueError("; ".join(bad).capitalize()+".")
+            Is=[]
+            if k=="tlp":
+                try: Is=[nl_num(x) for x in re.split(r"[,;\s]+",self._rug_vars["Is"].get().strip()) if x]
+                except Exception: Is=[]
+                if not Is: raise ValueError("TLP curve: type the pulse currents (A), separated by commas")
+        except ValueError as e: messagebox.showerror("Ruggedness test",str(e),parent=self._rug_top); return
+        L=(t["Lx"],t["Ly"],t["Lz"]); pw=dict(self._power(),area=area); sig=device_signature(t,solver,models,T,graded)
+        res=self._rug_res=dict(kind=k,q=q,rows=[],bv=None,out=None,area=area,L=L); self._rug_fill_rows(); self._rug_draw()
+        job=Job("bias" if k=="bv" else "transient",1); job.nthreads=self._nthreads(); what=dict(self._rug_kinds)[k]
+        self.sv.set(f"{what}…")
+        self._log(f"{what}: "+(f"terminal {q['hi']}"+(f", {', '.join(q['open'])} open" if q["open"] else "") if k=="bv" else rug_source_text(q)))
+        def call(f): self._q.put(("call",f))
+        def work(job):
+            self._prepare(job,t,solver,models,T,graded,sig,False); self._c_sig=None
+            if k=="bv":
+                gate=rug_terms(cons,q)[1]; oth={c:q["Voff"] for c in group_of(cons,gate)} if gate else None
+                def pt(n,r): job.tag=f"{r['V']:.4g} V, gain {r['gain']:.2e} · "; call(lambda r=r:self._rug_bv_point(r))
+                return dict(bv=gain_breakdown(cons,group_of(cons,q["hi"]),oth,sign=q["sign"],Vmax=q["Vmax"],job=job,on_point=pt),
+                            stopped=job.stop,dt=time.time()-job.t0)
+            bv=[0.]
+            def run(qq):
+                if k=="uis" and bv[0] and not qq.get("BV"): qq=dict(qq,BV=bv[0])
+                job.tag=rug_source_text(qq)+" · "; job.k=0
+                R=run_transient_dev(cons,rug_tran(cons,qq,sk),L,pw,job=job,nsnap=0)
+                mt=R["metrics"]["rug"]; bv[0]=mt.get("BV0",0.) or bv[0]
+                if not job.stop: call(lambda x=abs(qq[RUG_KEY[k]]),mt=mt,w=rug_wave(R,qq,cons):self._rug_row(x,mt,w))
+                return mt
+            out=rug_tlp_curve(run,q,Is,job=job) if k=="tlp" else rug_search(run,q,job=job)
+            return dict(out=out,stopped=job.stop,dt=time.time()-job.t0)
+        self._start(job,work,self._rug_done)
+    def _rug_bv_point(self,r):
+        if (getattr(self,"_rug_res",None) or {}).get("kind")!="bv": return
+        self._rug_res.setdefault("live",[]).append((abs(r["V"]),r["gain"],r["gain0"])); self._rug_draw()
+    def _rug_row(self,x,mt,w):
+        """A finished pulse of a search, or of a single run, in the table."""
+        res=getattr(self,"_rug_res",None)
+        if not res or res.get("kind")!=mt["kind"]: res=self._rug_res=dict(kind=mt["kind"],q=None,rows=[],bv=None,out=None)
+        res["rows"].append((float(x),mt,w)); self._log(rug_text(mt)); self._rug_fill_rows(select=len(res["rows"])-1)
+    def _rug_single(self,R):
+        """A ruggedness run of the Transient page: its row in the open window."""
+        mt=(R.get("metrics") or {}).get("rug")
+        if not mt or getattr(self,"_rug_top",None) is None or not self._rug_top.winfo_exists(): return
+        cons=self.trd["cons"] if getattr(self,"trd",None) else []
+        res=getattr(self,"_rug_res",None)
+        if not res or res.get("kind")!=mt["kind"] or res.get("out"): self._rug_res=None
+        self._rug_kind.set(dict(self._rug_kinds)[mt["kind"]]); self._rug_form((R.get("s") or {}).get("test"))
+        self._rug_row(abs(mt[RUG_KEY[mt["kind"]]]),mt,rug_wave(R,(R.get("s") or {}).get("test"),cons))
+    def _rug_done(self,r):
+        res=self._rug_res or {}; k=res.get("kind"); self._c_ok=False
+        if k=="bv":
+            b=res["bv"]=r["bv"]; txt=bv_text(b); self._log("Breakdown voltage: "+txt.splitlines()[0])
+            self.sv.set("Breakdown voltage: "+txt.splitlines()[0])
+        else:
+            res["out"]=r["out"]; txt=rug_out_text(r["out"]); self._log(txt.replace("\n"," · ")); self.sv.set(txt.splitlines()[0])
+        if r["stopped"]: self._status_state("warn")
+        self._rug_fill_rows(select=-1); self._rug_draw()
+    def _rug_fill_rows(self,select=None):
+        if getattr(self,"_rug_top",None) is None or not self._rug_top.winfo_exists(): return
+        tv=self._rug_tv; tv.delete(*tv.get_children()); res=getattr(self,"_rug_res",None) or {}; k=res.get("kind")
+        if k=="bv":
+            if res.get("bv"): tv.insert("","end",iid="bv",values=(res["q"]["hi"],"found" if res["bv"].get("ok") else "not found",bv_text(res["bv"]).replace("\n"," · ")))
+            return
+        for n,(x,mt,_) in enumerate(res.get("rows") or []):
+            s_={"uis":f"{x:.4g} A","sc":fmt_time(x),"tlp":f"{x:.4g} A","hbm":f"{x:.4g} V"}[k]
+            tv.insert("","end",iid=str(n),values=(s_,"held" if mt["ok"] else "no verdict" if mt.get("crit")=="unfinished" else "failed",rug_text(mt)))
+        if res.get("out"): tv.insert("","end",iid="out",values=("limit" if k!="tlp" else "curve","",rug_out_text(res["out"]).replace("\n"," · ")))
+        ch=tv.get_children()
+        if select is not None and ch:
+            i=ch[-1] if select<0 or select>=len(ch) else ch[select]; tv.selection_set(i); tv.see(i)
+    def _rug_draw(self):
+        if getattr(self,"_rug_top",None) is None or not self._rug_top.winfo_exists(): return
+        fig=self._rug_fig; fig.clear(); res=getattr(self,"_rug_res",None) or {}; k=res.get("kind")
+        rows=res.get("rows") or []; b=res.get("bv"); live=res.get("live") or []
+        if not rows and not b and not live:
+            ax=fig.add_subplot(111); ax.set_axis_off()
+            ax.text(0.5,0.5,"Run a test: the curves appear here.",ha="center",va="center",color=C["sub"],fontsize=10)
+            self._rug_cv.draw_idle(); return
+        if k=="bv":
+            V,g,g0=np.abs(np.array([b["V"],b["gain"],b["gain0"]] if b else list(zip(*sorted(live))),float))
+            ax=fig.add_subplot(121); sax(ax,"|V| (V)","avalanche gain","The gain reaches 1 at the breakdown")
+            ax.semilogy(V[g>0],g[g>0],"o-",ms=3,color=C["accent"],lw=1.4,label="gain"); ax.axhline(1.,color=C["red"],lw=1.,ls="--")
+            two=bool(np.any(g>1.001*g0))
+            if two: ax.semilogy(V[g0>0],g0[g0>0],":",color=C["sub"],lw=1.2,label="the avalanche alone"); ax.legend(fontsize=7,loc="lower right")
+            if np.any(g>0): ax.set_ylim(max(float(g[g>0].min())*0.3,1e-12),3.)
+            bx=fig.add_subplot(122); sax(bx,"|V| (V)","1 - gain (1 / multiplication)","Zero at the breakdown")
+            bx.plot(V,1.-g,"o-",ms=3,color=C["green"],lw=1.4); bx.axhline(0.,color=C["red"],lw=1.,ls="--"); bx.set_ylim(-0.25,1.05)
+            if two: bx.plot(V,1.-g0,":",color=C["sub"],lw=1.2)
+            if b and b.get("BV") is not None:
+                for a in (ax,bx): a.axvline(abs(b["BV"]),color=C["orange"],lw=1.1,ls=":")
+                bx.text(abs(b["BV"]),0.98,f" {abs(b['BV']):.4g} V",transform=bx.get_xaxis_transform(),ha="right",va="top",
+                        rotation=90,fontsize=8,color=C["orange"])
+            fig.tight_layout(); self._rug_cv.draw_idle(); return
+        sel=self._rug_tv.selection(); n=int(sel[0]) if sel and sel[0].isdigit() else len(rows)-1
+        x,mt,w=rows[min(n,len(rows)-1)]; many=len(rows)>1 or k=="tlp"
+        gs=fig.add_gridspec(2,2 if many else 1,height_ratios=(3,2),width_ratios=(3,2) if many else (1,))
+        ax=fig.add_subplot(gs[0,0]); tx=fig.add_subplot(gs[1,0],sharex=ax); u,f=time_unit(w["t"][-1])
+        t_=np.asarray(w["t"])/f; sax(ax,"","V (V)",rug_text(mt)[:90]+("…" if len(rug_text(mt))>90 else ""))
+        ax.plot(t_,w["V"],color=C["accent"],lw=1.5,label="V"); ax.tick_params(labelbottom=False)
+        a2=ax.twinx(); a2.plot(t_,w["I"],color=C["orange"],lw=1.3,label="I"); a2.set_ylabel("I (A)",fontsize=8,color=C["orange"])
+        a2.tick_params(labelsize=7,colors=C["orange"])
+        sax(tx,f"time ({u})","T_max (K)"); tx.plot(t_,w["T"],color=C["red"],lw=1.5,label="hottest node")
+        for nm,y in (w.get("Tcon") or {}).items(): tx.plot(t_,y,lw=1.,ls="--",label=f"under {nm}")
+        if mt.get("t_fail") is not None and not mt["ok"]:
+            for a in (ax,tx): a.axvline((mt["t_fail"]+w["t0"])/f,color=C["red"],lw=1.,ls=":")
+        tx.legend(fontsize=7,loc="best",framealpha=0.4)
+        if many and k!="tlp":
+            bx=fig.add_subplot(gs[:,1]); u2,f2=("µs",1e-6) if k=="sc" else ("A",1.) if k=="uis" else ("V",1.)
+            sax(bx,{"uis":"current at turn-off (A)","sc":"pulse width (µs)","hbm":"pre-charge (V)"}[k],"T_max (K)","What the device takes")
+            for y,m_,_ in rows: bx.plot(y/f2,m_.get("Tpk",float("nan")),"o" if m_["ok"] else "x",ms=7,mew=2,color=C["green"] if m_["ok"] else C["red"])
+            bx.plot([],[],"o",color=C["green"],label="held"); bx.plot([],[],"x",mew=2,color=C["red"],label="failed"); bx.legend(fontsize=7)
+        elif many:
+            bx=fig.add_subplot(gs[:,1]); sax(bx,"V (V)","I (mA per µm of width)","TLP curve")
+            P=[(m_["Vt"],1e3*m_["Jt"],m_["ok"]) for _,m_,_ in rows if "Vt" in m_]
+            bx.plot([0.]+[p[0] for p in P],[0.]+[p[1] for p in P],"-",color=C["accent"],lw=1.2)
+            for a,c,ok in P: bx.plot(a,c,"o" if ok else "x",ms=6,mew=2,color=C["green"] if ok else C["red"])
+            o=res.get("out") or {}
+            if o.get("Vt1"): bx.axvline(o["Vt1"],color=C["orange"],ls=":",lw=1.,label=f"trigger {o['Vt1']:.3g} V")
+            if o.get("Vh"): bx.axvline(o["Vh"],color=C["green"],ls=":",lw=1.,label=f"holding {o['Vh']:.3g} V")
+            if o.get("Vt1") or o.get("Vh"): bx.legend(fontsize=7)
+        fig.tight_layout(); self._rug_cv.draw_idle()
+    def _rug_csv(self):
+        res=getattr(self,"_rug_res",None) or {}; k=res.get("kind")
+        if k=="bv" and res.get("bv"): txt=bv_csv(res["bv"])
+        elif res.get("rows"): txt=rug_csv([(x,mt) for x,mt,_ in res["rows"]])
+        else: self.sv.set("Nothing to copy yet"); return
+        self.clipboard_clear(); self.clipboard_append(txt); self.sv.set("Copied as CSV")
     def _physics_check(self):
         """Analysis → Check the device's physics: the agent toolkit's check
         (semiagent.check_device) of the editor's device before anything is
@@ -20596,14 +22289,15 @@ class App(tk.Tk):
             ph={1:"equilibrium",2:"gate ramp",3:"bias ramp"}.get(int(phase),"")
             el=time.time()-job.t0
             if job.kind=="transient":
-                frac=min(max(getattr(job,"frac",0.),0.),1.); txt=f"step {job.k} · Newton {job.ev}" if job.k else "starting"
+                frac=min(max(getattr(job,"frac",0.),0.),1.)
+                txt=getattr(job,"tag","")+(f"step {job.k} · Newton {job.ev}" if job.k else "starting")
                 if getattr(job,"cyc",None): txt+=f" · cycle {job.cyc} (change {getattr(job,'dcyc',0.):.1e})"
             elif job.kind=="sweep":
                 frac=(job.k+min(max(t,0.),1.))/max(job.N,1)
                 ex=getattr(job,"extra",0)
                 txt=getattr(job,"tag","")+f"point {min(job.k+1,job.N)}/{job.N}"+(f" (+{ex} refined)" if ex else "")
             else:
-                frac=min(max(t,0.),1.); txt="solving"
+                frac=min(max(t,0.),1.); txt=getattr(job,"tag","")+"solving"
             if job.ev>1 and job.kind!="transient": txt+=f" · I=0 search #{job.ev}"
             if ph: txt+=f" · {ph} {100*t:.0f}% · Gummel {int(it)} · res {res:.1e}"
             if job.stop: txt="stopping…"
@@ -20908,18 +22602,23 @@ class App(tk.Tk):
                       light=m.get("light"),drive=m.get("drive") or "voltage",Rload=m.get("Rload"))
         n=len(R["V"]); nc=int(np.sum(R["conv"])) if n else 0
         state="STOPPED" if r["stopped"] else "done"
-        sf=R.get("stop_fail",float("nan")); tr=int(R.get("traced",-1))
-        if sf==sf:
+        sf=R.get("stop_fail",float("nan")); tr=int(R.get("traced",-1)); gb=gain_bv(R); fo=float(R.get("fold",float("nan")))
+        if fo==fo:
+            self._log(f"Sweep ended at {fo:.4g} V, where the I-V folds back: from there the voltage falls while the current rises "
+                      "(snapback), and no higher voltage has a state on this branch. A current drive (Drive: current) follows it on")
+        elif gb is not None and sf==sf:
+            self._log(f"Sweep ended at the breakdown, {gb[0]:.4g} V: {gb[1]}")
+        elif sf==sf:
             self._log(f"Sweep ended early at V = {sf:g} V: the last points did not converge"
                       +(" (breakdown)" if (m.get("models") or 0)&M_GEN else ""))
         idv=np.asarray(R.get("idrv",np.zeros(n,bool)),bool)
         if len(idv)!=n: idv=np.zeros(n,bool)
-        if tr>=0 and np.any(R["conv"]&idv):
+        if tr>=0 and np.any(R["conv"]&idv) and R.get("trace_dir")!="fold":
             kk=np.where(R["conv"]&idv)[0]; gi=group_of(cons,m["tkey"])
             Ia,Ib=(float(np.sum(np.asarray(R["I"][j])[gi])) for j in (kk[0],kk[-1]))
             if R.get("trace_dir")=="up":
-                self._log(f"Every voltage step into the avalanche knee near {float(R['V'][tr]):.4g} V stalled: climbed it with a "
-                          f"current drive, {len(kk)} points from {Ia:.3g} to {Ib:.3g} A")
+                self._log(f"Climbed the avalanche knee near {float(R['V'][tr]):.4g} V with a current drive, "
+                          f"{len(kk)} points from {Ia:.3g} to {Ib:.3g} A")
             else:
                 self._log(f"The sweep jumped the avalanche knee near {float(R['V'][tr]):.4g} V: traced it with a current drive, "
                           f"{len(kk)} points from {Ia:.3g} to {Ib:.3g} A")
@@ -20944,6 +22643,13 @@ class App(tk.Tk):
             self._banner_show("No sweep point converged. Run the bias point at the sweep's start first (Run), then sweep "
                               "in smaller steps; switch models off one at a time (Solver page) to find the one that stalls.",
                               "fail")
+        elif fo==fo and last_ok:
+            self._status_state()
+            self._banner_show(f"The I-V folds back at {fo:.4g} V (snapback): past it the voltage falls while the current rises, so the "
+                              "sweep ends there. Drive: current follows the curve on.","info")
+        elif gb is not None and sf==sf and last_ok:
+            self._status_state()
+            self._banner_show(f"Breakdown at {gb[0]:.4g} V: {gb[1]}. The last point is the state just below it.","info")
         elif nc<n:
             self._status_state("warn")
             if sf==sf:
@@ -23615,6 +25321,14 @@ class App(tk.Tk):
                 a3=aS.twinx(); a3.plot(V[okf],Vf[okf],color=C["orange"],lw=1.2,ls="-.",label=f"V({fk}), open")
                 a3.set_ylabel(f"V({fk}) - open, I = 0 (V)",fontsize=8,color=C["orange"])
                 a3.tick_params(labelsize=7,colors=C["orange"])
+        ag=np.asarray((P.get("R") or {}).get("gain",[]),float)      # 0.4: a blocking wide-gap device, whose current shows nothing
+        if not fk and len(ag)==len(V):
+            okg=cv&np.isfinite(ag)&(ag>1e-6)
+            if okg.any() and np.ptp(V[okg])>0.2*np.max(np.abs(V)):    # (known along the curve, not in a knee's few points only)
+                a4=aS.twinx(); a4.semilogy(V[okg],ag[okg],color=C["orange"],lw=1.4,ls="-.",marker=".",label="avalanche gain")
+                a4.axhline(1.,color=C["orange"],lw=0.8,ls=":"); a4.set_ylim(1e-6,3.)
+                a4.set_ylabel("avalanche gain (1 = breakdown)",fontsize=8,color=C["orange"])
+                a4.tick_params(labelsize=7,colors=C["orange"])
         self._iv_params(P,par,aL,aS,bj)
 
     def _iv_params(self,P,par,aL,aS,bj,vals=None):
@@ -23635,13 +25349,17 @@ class App(tk.Tk):
         tr=int(Rr.get("traced",-1)) if P.get("drive")=="voltage" else -1
         idv=np.asarray(Rr.get("idrv",np.zeros(len(V),bool)),bool) if tr>=0 else np.ones(len(V),bool)
         if len(idv)!=len(V): idv=np.ones(len(V),bool)
+        fo=float(Rr.get("fold",float("nan"))) if tr>=0 else float("nan")
         if (P.get("drive") in ("current","load line","arc length") or tr>=0) and tkey in gI:
             if P["drive"]=="load line" and P.get("Rload"):
                 par.append(f"Load line: V + R·I = V_source, R = {P['Rload']:.4g} Ω per cell")
             cvt=cv&idv
-            if tr>=0: par.append(f"The avalanche knee traced by a current drive from {float(V[tr]):.4g} V ({int(idv.sum())} "
-                                 "points): the sweep's fixed voltages jumped it")
+            if tr>=0 and Rr.get("trace_dir")!="fold":
+                par.append(f"The avalanche knee traced by a current drive from {float(V[tr]):.4g} V ({int(idv.sum())} points): "
+                           "a sweep's fixed voltages step over it")
+            if tr>0: cvt[tr-1]=cv[tr-1]                 # (and the point the drive started from: the trigger may be its first)
             sb=snapback_points(V[cvt],gI[tkey][cvt],floor=gF[tkey][cvt])
+            if sb and abs(sb["Vt1"])>=abs(fo): sb=None  # (the fold that ends the sweep: its holding point is not reached)
             if sb:
                 par.append(f"Snapback: trigger V_t1 = {sb['Vt1']:.4g} V at I_t1 = {sb['It1']:.3g} A per cell; "
                            f"holding V_h = {sb['Vh']:.4g} V at I_h = {sb['Ih']:.3g} A per cell")
@@ -23652,7 +25370,10 @@ class App(tk.Tk):
                         aL.plot([x],[y/aL._iv_sc] if hasattr(aL,"_iv_sc") else [y],marker="D",ms=7,mfc="none",
                                 color=C["yellow"],ls="none")
                         aL.annotate(f" {lab} {x:.3g} V",(x,y/getattr(aL,"_iv_sc",1.)),color=C["yellow"],fontsize=8)
-            elif P["drive"] in ("current","arc length") or tr>=0:
+            if np.isfinite(fo):
+                par.append(f"Folds back at V_t1 = {fo:.4g} V (snapback): the sweep ends there, Drive: current follows it on")
+                if not sb: put("Trigger voltage V_t1",fo,"V","d")
+            elif not sb and (P["drive"] in ("current","arc length") or tr>=0):
                 par.append(f"{'Current' if tr>=0 else P['drive'].capitalize()}: no snapback in the traced range "
                            "(the voltage rises with the current)")
         lt=P.get("light")
@@ -23775,8 +25496,8 @@ class App(tk.Tk):
             Ja=np.abs(Io)/Aok_cm2                    # (failed points: their partial state)
             Vbd=None; how=""
             if aval:
-                Vbd,how=avalanche_bv(V,Ja,cv,thr=bv,floor=np.asarray(Fo)/Aok_cm2,
-                                     knee=(P.get("R") or {}).get("idrv") if P.get("drive")=="voltage" else None)
+                Vbd,how=sweep_bv(P.get("R") or {},V,Ja,cv,thr=bv,floor=np.asarray(Fo)/Aok_cm2,
+                                 knee=(P.get("R") or {}).get("idrv") if P.get("drive")=="voltage" else None)
                 if Vbd is not None:
                     par.append(f"Avalanche breakdown BV = {abs(Vbd):.4g} V ({how}; impact ionisation on)")
                     put("Breakdown voltage BV (avalanche)",float(abs(Vbd)),"V","p")
@@ -24840,7 +26561,7 @@ class App(tk.Tk):
                     if (~cv).any():
                         ax.semilogy(V[~cv],np.clip(I[~cv],1e-18,1e-2),color=C["red"],ls="none",marker="x",ms=6,
                                     label="runaway (no steady state)")
-                    if fl>0:
+                    if fl>1e-18:
                         ax.axhspan(1e-19,fl,color=C["border"],alpha=0.35,lw=0)
                         ax.text(0.01,0.03,"below the current resolution",transform=ax.transAxes,fontsize=6.5,color=C["sub"])
                 ax.set_ylim(1e-18,1e-2)

@@ -951,6 +951,52 @@ try:
     step("0.3.4 grains and variability: TiN gate grains in the run log, random dopants, the device file, a "
          "Monte-Carlo over 2 seeds and its spread view; an epitaxial spike (cone)", grains034)
 
+    def rugged040():                     # 0.4: the breakdown voltage from the avalanche gain, a pulse to the limit
+        import json
+        app._load("PN Diode"); pump(0.4); app._rug_win(); pump(0.5)
+        assert app._rug_top.winfo_exists() and app._rug_k() == "bv" and not app._rug_b1.winfo_ismapped(), app._rug_k()
+        app._rug_find(); wait(300)
+        b = app._rug_res["bv"]; row = app._rug_tv.item(app._rug_tv.get_children()[0])["values"]
+        assert b["ok"] and abs(b["BV"] - 20.784) < 0.05 and "20.78" in str(row), (b["BV"], b["how"], row)
+        app._rug_csv(); assert len(app.clipboard_get().splitlines()) == len(b["V"]) + 1, app.clipboard_get()[:200]
+        app._rug_kind.set(dict(app._rug_kinds)["uis"]); app._rug_form(); pump(0.2)
+        assert app._rug_b1.winfo_ismapped(), "Run once is there for a pulse"
+        for k, v in dict(I="2", L="5u", VDD="5", size="0.1", sinks="Cathode=300um Si + 0.5").items(): app._rug_vars[k].set(v)
+        app._rug_once(); wait(600)
+        mt = app.trd["R"]["metrics"]["rug"]; row = app._rug_tv.item(app._rug_tv.get_children()[-1])["values"]
+        assert app.run_mode.get() == "transient" and app.m_ii.get() and app.tr_heat.get(), (app.run_mode.get(), app.m_ii.get())
+        assert mt["ok"] and mt["kind"] == "uis" and mt["Tpk"] > 310. and "held" in [str(x) for x in row], (mt, row)
+        d = json.loads(json.dumps(app._device_json()))
+        assert d["transient"]["test"]["I"] == 2. and d["power"]["area"] == 0.1, (d["transient"].get("test"), d["power"])
+        app._rug_top.destroy(); pump(0.2)
+        app._load("NMOS"); pump(0.4)
+        assert not app._tr_test and app.run_mode.get() == "sweep", (app._tr_test, app.run_mode.get())
+        app._load("Ruggedness: ggNMOS ESD clamp, TLP pulse"); pump(0.4); app._rug_win(); pump(0.4)
+        assert app._rug_k() == "tlp" and float(app._rug_vars["I"].get()) == 0.5, (app._rug_k(), app._rug_vars["I"].get())
+        app._rug_vars["Is"].set("0.1"); app._rug_find(); wait(600)
+        o = app._rug_res["out"]; assert o["kind"] == "tlp" and len(app._rug_res["rows"]) == 1, o
+        app._rug_top.destroy(); pump(0.2)
+    step("0.4 breakdown and ruggedness: the breakdown voltage of a diode from the gain, its avalanche energy test, the "
+         "test in the device file; a TLP point of the ESD clamp", rugged040)
+
+    def fold040():                      # 0.4: a voltage sweep past the breakdown to where the I-V folds back
+        import json
+        app._load("Avalanche: Si p+n diode breakdown"); pump(0.3)
+        d = json.loads(json.dumps(app._device_json()))       # a 2 um drift layer of 2e16
+        d["regs"][0]["doping"] = 2e16; d["regs"][2]["y0"] = 3000.; d["regs"][2]["y1"] = d["regs"][0]["y1"] = d["Ly"] = 3500.
+        d["dense_y"] = [1000., 3000.]; d["sweep"].update(Ve=-54., N=19)
+        p = os.path.join(TMP, "fold.json")
+        with open(p, "w", encoding="utf-8") as f: json.dump(d, f)
+        M.filedialog.askopenfilename = lambda *a, **k: p
+        app._open_device(); pump(0.3); app._sweep(); wait(300)
+        R = (app.ivd or {}).get("R") or {}
+        assert all(R.get("conv", [])) and abs(float(R["fold"]) + 50.55) < 0.1, (R.get("fold"), R.get("conv"))
+        assert app.banner.winfo_ismapped() and "folds back at -50.5" in app.ban_lbl.cget("text"), app.ban_lbl.cget("text")
+        app.nb.select(app.ti); pump(0.5)
+        par = app.res_par.get("1.0", "end")
+        assert "BV = 33.7" in par and "Folds back at V_t1 = -50.5" in par and "no snapback" not in par, par[-600:]
+    step("0.4 a sweep past the breakdown to where the I-V folds back: every point solved, the banner, BV and the fold", fold040)
+
     def buttons():
         b = app.b_run   # a toolbar button: disabled while busy, invokable when idle
         assert str(b.cget("state")) in ("normal", "active"), b.cget("state")

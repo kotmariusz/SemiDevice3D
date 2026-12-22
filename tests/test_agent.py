@@ -891,12 +891,112 @@ def t_034b():
           dd.shape == "cone" and dd.b < 0 and dd.axis == "y" and "spike" in dd.kind.lower(), f"{dd.shape} {dd.b} {dd.axis} {dd.kind}")
 
 
+def t_040():
+    section("24. Breakdown voltage and ruggedness (0.4): templates, test settings, bv, rugged, transient with a device's own test")
+    exe = [sys.executable, os.path.join(HERE, "semiagent.py")]
+
+    def cli(*a):
+        r = subprocess.run(exe + list(a) + ["--no-plot", "--json"], capture_output=True, text=True, encoding="utf-8")
+        try:
+            return json.loads(r.stdout), r
+        except ValueError:
+            return None, r
+    why = lambda r: (r.stdout.strip()[-120:] + " " + r.stderr.strip()[-200:]).strip()
+    names = ["Ruggedness: Si power MOSFET, avalanche energy (UIS)", "Ruggedness: SiC MOSFET 1200 V, short circuit",
+             "Ruggedness: Si IGBT 1200 V, short circuit", "Ruggedness: ggNMOS ESD clamp, TLP pulse",
+             "Ruggedness: ggNMOS ESD clamp, human body model", "Field plate: 650 V GaN HEMT (off-state)"]
+    grouped = {n for _, ns in M.template_groups() for n in ns}
+    check("the ruggedness templates and the 650 V GaN HEMT are in the menu", all(n in grouped and n in M.TEMPLATES for n in names),
+          str([n for n in names if n not in grouped]))
+    js = [json.loads(json.dumps(M.template_device_json(n, M.TEMPLATES[n]()))) for n in names[:5]]
+    ts = [M.tr_settings(d["transient"]) for d in js]
+    kinds = [(s.get("test") or {}).get("kind") for s in ts]
+    bad = [M.rug_check(s["test"], M.device_from_json(d)[0]["cons"]) for s, d in zip(ts, js)]
+    check("a device file keeps its ruggedness test (template -> JSON -> settings), and every test can run",
+          kinds == ["uis", "sc", "sc", "tlp", "hbm"] and not any(bad), str(kinds) + str([b for b in bad if b]))
+    q = M.rug_settings(dict(kind="hbm", V="1500")); ok = q["V"] == 1500. and q["R"] == 1500. and q["C"] == 1e-10; info = []
+    for wrong in (dict(kind="surge"), dict(kind="tlp", RG=5.), dict(kind="uis", I="ten")):
+        try:
+            M.rug_settings(wrong); ok = False
+        except ValueError as e:
+            info.append(str(e)[:44])
+    check("rug_settings: defaults under what is given; an unknown test, a foreign key, a word for a number refused", ok, "; ".join(info))
+    hi = {}
+    for n in ("PN Diode", "RW: Si MOSFET 55V (IRLZ44N)", "RW: Si IGBT 1200V (IKW40N120)", "RW: Si thyristor 800V (BT151)"):
+        n = n if n in M.TEMPLATES else next(x for x in M.TEMPLATES if x.startswith(n.split(" (")[0]))
+        hi[n] = M.rug_terms(M.TEMPLATES[n]()["cons"])[:2]
+    v = [(a, "gate" in str(b).lower()) for a, b in hi.values()]
+    check("rug_terms: the stressed terminal of a diode, a MOSFET, an IGBT and a thyristor (its anode), and the gate beside it",
+          v == [("Cathode", False), ("Drain", True), ("Collector", True), ("Anode", True)], str(list(hi.values())))
+    P, r = cli("bv", "PN Diode", "-o", os.path.join(TMP, "bv_pn"))
+    try:
+        b = P["bv"]; ok = abs(b["BV"] / 20.784 - 1.) < 2e-3 and b["kind"] == 1 and os.path.isfile(P["files"]["csv"]); info = P["text"][:110]
+    except Exception as e:
+        ok = False; info = str(e)[:80] + why(r)
+    check("bv 'PN Diode': 20.78 V from the avalanche gain", ok, info)
+    P, r = cli("bv", "BJT design: thin heavy collector", "--open", "Base", "--terminal", "Collector", "--vmax", "20",
+               "-o", os.path.join(TMP, "bv_ceo"))
+    try:
+        b = P["bv"]; k = min(range(len(b["V"])), key=lambda i: abs(b["V"][i] - b["BV"]))
+        ok = 2.6 < b["BV"] < 2.95 and b["kind"] == 2 and b["gain0"][k] < 0.05; info = P["text"][:150]
+    except Exception as e:
+        ok = False; info = str(e)[:80] + why(r)
+    check("bv --open Base: a transistor's BV_CEO by its loop gain, far below the avalanche's own breakdown", ok, info)
+    P, r = cli("bv", "PN Diode", "--open", "Cathode")
+    check("bv refuses to leave the stressed terminal open", r.returncode != 0, why(r)[-120:])
+    out = os.path.join(TMP, "rug_uis")
+    P, r = cli("rugged", "uis", "PN Diode", "--I", "2", "--L", "5u", "--VDD", "5", "--area", "0.1", "--sinks", "Cathode=300um Si + 0.5",
+               "--assess", "-o", out)
+    try:
+        m = P["rugged"]; E = 0.5 * m["L"] * m["IAS"] ** 2 * m["VAV"] / (m["VAV"] - m["VDD"])
+        with open(os.path.join(out, "device.json"), encoding="utf-8") as f:
+            own = json.load(f)["transient"]["test"]
+        ok = m["ok"] and abs(m["EAS"] / E - 1.) < 0.08 and m["Tpk"] > 310. and own["I"] == 2. and own["kind"] == "uis"
+        info = f"E_AS {m['EAS'] * 1e6:.3g} uJ against {E * 1e6:.3g}, T_max {m['Tpk']:.0f} K; the test is in device.json"
+    except Exception as e:
+        ok = False; info = str(e)[:80] + why(r)
+    check("rugged uis on a diode: the energy L I^2/2 V_AV/(V_AV - V_DD), the verdict, the test kept with the device", ok, info)
+    P, r = cli("transient", os.path.join(out, "device.json"), "-o", os.path.join(TMP, "rug_again"))
+    try:
+        m2 = P["transient"]["metrics"]["rug"]; ok = m2["kind"] == "uis" and abs(m2["EAS"] / m["EAS"] - 1.) < 1e-6
+        info = f"E_AS {m2['EAS'] * 1e6:.4g} uJ again"
+    except Exception as e:
+        ok = False; info = str(e)[:80] + why(r)
+    check("transient on that device file runs the same test", ok, info)
+    P, r = cli("rugged", "hbm", "PN Diode", "--RG", "5")
+    check("rugged hbm --RG: refused, with the options this test has", r.returncode != 0 and "has no --RG" in r.stdout + r.stderr, why(r)[-150:])
+    p = os.path.join(TMP, "gg.json")
+    r = subprocess.run(exe + ["derive", names[3], "--set", "transient.test.I=0.25", "-o", p], capture_output=True, text=True, encoding="utf-8")
+    try:
+        with open(p, encoding="utf-8") as f:
+            s = M.tr_settings(json.load(f)["transient"])
+        cons = M.TEMPLATES[names[3]]()["cons"]; net = M.rug_fill(s, cons)["netlist"]; old = M.rug_fill(ts[3], cons)["netlist"]
+        ok = s["test"]["I"] == 0.25 and net != old; info = next((x for x in net.splitlines() if "pulse" in x.lower()), "")[:120]
+    except Exception as e:
+        ok = False; info = str(e)[:80] + why(r)
+    check("derive --set transient.test.I=0.25: the test's circuit follows its numbers", ok, info)
+    # a voltage sweep past the breakdown to where the I-V folds back: a 2 um drift layer of 2e16
+    nm = "Avalanche: Si p+n diode breakdown"; d = json.loads(json.dumps(M.template_device_json(nm, M.TEMPLATES[nm]())))
+    d["regs"][0]["doping"] = 2e16; d["regs"][2]["y0"] = 3000.; d["regs"][2]["y1"] = d["regs"][0]["y1"] = d["Ly"] = 3500.
+    d["dense_y"] = [1000., 3000.]; d["sweep"].update(Ve=-54., N=19); p = os.path.join(TMP, "fold.json")
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump(d, f)
+    P, r = cli("run", p, "-o", os.path.join(TMP, "fold"))
+    try:
+        w = P["sweep"]; ok = (w["converged"] == w["points"] and abs(P["metrics"]["BV"] - 33.75) < 0.05
+                              and abs(w["folds_back_at_V"] + 50.55) < 0.1 and "snapback" not in P["metrics"].get("extras", {}))
+        info = f"BV {P['metrics']['BV']:.4g} V, folds back at {w['folds_back_at_V']:.4g} V, {w['converged']}/{w['points']} points"
+    except Exception as e:
+        ok = False; info = str(e)[:80] + why(r)
+    check("run: a diode's sweep through its breakdown (33.7 V) ends where the I-V folds back (-50.5 V), every point converged", ok, info)
+
+
 if __name__ == "__main__":
     t0 = time.time()
     try:
         for fn in (t_materials, t_mobility, t_breakdown, t_templates, t_families, t_pn_physics, t_derive, t_grid,
                    t_waveform, t_transient, t_cli, t_029, t_0210, t_ac, t_fd, t_selfheat, t_031, t_032, t_032b, t_032c, t_033,
-                   t_034, t_034b):
+                   t_034, t_034b, t_040):
             fn()
     finally:
         shutil.rmtree(TMP, ignore_errors=True)

@@ -18,6 +18,8 @@ design, check, run and judge devices without the window.
     python3 semiagent.py transient "PiN rectifier" --C 5e-6 --Rload 200 --stabilize --assess  # smoothing capacitor
     python3 semiagent.py waveform pn.json --terminal Anode --shape sine --amplitude 0.7 --freq 50
     python3 semiagent.py ac NMOS --f0 1e6 --f1 1e12 --sweep Gate:0.8:2.0:4   # small-signal: f_T, f_max vs bias
+    python3 semiagent.py bv "PN Diode"             # breakdown voltage from the avalanche gain, in seconds
+    python3 semiagent.py rugged uis device.json --I 25 --L 470u --VDD 25 --area 5 --search   # avalanche energy
 
 Every command takes --json (machine-readable output for an agent).  Device
 arguments are a device file (.json), a results file (.npz) or a template name
@@ -95,9 +97,9 @@ MATERIALS = {
     "4H-SiC": _mat((3.265, 6.5e-4, 1300.), 3.70, 9.7, 1.73e19, 1.5, 2.64e19, 1.5,
                    _mu(950., 124., 40., 15.9, 1.94e17, 1.76e19, 0.61, 0.34, mt_min=-0.5, mt_max_n=-2.40, mt_max_p=-2.15,
                        mt_Nref=0., mt_alpha=0.),
-                   ((2.2e7, 0.), (1.6e7, 0.)), (1e-6, 1e-7),
+                   ((2.2e7, -0.46), (1.6e7, 0.)), (1e-6, 1e-7),
                    ii=dict(n=((1.76e8, 3.30e7), (1.76e8, 3.30e7), 1e30, 1.), p=((3.41e8, 2.50e7), (3.41e8, 2.50e7), 1e30, 1.),
-                           hw=0.)),
+                           hw=0.19)),
     "GaN": _mat((3.507, 9.09e-4, 830.), 4.10, 8.9, 2.3e18, 1.5, 4.6e19, 1.5,
                 _mu(1200., 30., 55., 3., 1.0e17, 3.0e17, 1.0, 2.0, mt_min=-1.02, mt_max_n=-3.84, mt_max_p=-3.84,
                     mt_Nref=0., mt_alpha=0.),
@@ -240,7 +242,10 @@ def alpha(mat, F, carrier, T=300.):
     lo, hi, E0, m = ii[carrier]
     hw = ii.get("hw", 0.)
     g = math.tanh(hw / (2. * KQ * 300.)) / math.tanh(hw / (2. * KQ * T)) if hw > 0 else 1.
-    a = np.where(F >= E0, hi[0], lo[0]); b = np.where(F >= E0, hi[1], lo[1])
+    # (two ranges meet where their fits cross: g E0 at T, as in the core)
+    if carrier == "p" and hi != lo:
+        E0 = (lo[1] - hi[1]) / math.log(lo[0] / hi[0])
+    a = np.where(F >= g * E0, hi[0], lo[0]); b = np.where(F >= g * E0, hi[1], lo[1])
     with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
         x = g * b / np.where(F > 0, F, 1e-300)
         if m != 1.:
@@ -1192,7 +1197,7 @@ def _junction_axis(S, R, jp, ax, name, VRmax, VRmin, cname, floating, shorted, a
     W0 = (r0["xl"] + r0["xr"]) * 1e7; Wm = (rmax["xl"] + rmax["xr"]) * 1e7
     rec = dict(junction=name, axis=axn, at_nm=[round(v, 1) for v in jp["points"][ax]], Vbi=r0["Vbi"], W0_nm=W0,
                VRmax=VRmax, VRmax_at=cname, W_nm=Wm, Emax_MVcm=rmax["Emax"] / 1e6, BV=None, nodes_in_W0=nodes0,
-               floating=floating, shorted=shorted)
+               floating=floating, shorted=shorted, p=S.islands[jp["p"]]["name"], n=S.islands[jp["n"]]["name"])
     # what the depletion runs into at the largest reverse bias
     pinched = False
     if VRmax > 0 and not shorted:
@@ -1260,7 +1265,8 @@ def _junction_axis(S, R, jp, ax, name, VRmax, VRmin, cname, floating, shorted, a
                 if step > max(BV / 25., 0.5):
                     R.add("warn", "sweep.coarse_bv", f"Sweep step {step:.3g} V is coarse for BV ≈ {BV:.3g} V: "
                           "a coarse step can report a false BV or only a stall (wide-gap materials).",
-                          f"Use steps of ≤ {max(BV / 40., 0.2):.2g} V near breakdown.")
+                          f"Use steps of ≤ {max(BV / 40., 0.2):.2g} V near breakdown, or take the breakdown voltage from the "
+                          "avalanche gain instead of a sweep (semiagent.py bv DEVICE, seconds).")
             else:
                 R.add("warn", "junction.no_avalanche", f"{tag}: the bias reaches {VRmax:.3g} V, above ~0.9 × its "
                       f"estimated avalanche breakdown voltage {BV:.3g} V, but impact ionisation is off: the simulated "
@@ -1521,12 +1527,13 @@ def check_device(spec):
         blocking = span0 > 50. and nj >= 2
         R.add("warn" if blocking else "info", "islands.floating",
               f"{S.island_label(k)} has no contact: it floats{' between junctions' if nj >= 2 else ''}"
-              f"{' (a gate is over it)' if gated else ''}. Its potential comes from the current balance - the Gummel "
-              "iteration converges slowly there and can stall when the junctions around it block "
+              f"{' (a gate is over it)' if gated else ''}. Its potential comes from the balance of tiny currents, so the "
+              "solver works harder when the junctions around it block "
               f"{'(here up to ' + format(span0, '.3g') + ' V) ' if blocking else ''}"
-              "(the open-base case: IGBT forward blocking, BV_CEO, thyristors).",
-              "Normal for IGBT drift regions, open bases and guard rings; if the solver stalls, solve the blocking state "
-              "with this region contacted (or a lower lifetime τ0) first, or shorten the voltage steps.")
+              "(the open-base case: IGBT forward blocking, BV_CEO, thyristors), and the transistor it forms lowers the "
+              "breakdown voltage below the junction's own.",
+              "Normal for IGBT drift regions, open bases and guard rings. The breakdown voltage with that transistor's help: "
+              "semiagent.py bv DEVICE (no sweep needed); a sweep that fails there: smaller voltage steps or a lower lifetime τ0.")
     # ---- contacts with metals -------------------------------------------
     for ci, c in enumerate(cons):
         if c.bc == 2 or c.face == 6:
@@ -2587,11 +2594,14 @@ def analyse_sweep(t, d, R, info, groups, S=None):
     if (info.get("drive") in ("current", "load line", "arc length") or tr >= 0) and len(R.get("V", [])):
         cvv = np.asarray(R["conv"], bool).copy(); Vv = np.asarray(R["V"], float); grp = M.group_of(t["cons"], info["tkey"])
         if tr >= 0:
-            cvv &= np.asarray(R["idrv"], bool)
+            on = np.asarray(R["idrv"], bool).copy()
+            if tr > 0: on[tr - 1] = True                 # (the point the drive started from: the trigger may be its first)
+            cvv &= on
         It = np.asarray(R["I"], float)[:, grp].sum(axis=1); Ft = np.abs(np.asarray(R["F"], float)[:, grp]).sum(axis=1)
         sb = M.snapback_points(Vv[cvv], It[cvv], floor=Ft[cvv])
         ex["drive"] = info["drive"] if tr < 0 else f"voltage; the knee from {Vv[tr]:.4g} V by current"
-        if sb:
+        fo = float(R.get("fold", float("nan"))) if tr >= 0 else float("nan")
+        if sb and not abs(sb["Vt1"]) >= abs(fo):         # (not the fold that ends a sweep: its holding point is not reached)
             ex["snapback"] = sb
     # C-V
     capd = info.get("cap")
@@ -2757,10 +2767,14 @@ def run_device(spec, out=None, sweep=True, point=True, amr=False, threads=None, 
             R = M.run_sweep(cons, tgt, Vs, Ve, Np, flt, None, on_point=on_point, vapp=vapp, refine=True,
                             max_fail=2 if bd else 0, cap=capd, trace=bd)
             tr = int(R.get("traced", -1))
-            if tr >= 0:
+            fo = float(R.get("fold", float("nan")))
+            if fo == fo:
+                log(f"sweep {tkey}: the I-V folds back at {fo:.4g} V (snapback: no higher voltage has a state on this branch); "
+                    "ended there. --set sweep.drive=current follows it on")
+            if tr >= 0 and R.get("trace_dir") != "fold":
                 if R.get("trace_dir") == "up":
-                    log(f"sweep {tkey}: every voltage step into the avalanche knee near {float(R['V'][tr]):.4g} V stalled; "
-                        f"climbed it with a current drive ({int(np.sum(R['idrv']))} points)")
+                    log(f"sweep {tkey}: climbed the avalanche knee near {float(R['V'][tr]):.4g} V with a current drive "
+                        f"({int(np.sum(R['idrv']))} points)")
                 else:
                     log(f"sweep {tkey}: jumped the avalanche knee near {float(R['V'][tr]):.4g} V; traced it with a current "
                         f"drive ({int(np.sum(R['idrv']))} points)")
@@ -2783,6 +2797,8 @@ def run_device(spec, out=None, sweep=True, point=True, amr=False, threads=None, 
                           traced_points=(int(np.sum(R["idrv"])) if trk >= 0 else 0),
                           failed_at_V=fails, stopped_early_at=(None if R.get("stop_fail") != R.get("stop_fail") else
                                                                float(R["stop_fail"])), seconds=dt,
+                          folds_back_at_V=(float(R["fold"]) if drive == "voltage" and R.get("fold", float("nan")) == R.get("fold")
+                                           else None),
                           peak_field=[dict(V=v, Emax_MVcm=e, at_nm=p, Gii_log10=g) for v, e, p, g in keep["peaks"]])
         P["metrics"] = M._jsonable(met)
         sweeps.append(dict(name=f"{tkey} sweep", R=R, info=info))
@@ -2974,7 +2990,8 @@ def run_text(P):
     if swp:
         out.append(f"\nSweep {swp['terminal']} {swp['Vs']:g} → {swp['Ve']:g} V: {swp['converged']}/{swp['points']} "
                    f"converged in {swp['seconds']:.1f} s" + (f"; failed at {', '.join(f'{v:g}' for v in swp['failed_at_V'][:8])} V"
-                                                            if swp['failed_at_V'] else ""))
+                                                            if swp['failed_at_V'] else "")
+                   + (f"; the I-V folds back at {swp['folds_back_at_V']:.4g} V (snapback)" if swp.get("folds_back_at_V") else ""))
         m = P.get("metrics") or {}
         keys = [("kind", "", ""), ("okey", "observed", ""), ("Vth", "V_th", "V"), ("SS", "SS", "mV/dec"),
                 ("Ion", "I_on", "A"), ("Ioff", "I_off", "A"), ("BV", "BV", "V"), ("BV_how", "BV from", ""),
@@ -3494,7 +3511,7 @@ def assess(spec):
             else:
                 R.add("warn", "physics.BV", f"BV = {BV:.4g} V is {dv * 100:.0f} % above the 1-D estimate {bvest:.4g} V - "
                       "unexpected (a 1-D junction is the upper limit): coarse sweep steps or a solver stall read as "
-                      "breakdown.", "Sweep in finer steps near breakdown.")
+                      "breakdown.", "Sweep in finer steps near breakdown, or compare with the avalanche gain: semiagent.py bv DEVICE.")
         how = m.get("BV_how", "")
         if "stops converging" in how:
             R.add("info", "physics.BV_method", "BV was read where the solver stopped converging (the multiplied "
@@ -3502,7 +3519,7 @@ def assess(spec):
     elif m.get("BV_stall"):
         R.add("info", "physics.BV_stall", f"The sweep stalls at {m['BV_stall']:.4g} V while the leakage is still below "
               "the resolution: in a wide-gap material this is how breakdown shows (almost no carriers to multiply).",
-              "Refine the sweep around that voltage to confirm; a shorter τ0 raises the leakage above the floor.")
+              "Confirm it with the avalanche gain, which needs no current to read: semiagent.py bv DEVICE.")
     elif m.get("BV_above"):
         R.add("info", "physics.BV_none", f"No breakdown up to {m['BV_above']:.4g} V"
               + (f" (1-D estimate {min(est):.4g} V)." if est else "."))
@@ -4441,8 +4458,20 @@ def transient_settings(d, terminal=None, shape=None, low=None, high=None, freq=N
     heat (0.3.4): True / 'SINKS' - the temperature map in time on (sinks
     'Drain=0.2', K cm^2/W; default the device's solver.selfheat.sinks),
     'off' / False - off; heat_dt the largest change of a node per step (K),
-    heat_start 'ambient' or 'steady'."""
+    heat_start 'ambient' or 'steady'.  A device with a ruggedness test (0.4,
+    transient.test) keeps it, with terminal and t_end meant for it - unless
+    another circuit or source is given: then the test is dropped."""
     s = M.tr_settings(d.get("transient")); ch = []
+    if s.get("test"):
+        own = (shape, low, high, freq, duty, rise, fall, delay, width, pwl, circuit, R, L, C, Rload, periods, stabilize, netlist)
+        if any(x is not None for x in own):
+            ch.append(f"ruggedness test ({M.rug_source_text(s['test'])}): dropped - another source or circuit is given")
+            s["test"] = None
+        else:
+            for k, v in (("hi", terminal), ("t_end", None if t_end is None else float(t_end))):
+                if v is not None:
+                    ch.append(f"test {k}: {s['test'].get(k)!r} → {v!r}"); s["test"][k] = v
+            terminal = t_end = None
 
     def put(sec, k, v, label):
         if v is None:
@@ -4588,9 +4617,14 @@ def transient(spec, out=None, threads=None, plot=True, log=None, tau=None, area=
     s, ch = transient_settings(d, **kw); changes += ch
     t, solver, models, T, graded = unpack(d)
     cons = t["cons"]; groups = M.con_groups(cons)
+    if s.get("test"):                            # 0.4: a ruggedness test makes its circuit and its end time
+        bad = M.rug_check(s["test"], cons, models)
+        if bad:
+            raise AgentError("ruggedness test: " + "; ".join(bad))
+        s = M.rug_fill(s, cons)
     if not s.get("tgt"):
         raise AgentError("no driven terminal: give --terminal (" + ", ".join(k for k, _ in groups) + ")")
-    bad = M.tr_check(s, groups)
+    bad = M.tr_check(s, groups, cons)
     if bad:
         raise AgentError("; ".join(bad))
     d["transient"] = s; d["run"] = "transient"
@@ -4610,9 +4644,12 @@ def transient(spec, out=None, threads=None, plot=True, log=None, tau=None, area=
         if time.time() - last[0] > 5.:
             last[0] = time.time(); log(f"  t = {M.fmt_time(rec['t'])} of {M.fmt_time(te)} ({k} steps)")
     M.setup_device(t, solver=solver, models=models, T=T, graded=graded)
-    if not M.api_resolve():
+    if not s.get("test") and not M.api_resolve():
         raise AgentError("the start (DC) state does not converge - semiagent.py diagnose DEVICE")
-    R = M.run_transient_dev(cons, s, L, d.get("power"), on_step=on_step)
+    try:
+        R = M.run_transient_dev(cons, s, L, d.get("power"), on_step=on_step)
+    except (ValueError, RuntimeError) as e:
+        raise AgentError(str(e))
     dt = time.time() - tic
     m = float(R["m"]); tgt = list(R["tgt"]); met = dict(R["metrics"]); st = R.get("stats") or {}
     tt = np.asarray(R["t"], float); I = np.asarray(R["I"], float)[:, tgt].sum(axis=1) * m
@@ -4636,13 +4673,16 @@ def transient(spec, out=None, threads=None, plot=True, log=None, tau=None, area=
         hk = [k for k in ("Tmax", "Tw", "Ph", "Pout", "Eth") if R.get(k) is not None and len(R[k]) == len(tt)]
         cols += [{"Tmax": "T_max (K)", "Tw": "heat-weighted mean rise (K)", "Ph": f"heat made (W, {die})",
                   "Pout": f"heat into the sinks (W, {die})", "Eth": f"stored heat (J, {die})"}[k] for k in hk]
+        Tc = np.asarray(R["Tcon"], float) if R.get("Tcon") is not None and len(R["Tcon"]) == len(tt) else None
+        tg = [(k, idx) for k, idx in groups if any(getattr(cons[c], "bc", 0) != 2 for c in idx)] if Tc is not None else []
+        cols += [f"T under {k} (K)" for k, _ in tg]
         hsc = {"Tmax": 1., "Tw": 1., "Ph": m, "Pout": m, "Eth": m}
         f.write(",".join(f'"{c}"' for c in cols) + "\n")
         Ia = np.asarray(R["I"], float) * m
         for i in range(len(tt)):
             row = [tt[i], Vs[i], V[i], I[i]] + [float(sum(Ia[i, c] for c in idx)) for _, idx in groups] \
                 + [Qn[i], Qp[i], Vo[i], int(R["order"][i])] + [nodes[k][i] for k in nodes] + [brs[k][i] for k in brs] \
-                + [float(R[k][i]) * hsc[k] for k in hk]
+                + [float(R[k][i]) * hsc[k] for k in hk] + [float(np.nanmax(Tc[i, idx])) for _, idx in tg]
             f.write(",".join(f"{float(v):.9g}" for v in row) + "\n")
     P = dict(device=d.get("name"), source=src, out=os.path.abspath(out), kind="transient", temperature_K=T,
              models=models_text(models), changes=changes, seconds=dt, die_cells=m,
@@ -4828,6 +4868,10 @@ def transient_text(P):
     if m.get("IF") is not None and not gate:
         out.append(f"  forward current before the turn-off {m['IF']:.4g} A" + (f", di/dt {m['didt'] / 1e6:.3g} A/µs"
                                                                                if m.get("didt") else ""))
+    rg = m.get("rug")
+    if rg and rg.get("Tcon"):                    # a ruggedness test: the metal of the contacts
+        out.append("  hottest under " + ", ".join(f"{k} {v:.0f} K" for k, v in rg["Tcon"].items())
+                   + (f" (metal melts at {rg['Tmet']:g} K)" if rg.get("Tmet") else ""))
     if m.get("no_recovery") and not gate:
         out.append("  no reverse recovery to time: the reverse current stays below 0.5 % of the forward peak")
     if m.get("Erec") is not None and not gate:
@@ -4970,6 +5014,355 @@ def zth_text_agent(P):
     return (f"{P['device']}: thermal impedance at " + ", ".join(f"{k} = {v:g} V" for k, v in P["bias"].items())
             + f", {P['seconds']:.1f} s\n" + "\n".join("  " + q for q in P["text"].splitlines())
             + f"\n  files in {P['out']}")
+
+
+def _agent_axes(rows, cols, size):
+    """A light figure with the toolkit's plain axes: (figure, [axes])."""
+    from matplotlib.figure import Figure
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    fig = Figure(figsize=size, dpi=110); FigureCanvasAgg(fig)
+    ax = [fig.add_subplot(rows, cols, i + 1) for i in range(rows * cols)]
+    for a in ax:
+        for sp in ("top", "right"):
+            a.spines[sp].set_visible(False)
+        a.grid(True, color=GRID, lw=0.6); a.tick_params(labelsize=8, colors=INK2)
+    return fig, ax
+
+
+def breakdown(spec, terminal=None, bias=None, vmax=2e4, sign=None, opened=None, tol=2e-4, out=None, threads=None,
+              plot=True, log=None):
+    """The breakdown voltage of a terminal from the avalanche gain (0.4,
+    main.gain_breakdown): how many pairs one generated pair makes on its way
+    out - 1 at the breakdown.  The device is solved without avalanche, below
+    and past the breakdown, so no current runs away and no sweep has to
+    crawl along the knee: seconds instead of minutes, silicon or wide-gap,
+    with the help of a floating or weakly held base counted (IGBT,
+    thyristor, open base).
+    terminal: the blocking one (default: drain, collector, cathode...);
+    bias 'Gate=-5': the others' voltages (default 0 V); vmax: where to give
+    up (V); sign 'positive' / 'negative' (default: the direction the
+    junctions block); opened 'Base': terminals left unconnected (BV_CEO).
+    Writes bv.csv, bv.png, device.json, params.json into out."""
+    log = log or (lambda *a: None)
+    d, src = load_device(spec)
+    d = copy.deepcopy(d)
+    t, solver, models, T, graded = unpack(d)
+    if t.get("mesh") == "tri":
+        raise AgentError("the avalanche gain needs the rectangular mesh (the device has a prism mesh)")
+    names = [x for x in re.split(r"[,;]", str(opened or "")) if x.strip()] if not isinstance(opened, (list, tuple)) else list(opened)
+    try:
+        t = M.open_terminals(t, names)
+        hi, gate, _ = M.rug_terms(t["cons"], dict(hi=terminal or ""))
+    except ValueError as e:
+        raise AgentError(str(e))
+    cons = t["cons"]; keys = [k for k, _ in M.con_groups(cons)]; others = {}
+    for pair in str(bias or "").split(","):
+        if not pair.strip():
+            continue
+        if "=" not in pair:
+            raise AgentError(f"--bias: '{pair.strip()}' is not TERMINAL=V")
+        k, v = pair.split("=", 1); idx = M.group_of(cons, k.strip())
+        if not idx or k.strip() == hi:
+            raise AgentError(f"--bias: '{k.strip()}' is " + ("the stressed terminal" if k.strip() == hi else
+                                                             f"no terminal ({', '.join(keys)})"))
+        for c in idx:
+            others[c] = float(v)
+    sg = {None: None, "": None, "blocking": None, "positive": 1., "negative": -1., "+": 1., "-": -1.}.get(sign, "?")
+    if sg == "?":
+        raise AgentError("--sign: blocking (default), positive or negative")
+    out = out or (_safe(d.get("name") or "device") + "_bv"); os.makedirs(out, exist_ok=True)
+    if threads:
+        M.api_threads(int(threads))
+    tic = time.time(); models |= M.M_II
+    M.setup_device(t, solver=solver, models=models, T=T, graded=graded)
+
+    def pt(n, r):
+        log(f"  {r['V']:.5g} V: gain {r['gain']:.4g}")
+    b = M.gain_breakdown(cons, M.group_of(cons, hi), others or None, sign=sg, Vmax=abs(float(vmax)), tol=float(tol), on_point=pt)
+    est = _blocking_bv(d, hi, sg or (math.copysign(1., b["V"][-1]) if b["V"] else 1.)) if not names else None
+    P = dict(device=d.get("name"), source=src, out=os.path.abspath(out), kind="bv", temperature_K=T, terminal=hi,
+             bias={k: others.get(M.group_of(cons, k)[0], 0.) for k in keys if k != hi}, open=names,
+             seconds=time.time() - tic, bv=dict({k: v for k, v in b.items() if k != "tgt"}), BV_1d_estimate=est,
+             text=M.bv_text(b), files=dict(csv=os.path.abspath(os.path.join(out, "bv.csv"))))
+    with open(os.path.join(out, "bv.csv"), "w", encoding="utf-8") as f:
+        f.write(M.bv_csv(b))
+    if plot and len(b["V"]) > 1:
+        try:
+            import matplotlib
+            with matplotlib.style.context("default"):
+                fig, (ax, bx) = _agent_axes(1, 2, (10, 4.4)); V = np.abs(b["V"]); g = np.asarray(b["gain"]); g0 = np.asarray(b["gain0"])
+                ax.semilogy(V[g > 0], g[g > 0], "o-", ms=3, lw=1.6, color=PLOT_COLORS[0], label="gain")
+                bx.plot(V, 1. - g, "o-", ms=3, lw=1.6, color=PLOT_COLORS[2])
+                if np.any(g > 1.001 * g0):
+                    ax.semilogy(V[g0 > 0], g0[g0 > 0], ":", lw=1.2, color=INK2, label="the avalanche alone"); ax.legend(fontsize=7, frameon=False)
+                    bx.plot(V, 1. - g0, ":", lw=1.2, color=INK2)
+                ax.axhline(1., color=PLOT_COLORS[7], lw=0.9, ls="--"); bx.axhline(0., color=PLOT_COLORS[7], lw=0.9, ls="--")
+                if np.any(g > 0):
+                    ax.set_ylim(max(float(g[g > 0].min()) * 0.3, 1e-12), 3.)
+                bx.set_ylim(-0.25, 1.05)
+                for a in (ax, bx):
+                    a.set_xlabel(f"|V({hi})| (V)", fontsize=9)
+                    if b["BV"] is not None:
+                        a.axvline(abs(b["BV"]), color=PLOT_COLORS[1], lw=1.1, ls=":")
+                ax.set_ylabel("avalanche gain", fontsize=9); bx.set_ylabel("1 - gain (1 / multiplication)", fontsize=9)
+                ax.set_title("breakdown where the gain reaches 1", loc="left", fontsize=10)
+                bx.set_title(f"{abs(b['BV']):.5g} V" if b["BV"] is not None else "no breakdown found", loc="left", fontsize=10)
+                fig.suptitle(f"{d.get('name')} - breakdown voltage of {hi}", x=0.01, ha="left", fontsize=11); fig.tight_layout()
+                pp = os.path.join(out, "bv.png"); fig.savefig(pp, facecolor="white", bbox_inches="tight")
+                P["files"]["plot"] = os.path.abspath(pp)
+        except Exception as e:
+            P["plot_error"] = str(e)
+    save_device(d, os.path.join(out, "device.json"))
+    with open(os.path.join(out, "params.json"), "w", encoding="utf-8") as f:
+        json.dump(M._jsonable(P), f, indent=1, ensure_ascii=False)
+    return P
+
+
+def breakdown_text(P):
+    b = P["bv"]; est = P.get("BV_1d_estimate")
+    rest = ", ".join(f"{k} = {v:g} V" for k, v in P["bias"].items())
+    t = [f"{P['device']}: breakdown voltage of {P['terminal']}" + (f" ({rest}" + (f"; open: {', '.join(P['open'])}" if P["open"] else "") + ")"
+                                                                   if rest else "") + f", {P['seconds']:.1f} s", "  " + P["text"]]
+    alone = abs((b.get("BV0") if b.get("kind") == 2 else b.get("BV")) or 0.)        # (the transistor is not in the 1-D estimate)
+    if est and alone:
+        t.append(f"  1-D ionisation integral (semiagent.py check): {est:.4g} V; the avalanche alone in the device's own field: "
+                 f"{alone:.4g} V ({(alone / est - 1.) * 100:+.1f} %)")
+    return "\n".join(t + [f"  files in {P['out']}"])
+
+
+RUG_CURVE = (0.2, 0.3, 0.5, 0.8, 1.2, 1.6, 2., 2.5, 3.)      # A: the pulses of a TLP curve without --currents
+
+
+def rugged(spec, kind=None, values=None, search=False, currents=None, terminal=None, sinks=None, area=None, width=None,
+           tol=0.05, nmax=12, tau=None, rtol=None, heat_dt=None, out=None, threads=None, plot=True, log=None):
+    """A ruggedness test (0.4), on the heat in time: kind 'uis' (avalanche
+    energy: an inductor's current with nowhere to go), 'sc' (short-circuit
+    withstand time), 'tlp' (a transmission-line pulse) or 'hbm' (the human
+    body model's discharge).  values: the test's numbers {key: value}
+    (main.RUG_FIELDS; the device's own test, transient.test, then the
+    defaults fill the rest); terminal: the stressed one; sinks 'Drain=...'
+    (default: the device's, else the rest of a die, main.rug_sinks); area
+    (mm^2) or width (um, the device's length times it) of the die.
+    One run: everything transient() writes, the verdict in
+    params['rugged'].  search: how much the device takes - the largest
+    avalanche current, the longest short circuit, the highest pre-charge
+    (within tol), or with tlp the I-V curve of pulses (currents, A) until
+    one fails: runs.csv, rugged.png, device.json (the last stress that
+    held), params.json."""
+    log = log or (lambda *a: None)
+    d, src = load_device(spec)
+    d = copy.deepcopy(d); own = (d.get("transient") or {}).get("test") or {}; changes = []
+    kind = str(kind or own.get("kind") or "").lower()
+    if kind not in M.RUG_DEFAULT:
+        raise AgentError("which test? " + ", ".join(f"{a} ({b})" for a, b in M.RUG_KINDS))
+    q = dict(own) if own.get("kind") == kind else dict(kind=kind)
+    q.update({k: v for k, v in (values or {}).items() if v is not None})
+    if terminal:
+        q["hi"] = terminal
+    if tau is not None:
+        d.setdefault("solver", {})["tau0"] = f"{float(tau):g}"; changes.append(f"lifetime solver.tau0: {float(tau):g} s")
+    if width is not None:
+        area = float(width) * float(d["Lx"]) * 1e-9
+    if area is not None:
+        d.setdefault("power", {})["area"] = float(area); changes.append(f"die area power.area: {float(area):.4g} mm²")
+    if kind != "sc" and not (d.get("solver") or {}).get("avalanche"):
+        d.setdefault("solver", {})["avalanche"] = True; changes.append("impact ionisation switched on (solver.avalanche)")
+    t, solver, models, T, graded = unpack(d); cons = t["cons"]
+    if t.get("mesh") == "tri":
+        raise AgentError("the tests run on the rectangular mesh (the device has a prism mesh)")
+    try:
+        q = M.rug_settings(q); bad = M.rug_check(q, cons, models)
+        sk = M.parse_sinks(sinks) if sinks else None
+    except ValueError as e:
+        raise AgentError(str(e))
+    if bad:
+        raise AgentError(f"{dict(M.RUG_KINDS)[kind]}: " + "; ".join(bad))
+    hs = (d.get("transient") or {}).get("heat") or {}
+    sk = sk or (hs.get("sinks") if hs.get("on") else None) or M.selfheat_settings(d.get("solver"))["sinks"] or M.rug_sinks(t, q)
+    if not sk:
+        raise AgentError("the test needs heat sinks: --sinks 'Drain=250um Si + 50um solder + 1.27mm Cu + 0.2' "
+                         "(contact = the layers below it + R_th in K cm^2/W)")
+    kw = dict(rtol=float(rtol)) if rtol else {}
+    if heat_dt:
+        kw["heat"] = dict(dTmax=float(heat_dt))
+    settings = lambda q_: M.rug_tran(cons, q_, sk, **copy.deepcopy(kw))
+    out = out or f"{_safe(d.get('name') or 'device')}_{kind}"
+    if not search and not currents:
+        d["transient"] = settings(q); d["run"] = "transient"
+        P = transient(d, out, threads, plot, log)
+        P.update(source=src, rugged=P["transient"]["metrics"]["rug"]); P["changes"] = changes + P["changes"]
+        with open(os.path.join(out, "params.json"), "w", encoding="utf-8") as f:
+            json.dump(M._jsonable(P), f, indent=1, ensure_ascii=False)
+        return P
+    os.makedirs(out, exist_ok=True)
+    if threads:
+        M.api_threads(int(threads))
+    L = (t["Lx"], t["Ly"], t["Lz"]); key = M.RUG_KEY[kind]; tic = time.time(); waves = []; bv = [0.]
+    M.setup_device(t, solver=solver, models=models, T=T, graded=graded)
+
+    def run(q_):
+        if kind == "uis" and bv[0] and not q_.get("BV"):
+            q_ = dict(q_, BV=bv[0])
+        try:
+            R = M.run_transient_dev(cons, settings(q_), L, d.get("power"), nsnap=0)
+        except (ValueError, RuntimeError) as e:
+            raise AgentError(str(e))
+        mt = R["metrics"]["rug"]; bv[0] = mt.get("BV0", 0.) or bv[0]; waves.append(M.rug_wave(R, q_, cons))
+        log(f"  {M.rug_text(mt)}  [{time.time() - tic:.0f} s]")
+        return mt
+    if kind == "tlp":
+        Is = [float(x) for x in (currents or RUG_CURVE)]
+        o = M.rug_tlp_curve(run, q, Is)
+    else:
+        o = M.rug_search(run, q, tol=float(tol), nmax=int(nmax))
+    rows = o["points"]; held = [x for x, mt in rows if mt["ok"]]
+    q_end = dict(q, **{key: math.copysign(max(held) if held else rows[0][0], q[key] or 1.)})
+    if kind == "uis" and bv[0]:
+        q_end["BV"] = float(f"{bv[0]:.5g}")
+    d["transient"] = settings(q_end); d["run"] = "transient"
+    P = dict(device=d.get("name"), source=src, out=os.path.abspath(out), kind="rugged", test=kind, temperature_K=T,
+             models=models_text(models), changes=changes, seconds=time.time() - tic, die_cells=M.tr_cells(L, d.get("power")),
+             settings=q, sinks=sk, text=M.rug_out_text(o),
+             rugged=dict({k: v for k, v in o.items() if k != "points"}, points=[dict(stress=x, **mt) for x, mt in rows]),
+             files=dict(csv=os.path.abspath(os.path.join(out, "runs.csv"))))
+    with open(os.path.join(out, "runs.csv"), "w", encoding="utf-8") as f:
+        f.write(M.rug_csv(rows))
+    if plot and rows:
+        try:
+            _plot_rugged(os.path.join(out, "rugged.png"), kind, rows, waves, o, d.get("name"))
+            P["files"]["plot"] = os.path.abspath(os.path.join(out, "rugged.png"))
+        except Exception as e:
+            P["plot_error"] = str(e)
+    save_device(d, os.path.join(out, "device.json"))
+    with open(os.path.join(out, "params.json"), "w", encoding="utf-8") as f:
+        json.dump(M._jsonable(P), f, indent=1, ensure_ascii=False)
+    return P
+
+
+def _plot_rugged(path, kind, rows, waves, o, title):
+    """The pulses of a search (voltage, current, hottest node; the last that held solid, the first that failed
+    dashed) and what the device takes: T_max against the stress, or the TLP curve."""
+    import matplotlib
+    with matplotlib.style.context("default"):
+        fig, ax = _agent_axes(2, 2, (11, 7)); (av, ai, at, al) = ax
+        ok = [i for i, (_, mt) in enumerate(rows) if mt["ok"]]; bad = [i for i, (_, mt) in enumerate(rows) if not mt["ok"]]
+        pick = ([max(ok, key=lambda i: rows[i][0])] if ok else []) + ([min(bad, key=lambda i: rows[i][0])] if bad else [])
+        if kind == "tlp" and len(ok) > 1:
+            pick = [ok[0]] + pick
+        u, f = M.time_unit(max(waves[i]["t"][-1] for i in pick)); unit = {"uis": "A", "sc": "s", "tlp": "A", "hbm": "V"}[kind]
+        for n, i in enumerate(pick):
+            x, mt = rows[i]; w = waves[i]; lab = (M.fmt_time(x) if kind == "sc" else f"{x:.4g} {unit}") + (" (held)" if mt["ok"] else " (failed)")
+            ls = "-" if mt["ok"] else "--"; c = PLOT_COLORS[n]
+            av.plot(w["t"] / f, w["V"], ls, color=c, lw=1.6, label=lab); ai.plot(w["t"] / f, w["I"], ls, color=c, lw=1.6)
+            at.plot(w["t"] / f, w["T"], ls, color=c, lw=1.6)
+        av.legend(fontsize=7, frameon=False)
+        for a, lab, tt in ((av, "V (V)", "voltage"), (ai, "I (A)", "current"), (at, "T_max (K)", "hottest node")):
+            a.set_ylabel(lab, fontsize=9); a.set_xlabel(f"t ({u})", fontsize=9); a.set_title(tt, loc="left", fontsize=10)
+        if kind == "tlp":
+            P = [(mt["Vt"], mt["Jt"] * 1e3, mt["ok"]) for _, mt in rows if "Vt" in mt]
+            al.plot([0.] + [p[0] for p in P], [0.] + [p[1] for p in P], "-", color=PLOT_COLORS[0], lw=1.4)
+            for a, b, k in P:
+                al.plot(a, b, "o" if k else "x", ms=6, mew=2, color=PLOT_COLORS[5] if k else PLOT_COLORS[7])
+            al.set_xlabel("V (V)", fontsize=9); al.set_ylabel("I (mA per µm of width)", fontsize=9)
+            al.set_title("TLP curve (70 to 90 % of each pulse)", loc="left", fontsize=10)
+            for v, lab in ((o.get("Vt1"), "trigger"), (o.get("Vh"), "holding")):
+                if v:
+                    al.axvline(v, color=INK2, lw=0.8, ls=":"); al.text(v, 0.98, f" {lab} {v:.3g} V", fontsize=8, rotation=90, va="top",
+                                                                       ha="right", transform=al.get_xaxis_transform(), color=INK2)
+        else:
+            sc = 1e6 if kind == "sc" else 1.
+            for x, mt in rows:
+                al.plot(x * sc, mt.get("Tpk", float("nan")), "o" if mt["ok"] else "x", ms=7, mew=2, color=PLOT_COLORS[5] if mt["ok"] else PLOT_COLORS[7])
+            al.set_xlabel({"uis": "current at turn-off (A)", "sc": "pulse width (µs)", "hbm": "pre-charge (V)"}[kind], fontsize=9)
+            al.set_ylabel("T_max (K)", fontsize=9); al.set_title("what the device takes (o held, x failed)", loc="left", fontsize=10)
+        fig.suptitle(f"{title} - {dict(M.RUG_KINDS)[kind]}", x=0.01, ha="left", fontsize=11); fig.tight_layout()
+        fig.savefig(path, facecolor="white", bbox_inches="tight")
+
+
+def rugged_text(P):
+    if P.get("kind") != "rugged":                # one run: the transient's text
+        return transient_text(P)
+    q = P["settings"]
+    return "\n".join([f"{P['device']}: {dict(M.RUG_KINDS)[P['test']]}, {len(P['rugged']['points'])} runs, {P['seconds']:.0f} s"]
+                     + [f"  {M.rug_text(m)}" for m in P["rugged"]["points"]] + [f"  {P['text']}"]
+                     + [f"  sinks " + ", ".join(f"{k} {M.sink_desc(v)}" for k, v in P["sinks"].items())]
+                     + [f"  set {c}" for c in P["changes"]]
+                     + [f"  files in {P['out']} (device.json: the last stress that held - semiagent.py transient runs it)"])
+
+
+def _heat_props(mat, T):
+    """(sqrt(k rho c) in W s^0.5 / m^2 / K, the diffusivity k / rho c in m^2 / s) of a semiconductor at T
+    (main.TH_LAYER_MATS), or None."""
+    v = M.TH_LAYER_MATS.get({"4H-SiC": "SiC"}.get(mat, mat))
+    if not v:
+        return None
+    _, k3, al, rho, c3, c1, be = v; r = T / 300.
+    k = k3 * r ** -al; c = c3 + (c1 * (r ** be - 1.) / (r ** be + c1 / c3) if c1 else 0.)
+    return math.sqrt(k * rho * c), k / (rho * c)
+
+
+def _assess_rugged(R, d, t, r):
+    """assess(): a ruggedness test - the verdict, the energy and the heating against closed forms, typical parts."""
+    k = r["kind"]; T0 = float((d.get("solver") or {}).get("T") or 300.); Tpk = r.get("Tpk")
+    if r.get("ok"):
+        R.add("ok", "rugged.verdict", M.rug_text(r) + ".")
+    elif r.get("crit") == "unfinished":
+        R.add("error", "rugged.verdict", M.rug_text(r) + ".", "Give the run more time (--t-end) or a looser --rtol; "
+              "a UIS needs a device that turns off.")
+    else:
+        R.add("warn", "rugged.verdict", M.rug_text(r) + ".", "The simulated cell does not survive this stress - lower it, or "
+              "search the limit: semiagent.py rugged " + k + " DEVICE --search" + (" (--currents ...)" if k == "tlp" else "") + ".")
+    semis = {}
+    for g in t["regs"]:
+        if g.mat in MATERIALS:
+            semis[g.mat] = semis.get(g.mat, 0.) + abs((g.x1 - g.x0) * (g.y1 - g.y0) * (g.z1 - g.z0))
+    mat = max(semis, key=semis.get) if semis else None
+    hp = _heat_props(mat, 0.5 * (T0 + Tpk)) if mat and Tpk else None
+    thick = t["Ly"] * 1e-9                        # the slab of that material: the cell and the same material under its contacts
+    for v in (((d.get("transient") or {}).get("heat") or {}).get("sinks") or {}).values():
+        thick += sum(w for w, m_ in M.sink_parts(v)[1] if m_ == {"4H-SiC": "SiC"}.get(mat, mat))
+
+    def heating(P0, tp, ramp, E):
+        """T_max against two closed forms, P0 (W/cm2) constant for tp or falling to zero over tp, E (J/cm2): all the
+        heat made at the surface of a half-space (its peak), and the same heat spread evenly over the device's depth
+        and as far as it diffuses in tp.  Nothing where the heat runs through the slab in that time."""
+        if not hp or not tp or thick < math.sqrt(hp[1] * tp):
+            return
+        top = (0.5319 if ramp else 1.1284) * P0 * 1e4 * math.sqrt(tp) / hp[0]
+        even = E * 1e4 / (hp[0] / math.sqrt(hp[1]) * (t["Ly"] * 1e-9 + math.sqrt(hp[1] * tp))); dT = Tpk - T0
+        R.add("ok" if 0.75 * even < dT < 1.3 * top else "info", "physics.heating", f"T_max rises by {dT:.0f} K: heat made at the "
+              f"surface of a thick {mat} slab would raise it by {top:.0f} K, the same heat spread evenly down to where it diffuses in "
+              f"that time by {even:.0f} K.")
+    if k == "uis" and "EAS" in r:
+        if r.get("E_LI"):
+            x = r["EAS"] / r["E_LI"] - 1.
+            R.add("ok" if abs(x) < 0.05 else "info", "physics.EAS", f"E_AS = {r['EAS'] * 1e3:.4g} mJ against L I²/2 · V_AV / (V_AV - "
+                  f"V_DD) = {r['E_LI'] * 1e3:.4g} mJ ({x * 100:+.1f} %).")
+        if r.get("BV0") and Tpk:
+            x = r["VAV"] / r["BV0"]
+            R.add("info", "physics.VAV", f"The avalanche runs at {r['VAV']:.4g} V on average, {x:.2f} × the breakdown voltage at "
+                  f"{T0:.0f} K ({r['BV0']:.4g} V): the ionisation rates fall as the junction heats, and the current adds its own "
+                  "space charge and resistance (data-sheet practice: 1.3 × the rated BV_DSS, Vishay AN-1005).")
+        if r["ok"]:
+            heating(r["VAV"] * r["IAS"] / r["A_cm2"], r["tAV"], True, r["EAS"] / r["A_cm2"])
+    elif k == "sc" and "esc" in r:
+        heating(r["esc"] / max(r.get("t_on") or 0., 1e-12), r.get("t_on"), False, r["esc"])
+        typ = {"4H-SiC": "1200 V SiC MOSFETs at 800 V: 3 µs guaranteed for a trench part (Infineon IMBG120R060M1H, 15 V gate), 5 to 6 "
+                         "µs measured on planar modules (Ceccarelli 2017)", "Si": "Si IGBTs are commonly rated 5 to 10 µs"}.get(mat)
+        if typ:
+            R.add("info", "typical.sc", f"{r['Jpk']:.4g} A/cm² at the peak, {r['esc']:.3g} J/cm² in {M.fmt_time(r['t_on'])}. {typ}.")
+    elif k == "tlp" and "Vt" in r:
+        x = r["It"] * r["Z0"] + r["Vt"]
+        R.add("ok" if abs(x / (r["I"] * r["Z0"]) - 1.) < 0.01 else "info", "physics.load_line", f"On the pulser's load line: V + "
+              f"I·Z0 = {x:.4g} V of {r['I'] * r['Z0']:.4g} V.")
+        if r.get("snap"):
+            R.add("info", "typical.tlp", f"Snapped back from {r['Vpk']:.3g} V to {r['Vt']:.3g} V at {r['Jt'] * 1e3:.3g} mA/µm. A 3.3 V "
+                  "grounded-gate NMOS of a 0.18 µm process (GF180MCU): trigger 8.2 V, holding 4.4 V, failure 9.25 mA/µm.")
+    elif k == "hbm" and "Ipk" in r:
+        I0 = (abs(r["V"]) - 0.5 * r["Vpk"]) / r["R"]
+        R.add("ok" if 0.8 < r["Ipk"] / I0 < 1.1 else "info", "physics.hbm", f"Peak current {r['Ipk']:.3g} A against V / R = "
+              f"{abs(r['V']) / r['R']:.3g} A of a short" + (f", rise {r['trise'] * 1e9:.3g} ns (JS-001: 2 to 10 ns)" if r.get("trise") else "") + ".")
+        R.add("info", "typical.hbm", f"{abs(r['V']) / r['W_um']:.3g} V per µm of width in this run.")
 
 
 def _plot_transient(path, tt, Vs, V, I, Qn, Qp, met, s, title, m, Vo=None, jumps=None, Tmax=None):
@@ -5124,15 +5517,32 @@ def _assess_load(R, m, s):
               "from those.")
 
 
-def _blocking_bv(d):
-    """The lowest avalanche breakdown estimate (V; 1-D ionisation integral, check_device) of the device's
-    junctions that are not shorted by a contact - for a MOSFET or an IGBT the body / drift junction that
-    blocks the drain or collector.  None when no junction has one."""
+def _blocking_bv(d, hi=None, sign=1.):
+    """The avalanche breakdown estimate (V; 1-D ionisation integral, check_device) of the junction that blocks
+    the terminal hi (default: the drain, the collector, a diode's cathode, a thyristor's anode) at that sign of
+    its voltage: of the junctions on the way from it to another terminal those whose n side is at the higher
+    potential - for a MOSFET or an IGBT the body / drift junction, not the collector's.  The lowest of them; of
+    all that no contact shorts when none is on the way.  None when no junction has an estimate."""
     try:
-        js = check_device(d).facts.get("junctions") or []
+        cons = unpack(d)[0]["cons"]; F = check_device(d).facts
+        hi = hi or M.rug_terms(cons)[0]
+        own = {cons[c].label for c in M.group_of(cons, hi)}
     except Exception:
         return None
-    bvs = [float(r["BV"]) for r in js if r.get("BV") and not r.get("shorted")]
+    isl = {i["name"]: i for i in F.get("islands") or []}; js = [r for r in F.get("junctions") or [] if r.get("n") in isl and r.get("p") in isl]
+    front = [k for k, i in isl.items() if own & set(i["contacts"])]; seen = set(front); bvs = []
+    while front:
+        nxt = []
+        for r in js:
+            for a, b in ((r["n"], r["p"]), (r["p"], r["n"])):
+                if a not in front or b in seen:
+                    continue
+                if (isl[a]["kind"] == "n") == (sign >= 0) and r.get("BV") and not r.get("shorted"):
+                    bvs.append(float(r["BV"]))
+                if not isl[b]["contacts"]:                 # (a region between: on to its other junctions)
+                    nxt.append(b)
+        front = [k for k in dict.fromkeys(nxt)]; seen.update(front)
+    bvs = bvs or [float(r["BV"]) for r in js if r.get("BV") and not r.get("shorted")]
     return min(bvs) if bvs else None
 
 
@@ -5256,6 +5666,9 @@ def _assess_transient(R, P, d, t, models):
     _assess_load(R, m, s)
     if tr.get("heat"):
         _assess_heat_time(R, tr["heat"], m, t)
+    if m.get("rug"):                            # 0.4: a ruggedness test
+        _assess_rugged(R, d, t, m["rug"])
+        return
     if M.tr_gate_driven(m):                     # a MOSFET / IGBT switched through its gate: no diode recovery
         _assess_switching(R, d, t, models, m)
         return
@@ -6246,7 +6659,7 @@ def main(argv=None):
     s = sub.add_parser("check", help="physics check before a run (nothing is solved)")
     s.add_argument("device"); s.add_argument("--json", action="store_true"); s.add_argument("--quiet", action="store_true")
     s = sub.add_parser("run", help="solve: bias point and sweep; results file, CSV, plot")
-    s.add_argument("device"); s.add_argument("--out"); s.add_argument("--no-sweep", action="store_true")
+    s.add_argument("device"); s.add_argument("-o", "--out"); s.add_argument("--no-sweep", action="store_true")
     s.add_argument("--no-point", action="store_true"); s.add_argument("--amr", action="store_true")
     s.add_argument("--cap", action="store_true"); s.add_argument("--threads", type=int)
     s.add_argument("--cap-f", type=float, metavar="HZ",
@@ -6371,6 +6784,47 @@ def main(argv=None):
     s.add_argument("--points", type=int, default=61, help="log-spaced times (default 61)")
     s.add_argument("-o", "--out"); s.add_argument("--threads", type=int); s.add_argument("--no-plot", action="store_true")
     s.add_argument("--json", action="store_true")
+    s = sub.add_parser("bv", help="breakdown voltage of a terminal from the avalanche gain, in seconds - silicon or wide-gap, "
+                                  "the transistor action of an IGBT, a thyristor or an open base included (0.4)")
+    s.add_argument("device"); s.add_argument("--terminal", help="the blocking terminal (default: drain, collector, cathode...)")
+    s.add_argument("--bias", metavar="TERMINAL=V[,...]", help="the other terminals' voltages (default 0 V; e.g. 'Gate=-5')")
+    s.add_argument("--open", dest="opened", metavar="TERMINAL[,...]", help="terminals left unconnected, their regions floating "
+                                                                           "('Base': BV_CEO)")
+    s.add_argument("--sign", choices=["blocking", "positive", "negative"], default="blocking",
+                   help="the voltage's direction (default: the one the junctions block)")
+    s.add_argument("--vmax", type=float, default=2e4, help="give up above this (V, default 20000)")
+    s.add_argument("--tol", type=float, default=2e-4, help="relative tolerance of the voltage (default 2e-4)")
+    s.add_argument("-o", "--out"); s.add_argument("--threads", type=int); s.add_argument("--no-plot", action="store_true")
+    s.add_argument("--json", action="store_true")
+    s.add_argument("--method", choices=M.DC_METHODS, help="the solver (default: the device's, normally auto)")
+    s = sub.add_parser("rugged", help="ruggedness tests with the heat in time (0.4): uis (avalanche energy), sc (short circuit), "
+                                      "tlp and hbm (ESD) - one run, or --search for what the device takes",
+                       description="Tests: " + "; ".join(f"{a} = {b}" for a, b in M.RUG_KINDS) + ". Values take SPICE suffixes (470u, "
+                                   "1.5k); what is not given comes from the device's own test (transient.test), then the defaults.")
+    s.add_argument("test", choices=[a for a, _ in M.RUG_KINDS]); s.add_argument("device")
+    fld = {}
+    for a, _ in M.RUG_KINDS:
+        for key, lab, unit, _h in M.RUG_FIELDS[a]:
+            fld.setdefault(key, []).append(f"{a}: {lab[0].lower() + lab[1:]} ({unit}, default {M.RUG_DEFAULT[a][key]:g})")
+    for key, h in fld.items():
+        s.add_argument(f"--{key}", dest=f"q_{key}", metavar="X", help="; ".join(h))
+    s.add_argument("--Tmet", dest="q_Tmet", metavar="K", help=f"a contact's metal melts at (K, default {M.RUG_TMET:g}: aluminium; 0: not watched)")
+    s.add_argument("--t-end", dest="q_t_end", metavar="S", help="the run's end (s; default: from the test)")
+    s.add_argument("--terminal", help="the stressed terminal (default: drain, collector, cathode...)")
+    s.add_argument("--sinks", help="heat sinks 'Drain=250um Si + 50um solder + 1.27mm Cu + 0.2' (default: the device's, else such a die)")
+    s.add_argument("--area", type=float, help="die area (mm²): the test's currents are die values")
+    s.add_argument("--width", type=float, help="the die as a device width (µm; ESD devices) instead of --area")
+    s.add_argument("--search", action="store_true", help="how much it takes: uis the largest current, sc the longest pulse, hbm the "
+                                                         "highest pre-charge; tlp: the TLP curve")
+    s.add_argument("--currents", help="tlp: the curve's pulse currents (A), e.g. '0.2,0.5,1,2' (default 0.2 to 3 A)")
+    s.add_argument("--tol", type=float, default=0.05, help="search: how close the limits (default 0.05)")
+    s.add_argument("--max-runs", type=int, default=12, dest="nmax", help="search: at most this many runs (default 12)")
+    s.add_argument("--tau", type=float, help="SRH lifetime of every semiconductor (s; solver.tau0)")
+    s.add_argument("--rtol", type=float, help="local error per step (default: per test, 2e-3 or 5e-3)")
+    s.add_argument("--heat-dt", type=float, dest="heat_dt", help="largest temperature change of a node per step (K, default 5 or 10)")
+    s.add_argument("-o", "--out"); s.add_argument("--threads", type=int); s.add_argument("--no-plot", action="store_true")
+    s.add_argument("--json", action="store_true"); s.add_argument("--assess", action="store_true")
+    s.add_argument("--method", choices=M.DC_METHODS, help="the solver (default: the device's, normally auto)")
     s = sub.add_parser("ac", help="small-signal AC: Y-parameters, f_T, f_max, C(f) at a bias (or along a bias sweep)")
     s.add_argument("device"); s.add_argument("--in", dest="inp", help="input terminal (default: the gate / base)")
     s.add_argument("--out-terminal", dest="outp", help="output terminal (default: drain / collector; 'none': one-port)")
@@ -6530,6 +6984,34 @@ def main(argv=None):
             P = zth(args.device, sinks=args.sinks, bias=args.bias, t0=args.t0, t1=args.t1, points=args.points, out=args.out,
                     threads=args.threads, plot=not args.no_plot, log=say)
             _emit(P, args.json, zth_text_agent(P))
+        elif args.cmd == "bv":
+            P = breakdown(args.device, args.terminal, args.bias, args.vmax, args.sign, args.opened, args.tol, args.out, args.threads,
+                          plot=not args.no_plot, log=say)
+            _emit(P, args.json, breakdown_text(P))
+        elif args.cmd == "rugged":
+            q = {}
+            for k, v in vars(args).items():
+                if k.startswith("q_") and v is not None:
+                    try:
+                        q[k[2:]] = M.nl_num(v)
+                    except ValueError:
+                        raise AgentError(f"--{k[2:].replace('_', '-')}: '{v}' is not a number")
+            have = {k for k, _, _, _ in M.RUG_FIELDS[args.test]} | {"Tmet", "t_end"}
+            bad = [k for k in q if k not in have]
+            if bad:
+                raise AgentError(f"the {args.test} test has no --{bad[0]} (it has {', '.join('--' + k for k in sorted(have - {'t_end'}))})")
+            try:
+                Is = [M.nl_num(x) for x in re.split(r"[,;\s]+", args.currents.strip()) if x] if args.currents else None
+            except ValueError as e:
+                raise AgentError(f"--currents: {e}")
+            if Is and args.test != "tlp":
+                raise AgentError("--currents is for the tlp test")
+            P = rugged(args.device, args.test, q, args.search, Is, args.terminal, args.sinks, args.area, args.width, args.tol, args.nmax,
+                       args.tau, args.rtol, args.heat_dt, args.out, args.threads, plot=not args.no_plot, log=say)
+            txt = rugged_text(P)
+            if args.assess and P.get("kind") != "rugged":
+                Ra = assess(P["out"]); P["assessment"] = Ra.as_dict(); txt += "\n\n" + Ra.text(show_ok=True)
+            _emit(P, args.json, txt)
         elif args.cmd == "ac":
             P = ac(args.device, args.inp, args.outp, args.f0, args.f1, args.ppd, args.bias, args.sweep, args.out,
                    args.threads, plot=not args.no_plot, log=say)

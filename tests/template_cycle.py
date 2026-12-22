@@ -59,9 +59,8 @@ def wait(tmax):
 
 def past_breakdown(app):
     """A sweep with impact ionisation or band-to-band tunnelling on that ended
-    early because its last points, past the breakdown, did not converge (the
-    open-base BV_CEO sweeps of the BJT design templates stop there by design):
-    the number of those points, else 0."""
+    early because its last points, past the breakdown, did not converge: the
+    number of those points, else 0."""
     try:
         iv = app.ivd; R = iv["R"]; conv = np.asarray(R["conv"], bool)
         sf = float(R.get("stop_fail", float("nan")))

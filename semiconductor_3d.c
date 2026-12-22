@@ -17,6 +17,12 @@
  *                 Anderson acceleration (depth <= 12, RAM-aware), inexact
  *                 inner solves, quasi-Fermi potentials clamped to the span of
  *                 the terminal voltages (maximum principle).
+ *   Blocking    : where the leakage is lost in round-off (wide gaps) or
+ *                 Newton fails, Poisson's equation in turns with one direct
+ *                 solve per continuity equation, an elimination without a
+ *                 subtraction (gum_direct); the breakdown is an avalanche
+ *                 gain of 1, the largest eigenvalue of the generation's
+ *                 response to itself (av_gain, avk_loop).
  *   Mobility    : Masetti (Si) / Caughey-Thomas-Arora low-field + Caughey-Thomas velocity saturation per
  *                 edge, driven by the harmonic mean of the quasi-Fermi and
  *                 electrostatic potential drops (zero at equilibrium).
@@ -370,6 +376,17 @@ typedef struct {
     int    dc_used;                /* what solved the last DC step: 1 Newton, 2 Gummel, 4 Gummel after Newton failed */
     int    dc_nwits;               /* its Newton iterations */
     double dc_w1;                  /* its first Newton update (max |d psi|/V_T, |d c|/charge scale): the predictor's error */
+    int    dg_on;                  /* the loop with direct continuity solves goes first: it solved where Newton had failed, or a device whose leakage is lost */
+    double ii_gain;                /* the avalanche gain of the last state of that loop (av_gain; 1 = breakdown; < 0: not known) */
+    int    ii_over;                /* ... the last step ended because it exceeds 1 (1), or in a runaway (2: gum_direct) */
+    long   ii_site;                /* ... the node that generates most (-1: not known) */
+    int    ii_bv;                  /* the last continuation ended at breakdown: 1 gain = 1, at the contact voltages ii_Vb; 2 a runaway above them */
+    double ii_Vb[NC_MAX];
+    int    dg_try;                 /* failed sub-steps in a row before this one (cont_path): the Gummel loop's turn from 2 on in a blocking device */
+    int    wide;                   /* only wide-gap semiconductors (wide_gap): the device may use the direct loop */
+    int    blk;                    /* the leakage of the state in hand is lost far below the currents' resolution (leak_lost): the direct loop goes first */
+    int    dg_miss;                /* ... and did not solve the last step */
+    int    dark;                   /* the last good state blocks (blocks): no other solver finds a state past an avalanche gain of 1 */
     int    nw_fails, nw_skip;      /* DC steps in a row where Newton failed and the Gummel loop did not; steps left to the Gummel loop */
     double t_pois, t_cont, t_mob, t_cur, t_aa, t_mg;   /* wall-time profile (s) */
     double pcg_rtol, ntol_fac, bicg_rtol;   /* inexact inner-solve controls */
@@ -461,6 +478,8 @@ typedef struct {
     double tr_Sfl;                 /* density floor of the error norm (m^-3) */
     double tr_Cl, tr_Rl;           /* transient load: C (F) in series with the driven terminal, Rp (ohm) across it */
     double tr_Vo[3], tr_Vo_new;    /* the load's voltage at the held levels and at the last solve (V) */
+    int    tr_iij, tr_rob;         /* what the time levels have come to need (tr_solve): the avalanche's exact
+                                      derivatives; the trace carriers' own start */
     /* 0.3.1 strain and SiGe (api3_set_strain; NULL = none): the band-edge
        shifts as ln density factors, stn = -dEc/VT, stp = +dEv/VT (added to
        qcn / qcp, which the MLDA rebuilds on top of them), and the low-field
@@ -589,11 +608,13 @@ static void mat_init(Mat *m, int id, double T){
         m->lbB_p=9.925e6; m->lbC_p=2947.; m->lbL_p=0.0317; m->lbD_p=2.0546e14;
         /* impact ionisation: van Overstraeten & de Man 1970 - electrons
            7.03e5 /cm, 1.231e6 V/cm; holes 1.582e6 /cm, 2.036e6 V/cm below
-           4e5 V/cm and 6.71e5 /cm, 1.693e6 V/cm above; optical phonon
-           0.063 eV for the temperature dependence */
+           4e5 V/cm and 6.71e5 /cm, 1.693e6 V/cm above (E0: where the two
+           curves cross, 3.999e5); optical phonon 0.063 eV for the temperature
+           dependence */
         m->ii_on=1; m->ii_hw=0.063; m->ii_m[0]=m->ii_m[1]=1.;
         m->ii_a[0][0]=m->ii_a[0][1]=7.03e7;  m->ii_b[0][0]=m->ii_b[0][1]=1.231e8; m->ii_E0[0]=4e7;
-        m->ii_a[1][0]=1.582e8; m->ii_b[1][0]=2.036e8; m->ii_a[1][1]=6.71e7; m->ii_b[1][1]=1.693e8; m->ii_E0[1]=4e7;
+        m->ii_a[1][0]=1.582e8; m->ii_b[1][0]=2.036e8; m->ii_a[1][1]=6.71e7; m->ii_b[1][1]=1.693e8;
+        m->ii_E0[1]=(m->ii_b[1][0]-m->ii_b[1][1])/log(m->ii_a[1][0]/m->ii_a[1][1]);
         break;
     case 1: /* Ge: Nc 1.04e19, Nv 6.0e18 cm^-3 (Sze; Ioffe NSM) -> ni 2.2e13 cm^-3 at 300 K
                (earlier internal versions had Nv 10x too large: ni 3x too high) */
@@ -643,13 +664,18 @@ static void mat_init(Mat *m, int id, double T){
         m->mu_n_max=0.095; m->mu_p_max=0.0124; m->mu_n_min=0.0040; m->mu_p_min=0.00159;
         m->Nref_n=1.94e23; m->Nref_p=1.76e25; m->alpha_n=0.61; m->alpha_p=0.34;
         m->mt_min=-0.5; m->mt_max_n=-2.40; m->mt_max_p=-2.15; m->mt_Nref=0.; m->mt_alpha=0.;
-        m->vsat_n=2.2e5; m->vsat_p=1.6e5; m->beta_n=1.2; m->beta_p=1.;
+        /* electrons: v_sat 2.2e7 cm/s and beta 1.2 at room temperature, 1.6e7 and
+           2.2 at 593 K (Khan & Cooper 2000, measured); between and beyond them
+           the powers -0.46 and 0.88 of Hatakeyama, Fukuda & Okumura 2013.
+           Holes: no measured law, constant */
+        m->vsat_n=2.2e5*pow(tr,-0.46); m->vsat_p=1.6e5; m->beta_n=1.2*pow(tr,0.88); m->beta_p=1.;
         m->tau_n0=1e-6; m->tau_p0=1e-7; m->Cn=5e-44; m->Cp=2e-44; m->Brad=1.5e-18;   /* Galeckas 1997: B 1.5e-12 cm^3/s */
         m->rich_n=1.46e6; m->rich_p=9.6e5; m->mt_e=0.33; m->mt_h=0.80;
         /* impact ionisation along <0001> (vertical devices): Hatakeyama et
            al. 2004 - electrons 1.76e8 /cm, 3.30e7 V/cm; holes 3.41e8 /cm,
-           2.50e7 V/cm */
-        m->ii_on=1; m->ii_E0[0]=m->ii_E0[1]=1e30; m->ii_m[0]=m->ii_m[1]=1.;
+           2.50e7 V/cm; their optical phonon, 0.19 eV, for the temperature
+           (as for silicon: 1 at 300 K, the breakdown voltage +5 % at 600 K) */
+        m->ii_on=1; m->ii_hw=0.19; m->ii_E0[0]=m->ii_E0[1]=1e30; m->ii_m[0]=m->ii_m[1]=1.;
         m->ii_a[0][0]=m->ii_a[0][1]=1.76e10; m->ii_b[0][0]=m->ii_b[0][1]=3.30e9;
         m->ii_a[1][0]=m->ii_a[1][1]=3.41e10; m->ii_b[1][0]=m->ii_b[1][1]=2.50e9;
         /* inversion-channel mobility at oxide interfaces (Lombardi bit,
@@ -1361,7 +1387,7 @@ static void tr_free(Dev *d){
     d->trf_n=0; d->tr_on=0; d->tr_nh=0;
 }
 static void free_dev(Dev *d){
-    tr_free(d); nw_free(); d->nw_fails=d->nw_skip=0;
+    tr_free(d); nw_free(); d->nw_fails=d->nw_skip=d->dg_on=0;
     mg_free(d);
     aa_free(d);
     gfree(d);
@@ -3712,8 +3738,8 @@ static void mob_display(Dev *d){
    scale), and the terminals' charges, whose displacement current takes the
    step's BDF formula, still balance the carriers' storage (Kirchhoff to
    ~1e-6 of the peak current in a reverse recovery).  A density that
-   matters and collapses as fast fails the step, which the step control
-   then shortens. */
+   matters and collapses as fast fails the step, which is then taken by
+   backward Euler everywhere (api3_tr_neg). */
 #define TR_TRACE 1e-4
 static inline double tr_hist(const Dev *d, int q, size_t k, double *ae){
     const double a0=d->tr_a[0], a1=d->tr_a[1], a2=d->tr_a[2], c0=d->tr_x[0][q][k];
@@ -4753,7 +4779,7 @@ static void region_shift(Dev *d, const double *dV){
 
 static int equilibrium(Dev *d){
     double Va[NC_MAX];
-    d->e_n=0;                                   /* no sweep history */
+    d->e_n=0; d->dg_on=0; d->ii_gain=-1.; d->ii_over=d->ii_bv=0; d->ii_site=-1;     /* no sweep history */
     for(int c=0;c<d->n_cons;c++) Va[c] = d->cons[c].bc==2 ? d->cons[c].V : 0.;
     init_eq(d);
     mob0_init(d);
@@ -4795,6 +4821,44 @@ static double gummel_tol(const Dev *d){
 
 static int dc_step(Dev *d, const double *Va, int maxg, double gtol, int last, int retry, int *its, double *res);
 static int nw_dc_on(Dev *d);
+static int DG_MODE = 1;            /* the decoupled loop with direct continuity solves (gum_direct): 0 never, 1 where the other solvers fail or
+                                      cannot work (dc_step), 2 first in every step of any device (env SEMISIM_DIRECT) */
+static double state_gain(Dev *d);
+static int blocks(Dev *d);
+/* every semiconductor of the device has a wide gap: heat makes no carriers
+   (n_i below 1e3 cm^-3: 4H-SiC, GaN at the temperatures of use) */
+static int wide_gap(const Dev *d){
+    int any=0;
+    for(size_t k=0;k<NN(d);k++) if(d->kind[k]==K_SEMI){ if(!(MK(d,k)->ni<1e9)) return 0; any=1; }
+    return any;
+}
+/* 0.4: 1 where the current of a blocking wide-gap device cannot show its
+   breakdown.  No terminal current stands out of its resolution floor, and
+   all that the device could generate - heat, if it were depleted from end to
+   end, light, tunnelling, the avalanche so far - makes less than 1e-3 of the
+   smallest of these floors (4H-SiC: 1e-24 A/cm^2 against 1e-10).  The
+   avalanche would have to multiply that more than a thousand times - within
+   a hair of breakdown - before any solver could see the current rise.  Such
+   a device goes from "no current" to "no solution"; its breakdown voltage
+   comes from the avalanche gain (av_gain).  The loop with direct continuity
+   solves goes first in it (dc_step). */
+static int leak_lost(Dev *d){
+    double I[NC_MAX],S[NC_MAX],G,F=1e300;
+    if(!d->wide || d->unstr || !DG_MODE) return 0;
+    terminal_currents(d,I,S);
+    for(int c=0;c<d->n_cons;c++) if(d->cons[c].bc!=2 && S[c]>0.){
+        if(fabs(I[c])>1e-12*S[c]) return 0;
+        if(3e-14*S[c]<F) F=3e-14*S[c];
+    }
+    const size_t N=NN(d);
+    DSUM(N, G,
+        if(d->kind[k]==K_SEMI && !car_fix(d,k)){
+            double R,a,b; recombKc(d,k,0,0.,0.,&R,&a,&b); int i,j,l; unidx(d,k,&i,&j,&l);
+            s_+=fabs(d->gii[k])+fabs(R)*volume(d,i,j,l);
+        } );
+    if(d->verbose>1) fprintf(stderr,"semisim: the leakage is %.1e A at most, the terminals resolve %.1e A\n",Q*G,F);
+    return Q*G<1e-3*F;
+}
 /* Adaptive continuation from the voltages of the last solution (Vprev) to
    the requested ones (V), all contacts ramped together. */
 static int cont_path(Dev *d){
@@ -4871,6 +4935,18 @@ static int cont_path(Dev *d){
        failed sub-steps in a row instead of shrinking the step to 2e-5
        (a careful solve: six; and it ends below 1 mV). */
     int max_cfail = (d->models&(256|1024|8192)) ? (CAREFUL ? 6 : 3) : 1<<30;
+    /* 0.4: a step past breakdown whose avalanche gain is known (gum_direct)
+       ends in a sub-step just below it: ln(gain) is close to linear there,
+       so the gains on both sides place the voltage where it is 1.  Only in a
+       blocking device whose leakage cannot be resolved (leak_lost) or that
+       the direct solves carry: elsewhere the current shows the breakdown,
+       and past it the avalanche's own space charge holds a steady state. */
+    double lg1=0., tb=-1., tb_hi=1.; int nov=0;           /* ln(gain) at the last good state (lg0) and past breakdown (lg1); 0: not known */
+    double gk=d->ii_gain, lg0= gk>0. && gk<1. ? log(gk) : 0.;    /* (gk: the gain of the state in hand) */
+    d->ii_bv=0; d->wide=wide_gap(d); d->blk=leak_lost(d); d->dg_miss=0;
+    d->dark=blocks(d);                                    /* (a state put in may conduct: past the knee, from a current drive) */
+    if(!d->wide && !d->dark) d->dg_on=0;
+    if(d->blk && !CAREFUL && rx==0.) dt=fmax(dt,fmin(1.,50./span));   /* (its rounds hardly mind the length of a step; the first Poisson solve does) */
     g_prog[0]=0.; g_prog[3]=0.;
     for(int guard=0;guard<5000;guard++){
         if(g_stop) break;
@@ -4931,6 +5007,7 @@ static int cont_path(Dev *d){
         /* (with avalanche a failure counts against max_cfail: the Gummel
            loop at once) */
         const int fullstep = tn>=1. || strict;
+        d->ii_gain=-1.; d->ii_over=0; d->dg_try=cfail;
         int ok=dc_step(d,Va,maxg,gtol,fullstep,cfail>0||dt*span<=0.02||(d->models&(256|1024|8192)),&its,&res);
         d->conv_iter=its; d->conv_res=res;
         if(d->verbose)
@@ -4943,9 +5020,17 @@ static int cont_path(Dev *d){
             h1_full = fullstep || d->dc_used!=1;      /* (the Gummel loop always solves to gtol) */
             if(h1_full){ save_state(d,d->hv); for(int c=0;c<nc;c++) Vv[c]=Va[c]; }
             tp=t; t=tn; steps++;
+            gk=d->ii_gain; lg0 = gk>0. && gk<1. ? log(gk) : 0.;
+            if(!d->dg_on) d->blk = d->dg_miss ? 0 : leak_lost(d);
+            d->dark=blocks(d);
             g_prog[0]=t; g_prog[3]=steps;
             for(int c=0;c<nc;c++) d->cons[c].Vprev=Va[c];
             if(t>=1.){ ok_all=1; break; }
+            if(lg1>0. && lg0<0.){                       /* on towards the breakdown found above */
+                tb=t+(tb_hi-t)*lg0/(lg0-lg1);
+                if(lg0>log(0.95)) break;
+                dt=(tb_hi-t)*(lg0-log(0.97))/(lg0-lg1); cfail=0; slow=3; continue;
+            }
             /* grow on easy steps; never shrink after a success (with a
                linearly converging Gummel map the iteration count is set by
                the contraction rate, not by the step length) */
@@ -4960,12 +5045,28 @@ static int cont_path(Dev *d){
             if(CAREFUL){ double dmax=2.*(t-tp); if(dt>dmax) dt=dmax; }
             if(slow>0) slow--;
             cfail=0;
+        } else if(d->ii_over==1 && d->ii_gain>=1. && d->dark && (d->dg_on || d->blk) && span>0. && nov<12){
+            nov++; rx=0.; slow=3; tb_hi=tn; lg1=log(fmax(d->ii_gain,1.+1e-9));
+            if(!(gk>0.)){                              /* (the good state is Newton's: its gain is not known yet) */
+                load_state(d,d->h1); for(int c=0;c<nc;c++) Va[c]=d->cons[c].Vprev;
+                set_vrange(d,Va); apply_bc(d,Va); rebuild_np(d); upd_mob(d);
+                gk=state_gain(d); lg0 = gk>0. && gk<1. ? log(gk) : 0.;
+            }
+            if(lg0<0.){
+                tb=t+(tn-t)*lg0/(lg0-lg1);
+                if(lg0>log(0.95)) break;
+                dt=(tn-t)*(lg0-log(0.9))/(lg0-lg1);
+            } else dt*=0.3;
+            if(!(dt*span>2e-5)) break;
         } else {
             fails++; cfail++; rx=0.; slow=3;
             if(span==0. || dt*span<(CAREFUL ? 1e-3 : 2e-5) || cfail>=max_cfail){ break; }
             dt*=0.3;
         }
     }
+    const int over=d->ii_over; d->ii_gain=gk; d->ii_over=0;
+    if(!ok_all && tb>=0.){ d->ii_bv=1; for(int c=0;c<nc;c++) d->ii_Vb[c]=Vf[c]+tb*(Vt[c]-Vf[c]); }
+    else if(!ok_all && over==2){ d->ii_bv=2; for(int c=0;c<nc;c++) d->ii_Vb[c]=Vf[c]+t*(Vt[c]-Vf[c]); }
     if(ok_all && span>0.){
         for(int c=0;c<nc;c++){ d->Ve2[c]=Vf[c]; d->Ve1[c]=Vt[c]; }
         d->e_n = d->e_n<2 ? d->e_n+1 : 2;
@@ -5000,17 +5101,30 @@ static int cont_path(Dev *d){
    real measurement.  Ramping both together drags e.g. an IGBT through
    channel formation and the onset of high injection at the same time. */
 static void report_currents(Dev *d, int ok_all);
+/* 0.4: a field plate on its electrode's net - a gate contact that leaves the
+   same voltage as a carrier contact, not 0 V, for the same one.  With impact
+   ionisation on it moves with that contact.  Ramped before it, it shifts the
+   breakdown voltage on the way: a junction on its avalanche branch fell back
+   to the leakage, and a step back from the knee went past the breakdown. */
+static int plate_moves(const Dev *d, int c){
+    const double a=d->cons[c].Vprev, b=d->cons[c].V;
+    if(d->cons[c].bc!=2 || !(d->models&256) || fabs(a)<1e-9) return 0;
+    for(int q=0;q<d->n_cons;q++)
+        if(d->cons[q].bc!=2 && fabs(d->cons[q].Vprev-a)<=1e-9 && fabs(d->cons[q].V-b)<=1e-9) return 1;
+    return 0;
+}
 static int run_continuation(Dev *d){
-    int nc=d->n_cons, gch=0, cch=0, ok_all;
+    int nc=d->n_cons, gch=0, cch=0, ok_all, gate[NC_MAX];
     for(int c=0;c<nc;c++){
+        gate[c]= d->cons[c].bc==2 && !plate_moves(d,c);
         if(fabs(d->cons[c].V-d->cons[c].Vprev)<=1e-12) continue;
-        if(d->cons[c].bc==2) gch=1; else cch=1;
+        if(gate[c]) gch=1; else cch=1;
     }
     if(gch && cch){
         /* (a careful solve: the other order - the terminals first, then the gates) */
         const int gfirst=!CAREFUL;
         double Vt[NC_MAX];
-        for(int c=0;c<nc;c++){ Vt[c]=d->cons[c].V; if((d->cons[c].bc!=2)==gfirst) d->cons[c].V=d->cons[c].Vprev; }
+        for(int c=0;c<nc;c++){ Vt[c]=d->cons[c].V; if((!gate[c])==gfirst) d->cons[c].V=d->cons[c].Vprev; }
         if(d->verbose) fprintf(stderr,"semisim: %s ramp first\n",gfirst?"gate":"terminal");
         g_prog[4]=gfirst ? 2. : 3.;
         ok_all=cont_path(d);
@@ -5024,15 +5138,20 @@ static int run_continuation(Dev *d){
 /* the terminal currents of the present state (end of a solve, a set state) */
 static void tr_displacement(Dev *d, double *I, double *fd);
 static int weighted_currents(Dev *d, double *Iw, double *Sw);
-/* the weighted terminal currents are on unless SEMISIM_WCUR=0 (the contact fluxes, as before 0.2.9);
-   not with impact ionisation or band-to-band tunnelling on (report_currents): near breakdown their
-   tiny floors held the open-base transistor's floating base to a balance its solve could not meet
-   (BV_CEO 2.2 V instead of 3.5 V) - the breakdown sweeps keep the contact fluxes they were checked on */
-static int wcur_enabled(void){
+/* the weighted terminal currents are on unless SEMISIM_WCUR=0 (the contact fluxes, as before 0.2.9).
+   With impact ionisation or band-to-band tunnelling on, the breakdown sweeps keep the contact fluxes
+   they were checked on, but a floating terminal needs the weighted ones (0.4, api3_set_wcur(2)): its
+   current has to vanish to a small part of the leakage, and the contact fluxes' floor is as large as a
+   tiny leakage itself - an open base stayed at the emitter's potential, a zero current within the floor,
+   far past the voltage where its transistor runs away (BV_CEO 21 V instead of 12.2 V, 3.5 V instead of
+   2.6 V) */
+static int WCUR = 1;                 /* 0 never, 1 without generation, 2 always */
+static int wcur_enabled(const Dev *d){
     static int on=-1;
     if(on<0){ const char *e=getenv("SEMISIM_WCUR"); on = !(e && e[0]=='0'); }
-    return on;
+    return on && (WCUR==2 || (WCUR && !(d->models&(256|1024|8192))));
 }
+int api3_set_wcur(int m){ const int o=WCUR; WCUR = m<0 ? 0 : m>2 ? 2 : m; return o; }
 static void report_currents(Dev *d, int ok_all){
     int nc=d->n_cons;
     double I[NC_MAX],S[NC_MAX],fd[NC_MAX],Ir[NC_MAX];
@@ -5069,7 +5188,7 @@ static void report_currents(Dev *d, int ok_all){
        they do not. */
     int need=0;                               /* (every carrier current already to 1e-9: nothing to gain) */
     for(int c=0;c<nc;c++) if(d->cons[c].bc!=2 && !(Fv[c]<=1e-9*fabs(Iv[c]))) need=1;
-    if(!d->tr_on && ok_all && need && wcur_enabled() && !(d->models&(256|1024|8192))){
+    if(!d->tr_on && ok_all && need && wcur_enabled(d)){
         double Iw[NC_MAX],Sw[NC_MAX];
         if(weighted_currents(d,Iw,Sw))
             for(int c=0;c<nc;c++){
@@ -5531,7 +5650,7 @@ static void upd_J_g(Dev *d){
    models bit 8 (256); materials without data (ii_on = 0) get none. */
 static inline double ii_alpha(const Mat *m, double F, int c){
     if(!(F>1e5)) return 0.;                          /* below 1 kV/cm: nothing */
-    int r = F>=m->ii_E0[c];
+    int r = F>=m->ii_g*m->ii_E0[c];                  /* (g a exp(-g b/F) of the two ranges cross at g E0: 0.4) */
     double x = m->ii_g*m->ii_b[c][r]/F;
     if(m->ii_m[c]!=1.) x=pow(x,m->ii_m[c]);
     if(x>700.) return 0.;
@@ -5541,7 +5660,7 @@ static inline double ii_alpha(const Mat *m, double F, int c){
 static inline double ii_alpha_d(const Mat *m, double F, int c, double *dal){
     *dal=0.;
     if(!(F>1e5)) return 0.;
-    int r = F>=m->ii_E0[c];
+    int r = F>=m->ii_g*m->ii_E0[c];
     double x = m->ii_g*m->ii_b[c][r]/F, mm=m->ii_m[c];
     if(mm!=1.) x=pow(x,mm);
     if(x>700.) return 0.;
@@ -5553,14 +5672,21 @@ static inline double ii_alpha_d(const Mat *m, double F, int c, double *dal){
    ii_update makes it (pairs/s: alpha(F) |J| vol / q for each carrier, J the
    mean of the face current densities along each axis, F the field along J),
    with its derivatives with respect to psi, n and p of the node (slot 0) and
-   of its six neighbours (slot 1 + dir): dG[3 slot + (0 psi, 1 n, 2 p)].  The
-   face mobilities are held (velocity saturation stays lagged here).  The
+   of its six neighbours (slot 1 + dir): dG[3 slot + (0 psi, 1 n, 2 p)].  dmu:
+   the face mobilities' own derivatives (g_dmu; NULL: held).  With them held
+   where the continuity rows have them (0.4), the drift region of a power
+   MOSFET in avalanche - its carriers saturated, their charge bending the
+   field - converged by 0.5 a round at 0.2 uA and not at all at 1 uA.  The
    coupled Newton puts them into its Jacobian: without them the generation
    is a lagged source, the terminal current does not see the voltage through
-   it, and a current-driven or load-line point at breakdown cannot be found. */
-static double ii_node_d(const Dev *d, int i, int j, int l, double *dG){
-    const size_t k=IDX(i,j,l,d->Nx,d->Ny); const Mat *m=MK(d,k);
-    double J[2][3], dJ[2][3][21], E[3], dE[3][21];
+   it, and a current-driven or load-line point at breakdown cannot be found.
+   lag: a carrier whose current is less than lag times its drift or diffusion
+   alone (quasi-equilibrium: a built-in field) keeps a lagged generation - its
+   derivatives there are the difference of two that cancel to round-off, and
+   they swamp the minority carriers' own rows (0.4, the time levels). */
+static double ii_node_d(const Dev *d, int i, int j, int l, double lag, const double *dmu, double *dG){
+    const size_t k=IDX(i,j,l,d->Nx,d->Ny), N=NN(d); const Mat *m=MK(d,k);
+    double J[2][3], dJ[2][3][21], E[3], dE[3][21], S[2]={0.,0.};
     memset(dJ,0,sizeof dJ); memset(dE,0,sizeof dE);
     for(int q=0;q<21;q++) dG[q]=0.;
     for(int ax=0;ax<3;ax++){
@@ -5578,9 +5704,20 @@ static double ii_node_d(const Dev *d, int i, int j, int l, double *dG){
             const double gn=Q*(double)d->fmu[ax][kl]*VT/h, gp=Q*(double)d->fmu[3+ax][kl]*VT/h;
             const double na=d->n[ka_], nb=d->n[kb_], pa=d->p[ka_], pb=d->p[kb_];
             sn+=gn*(nb*B(Dn)-na*B(-Dn)); sp+=gp*(pa*B(Dp)-pb*B(-Dp)); cnt++;
+            if(lag>0.){ S[0]=fmax(S[0],gn*fmax(nb*B(Dn),na*B(-Dn))); S[1]=fmax(S[1],gp*fmax(pa*B(Dp),pb*B(-Dp))); }
             const double un=gn*(nb*dB(Dn)+na*dB(-Dn))/VT, up=gp*(pa*dB(Dp)+pb*dB(-Dp))/VT;
             tn[3*sb]+=un; tn[3*sa]-=un; tn[3*sb+1]+=gn*B(Dn); tn[3*sa+1]-=gn*B(-Dn);
             tp[3*sb]+=up; tp[3*sa]-=up; tp[3*sa+2]+=gp*B(Dp); tp[3*sb+2]-=gp*B(-Dp);
+            if(dmu){                                                    /* velocity saturation, as in the continuity rows */
+                const double mqn=dmu[(4*ax)*N+kl], msn=dmu[(4*ax+1)*N+kl], mqp=dmu[(4*ax+2)*N+kl], msp=dmu[(4*ax+3)*N+kl];
+                if(mqn!=0. || msn!=0. || mqp!=0. || msp!=0.){
+                    const double c0=Q*VT/h, Pn=c0*(nb*B(Dn)-na*B(-Dn)), Pp=c0*(pa*B(Dp)-pb*B(-Dp)), Va=MK(d,ka_)->VT, Vb=MK(d,kb_)->VT;
+                    const double *fq=d->fdd;
+                    tn[3*sb]+=Pn*(mqn+msn); tn[3*sa]-=Pn*(mqn+msn); tp[3*sb]+=Pp*(mqp+msp); tp[3*sa]-=Pp*(mqp+msp);
+                    tn[3*sb+1]-=Pn*mqn*Vb/nb*(fq ? 1.-nb*fq[2*kb_] : 1.);   tn[3*sa+1]+=Pn*mqn*Va/na*(fq ? 1.-na*fq[2*ka_] : 1.);
+                    tp[3*sb+2]+=Pp*mqp*Vb/pb*(fq ? 1.-pb*fq[2*kb_+1] : 1.); tp[3*sa+2]-=Pp*mqp*Va/pa*(fq ? 1.-pa*fq[2*ka_+1] : 1.);
+                }
+            }
         }
         J[0][ax]= cnt ? sn/cnt : 0.; J[1][ax]= cnt ? sp/cnt : 0.;
         if(cnt) for(int q=0;q<21;q++){ dJ[0][ax][q]=tn[q]/cnt; dJ[1][ax][q]=tp[q]/cnt; }
@@ -5605,6 +5742,7 @@ static double ii_node_d(const Dev *d, int i, int j, int l, double *dG){
         dal*=wnl;
         if(al==0.) continue;
         G+=al*jj;
+        if(jj<=lag*S[c]) continue;
         for(int q=0;q<21;q++){
             const double JdJ=Jc[0]*dJ[c][0][q]+Jc[1]*dJ[c][1][q]+Jc[2]*dJ[c][2][q];
             if(JdJ==0. && dE[0][q]==0. && dE[1][q]==0. && dE[2][q]==0.) continue;
@@ -5627,6 +5765,9 @@ static double ii_node_d(const Dev *d, int i, int j, int l, double *dG){
    current or a load line driving, the same point is well posed. */
 static int NW_IIJ = 1;
 static int g_iij_dc = 0;                   /* (a DC circuit solve is running) */
+static int g_iij_tr = 0;                   /* (a time level that needs them: tr_solve) */
+#define II_LAG 1e-3                        /* (ii_node_d's lag in a time level) */
+#define IIJ_ON (NW_IIJ==2 || (NW_IIJ==1 && (g_iij_dc || g_iij_tr)))
 /* Two node fields at the point P (tensor mesh), interpolated as fld_at. */
 static int fld_at2(const Dev *d, const double *f1, const double *f2, const double P[3], double *o1, double *o2){
     const double *c[3]={d->xs,d->ys,d->zs}; const int n[3]={d->Nx,d->Ny,d->Nz};
@@ -5832,12 +5973,33 @@ int api3_get_ii_feff(int c, double *out){
     return 1;
 }
 
+/* A current that is the round-off of its drift and diffusion parts (this
+   fraction of them) does not ionise.  0: every current counts (as before
+   0.4); gum_direct sets 1e-12: where only the leakage of a blocking wide-gap
+   device multiplies, the round-off of the electron gas beside it would be
+   its largest current by ten decades. */
+static double II_JFL = 0.;
+static int II_OFF = 0;             /* 1: no avalanche for now (gum_direct, until the potential has settled), 2: nothing but avalanche (av_gain) */
+/* the current densities at a node of the tensor mesh - along each axis the
+   mean of its two faces - and the largest drift + diffusion parts, S */
+static inline void node_J(const Dev *d, size_t k, int i, int j, int l, double *Jn, double *Jp, double *S){
+    S[0]=S[1]=0.;
+    for(int ax=0;ax<3;ax++){
+        double sn=0.,sp=0.,h,ar,a,b,c2,e; int cnt=0; size_t kb;
+        if(nbr(d,i,j,l,2*ax,&kb,&h,&ar) && d->kind[kb]==K_SEMI){
+            face_flux(d,kb,k,h,ar,&a,&b,&c2,&e); sn+=a/ar; sp+=b/ar; cnt++; S[0]=fmax(S[0],c2/ar); S[1]=fmax(S[1],e/ar); }
+        if(nbr(d,i,j,l,2*ax+1,&kb,&h,&ar) && d->kind[kb]==K_SEMI){
+            face_flux(d,k,kb,h,ar,&a,&b,&c2,&e); sn+=a/ar; sp+=b/ar; cnt++; S[0]=fmax(S[0],c2/ar); S[1]=fmax(S[1],e/ar); }
+        Jn[ax]= cnt? sn/cnt : 0.; Jp[ax]= cnt? sp/cnt : 0.;
+    }
+}
 static void ii_update(Dev *d){
     size_t N=NN(d);
-    const int btnl=(d->models&8192)!=0, av=(d->models&256)!=0, bt=(d->models&1024)!=0 && !btnl;
+    const int all = II_OFF!=2, btnl=all && (d->models&8192)!=0, av= all ? (d->models&256)!=0 && !II_OFF : 1,
+              bt=all && (d->models&1024)!=0 && !btnl;
     int nl=ii_nl_on(d);
     if(nl && !d->iinl){ d->iinl=calloc((size_t)14*N,sizeof(double)); if(!d->iinl) nl=0; }
-    const double gs = d->gopt_on ? d->gopt_s : 0.;
+    const double gs = all && d->gopt_on ? d->gopt_s : 0.;
     if(gs!=0.){                                        /* light: a fixed source, not lagged */
         double S=0.;
         DSUM(N, S,
@@ -5846,7 +6008,7 @@ static void ii_update(Dev *d){
         d->gopt_sum=S;
     } else { memset(d->gii,0,N*sizeof(double)); d->gopt_sum=0.; }
     d->btnl_sum=0.;
-    if(d->btg) memset(d->btg,0,N*sizeof(double));
+    if(d->btg && all) memset(d->btg,0,N*sizeof(double));
     if(!av && !bt && !btnl) return;
     if(btnl && !d->unstr && d->btec){                  /* the band edges the paths follow */
         #pragma omp parallel for schedule(static) if(N>PAR_MIN)
@@ -5865,7 +6027,7 @@ static void ii_update(Dev *d){
     for(size_t k=kb0;k<kb1;k++){
         if(d->kind[k]!=K_SEMI || car_fix(d,k)) continue;
         const Mat *m=MK(d,k); if(!(av && m->ii_on) && !((bt||btnl) && m->bt_A>0.)) continue;
-        double Jn[3],Jp[3],E[3],vol;
+        double Jn[3],Jp[3],E[3],vol,Sj[2]={0.,0.};
         if(d->unstr){
             double g[3];
             g_node_J(d,k,1,Jn); g_node_J(d,k,2,Jp); g_grad(d,d->phi,k,g);
@@ -5873,15 +6035,8 @@ static void ii_update(Dev *d){
             vol=d->gvol[k];
         } else {
             int i,j,l; unidx(d,k,&i,&j,&l);
-            for(int ax=0;ax<3;ax++){
-                double sn=0.,sp=0.,h,ar,a,b,c2,e; int cnt=0; size_t kb;
-                if(nbr(d,i,j,l,2*ax,&kb,&h,&ar) && d->kind[kb]==K_SEMI){
-                    face_flux(d,kb,k,h,ar,&a,&b,&c2,&e); sn+=a/ar; sp+=b/ar; cnt++; }
-                if(nbr(d,i,j,l,2*ax+1,&kb,&h,&ar) && d->kind[kb]==K_SEMI){
-                    face_flux(d,k,kb,h,ar,&a,&b,&c2,&e); sn+=a/ar; sp+=b/ar; cnt++; }
-                Jn[ax]= cnt? sn/cnt : 0.; Jp[ax]= cnt? sp/cnt : 0.;
-                E[ax]=-grad_semi(d,i,j,l,ax);
-            }
+            node_J(d,k,i,j,l,Jn,Jp,Sj);
+            for(int ax=0;ax<3;ax++) E[ax]=-grad_semi(d,i,j,l,ax);
             vol=volume(d,i,j,l);
         }
         double G=0.;
@@ -5898,7 +6053,7 @@ static void ii_update(Dev *d){
         } else if(av && m->ii_on) for(int c=0;c<2;c++){
             const double *J = c? Jp : Jn;
             double jj=sqrt(J[0]*J[0]+J[1]*J[1]+J[2]*J[2]);
-            if(!(jj>0.)) continue;
+            if(!(jj>II_JFL*Sj[c])) continue;
             double F=fabs(E[0]*J[0]+E[1]*J[1]+E[2]*J[2])/jj;
             G+=ii_alpha(m,F,c)*jj;
         }
@@ -6114,6 +6269,7 @@ int api3_n_trap_entries(void){ return gdev.n_tr; }
    bit2 field-dependent mobility (velocity saturation), bit3 quantum
    confinement (MLDA), bit4 Lombardi surface mobility, bit5 gate tunnelling */
 void api3_set_models(int flags){ gdev.models=flags; gdev.have_solution=0; }
+int api3_get_models(void){ return gdev.models; }
 /* Light: the optical generation at full light per node, G (m^-3 s^-1, in the
    core's node order; NULL: dark, no profile).  It counts in the
    semiconductor off the contacts' fixed nodes (ii_update).  Returns 0, -1
@@ -6597,7 +6753,7 @@ int api3_set_state(const double *phi, const double *phin, const double *phip){
         if(b==b && b>d->vhi) d->vhi=b;
     }
     apply_bc(d,Va); clamp_qf(d); rebuild_np(d); mob0_init(d); upd_mob(d);
-    d->have_solution=1; d->e_n=0;
+    d->have_solution=1; d->e_n=0; d->ii_gain=-1.;
     /* currents and display fields of the state, as at the end of a solve
        (a state read back from a results file shows without solving) */
     upd_J(d); mob_display(d); report_currents(d,1); d->converged=1;
@@ -7143,15 +7299,15 @@ static int sp_analyse_b(Sp *S, int nx, int ny, int nz, int bs){
 }
 static int sp_analyse(Sp *S, int nx, int ny, int nz){ return sp_analyse_b(S,nx,ny,nz,3); }
 /* C[r][c] -= sum_k A[r][k] B[k][c] for the trailing part of a front
-   (row-major, leading dimension f): rows r0..f-1, columns c0..f-1, k over
+   (row-major, leading dimension f): rows r0..rows-1, columns c0..f-1, k over
    the panel kk..kk+kb-1 */
-static void sp_gemm(double *F, int f, int r0, int c0, int kk, int kb){
-    int nr=f-r0; if(nr<=0 || c0>=f) return;
+static void sp_gemm(double *F, int f, int rows, int r0, int c0, int kk, int kb){
+    int nr=rows-r0; if(nr<=0 || c0>=f) return;
     int par = !omp_in_parallel() && (double)nr*(double)(f-c0)*(double)kb>4e6;
     for(int cc=c0;cc<f;cc+=SP_CB){
         int ce=cc+SP_CB<f?cc+SP_CB:f, nc=ce-cc;
         #pragma omp parallel for schedule(static) if(par)
-        for(int r=r0;r<f;r++){
+        for(int r=r0;r<rows;r++){
             double *Cr=F+(size_t)r*f+cc; const double *Ar=F+(size_t)r*f+kk;
             for(int k=0;k<kb;k++){
                 double a=Ar[k]; if(a==0.) continue;
@@ -7198,7 +7354,7 @@ static void sp_lu_front(double *F, int f, int m, int *piv, int *ntiny, double ti
                 for(int c=je;c<f;c++) Fr[c]-=l*Uj[c];
             }
         }
-        sp_gemm(F,f,je,je,j0,jb);
+        sp_gemm(F,f,f,je,je,j0,jb);
     }
 }
 /* Factorise the scaled matrix (63 block entries per grid node as in
@@ -7345,6 +7501,93 @@ static double sp_solve(Sp *S, const double *J, const double *cs, const double *r
     return rel;
 }
 
+/* 0.4: the LU of one conservation law, exact however far its numbers reach.
+   One carrier's continuity equation in the unknowns y = (outflow
+   coefficient) x density reads y_k - sum_b a_kb y_b = source_k: what leaves
+   a node arrives in its neighbours or is lost (recombination, a contact),
+   so each column's inflows and its loss add up to 1.  Elimination keeps that
+   property, and the pivot can be summed up from the column's off-diagonal
+   entries and its loss instead of being what a subtraction leaves (Grassmann,
+   Taksar and Heyman 1985; O'Cinneide 1993): every number stays a sum of
+   terms of one sign, so each density comes out right to its last digits -
+   1e-90 in a depletion layer, or a floating region whose only way out is a
+   junction current 1e-30 of its internal fluxes, where a pivot found by
+   subtraction is round-off.  No pivoting, no perturbed pivots.
+   A: 7 per node as the stencil (0 not used, 1+dir the inflow from that
+   neighbour, <= 0), loss: per node, >= 0.  The block size is 1; the losses
+   are carried as one more row of every front (negative, like the inflows). */
+static void sp_lu_cons(double *F, int f, int m){
+    const int R=f+1;
+    for(int j0=0;j0<m;j0+=SP_NB){
+        int jb=m-j0<SP_NB?m-j0:SP_NB, je=j0+jb;
+        for(int j=j0;j<je;j++){
+            double s=0.; for(int r=j+1;r<R;r++) s-=F[(size_t)r*f+j];
+            if(!(s>1e-290)) s=1e-290;                   /* (no way out at all) */
+            double *Uj=F+(size_t)j*f; Uj[j]=s;
+            const double ip=1./s;
+            for(int r=j+1;r<R;r++){
+                double *Fr=F+(size_t)r*f, l=Fr[j]*ip; Fr[j]=l;
+                if(l!=0.) for(int c=j+1;c<je;c++) Fr[c]-=l*Uj[c];
+            }
+        }
+        for(int j=j0;j<je;j++){
+            const double *Uj=F+(size_t)j*f;
+            for(int r=j+1;r<je;r++){
+                double *Fr=F+(size_t)r*f; double l=Fr[j]; if(l==0.) continue;
+                #pragma omp simd
+                for(int c=je;c<f;c++) Fr[c]-=l*Uj[c];
+            }
+        }
+        sp_gemm(F,f,R,je,je,j0,jb);
+    }
+}
+static int sp_factor_cons(Sp *S, const double *A, const double *loss){
+    if(!S->ok || S->bs!=1) return 0;
+    sp_free_factors(S); S->ntiny=0;
+    int *slot=S->slot;
+    for(int q=0;q<S->nf;q++){
+        SpF *T=&S->f[S->post[q]];
+        const int no=T->nown, nb=T->nbnd, f=no+nb;
+        double *F=(double*)calloc((size_t)(f+1)*(size_t)f,sizeof(double)), *L=F+(size_t)f*f;
+        T->piv=(int*)malloc((size_t)(no?no:1)*sizeof(int));
+        if(!F || !T->piv){ free(F); return 0; }
+        for(int s=0;s<no;s++){ slot[T->own[s]]=s; T->piv[s]=s; }
+        for(int s=0;s<nb;s++) slot[T->bnd[s]]=no+s;
+        for(int s=0;s<f;s++){                          /* own rows: every column of the front; the others: the own columns */
+            const size_t k = s<no ? T->own[s] : T->bnd[s-no]; double *Fr=F+(size_t)s*f;
+            for(int dir=0;dir<6;dir++){
+                size_t kb; if(!sp_nbr(S,k,dir,&kb)) continue;
+                const int sb=slot[kb]; if(sb<0 || (s>=no && sb>=no)) continue;
+                Fr[sb]+=A[7*k+1+dir];
+            }
+            if(s<no) L[s]-=loss[k];
+        }
+        for(int s=0;s<no;s++) slot[T->own[s]]=-1;
+        for(int s=0;s<nb;s++) slot[T->bnd[s]]=-1;
+        for(int c=0;c<T->nch;c++){                     /* the children's update matrices, each with its row of losses */
+            SpF *C=&S->f[S->chl[T->ch0+c]]; const int cb=C->nbnd;
+            for(int u=0;u<=cb;u++){
+                const double *Sr=C->S+(size_t)u*cb; double *Fr = u<cb ? F+(size_t)C->pmap[u]*f : L;
+                for(int v=0;v<cb;v++) Fr[C->pmap[v]]+=Sr[v];
+            }
+            free(C->S); C->S=NULL;
+        }
+        sp_lu_cons(F,f,no);
+        T->LU=(double*)malloc((size_t)(no?no:1)*(size_t)f*sizeof(double));
+        T->L21=(double*)malloc((size_t)(nb?nb:1)*(size_t)(no?no:1)*sizeof(double));
+        T->S=(double*)malloc((size_t)(nb+1)*(size_t)(nb?nb:1)*sizeof(double));
+        if(!T->LU || !T->L21 || !T->S){ free(F); return 0; }
+        memcpy(T->LU,F,(size_t)no*(size_t)f*sizeof(double));
+        for(int r=0;r<=nb;r++){
+            if(r<nb) memcpy(T->L21+(size_t)r*no,F+(size_t)(no+r)*f,(size_t)no*sizeof(double));
+            memcpy(T->S+(size_t)r*nb,F+(size_t)(no+r)*f+no,(size_t)nb*sizeof(double));
+        }
+        free(F);
+        if(T->parent<0){ free(T->S); T->S=NULL; }
+    }
+    return 1;
+}
+
 typedef struct {
     size_t N, nu; int kl, ku, ld, ok;
     int kind;                        /* linear solver of the whole mesh: 1 banded, 2 sparse, 0 none */
@@ -7364,15 +7607,18 @@ typedef struct {
     int dmu_on;                      /* ... in the Jacobian (near the solution; lagged far from it) */
     double w1;                       /* the first update of the last solve (scaled norm) */
     double *tk[2], *tg[2];           /* lagged sinks (tunnelling, metal contacts): electrons, holes */
+    double *tl; int tl_on;           /* the balanced share of n and p at each node (nw_tails), 2 per node; in use */
 } Nw;
 static Nw g_nw;
 static double g_nwt[5];              /* seconds in the coupled Newton: assembly, factorisation, solves, line search; [4] factorisations */
+static void dg_free(void);
 static void nw_free(void){
+    dg_free();
     free(g_nw.pos); free(g_nw.AB); free(g_nw.piv); free(g_nw.J); free(g_nw.F); free(g_nw.dx);
     free(g_nw.cs); free(g_nw.rs); free(g_nw.bv); free(g_nw.cv); free(g_nw.y2); free(g_nw.b0); free(g_nw.tb);
     free(g_nw.yb); free(g_nw.bvm); free(g_nw.cvm); free(g_nw.ybm); g_nw.bvm=g_nw.cvm=g_nw.ybm=NULL; free(g_nw.J2); free(g_nw.cs2); free(g_nw.rs2); free(g_nw.y3); free(g_nw.bk); free(g_nw.rsf); free(g_nw.csf);
     for(int h=0;h<2;h++){ free(g_nw.tk[h]); free(g_nw.tg[h]); }
-    free(g_nw.dmu);
+    free(g_nw.dmu); free(g_nw.tl);
     sp_free_factors(&g_sp); sp_free_factors(&g_sp2);
     memset(&g_nw,0,sizeof(g_nw)); g_nw.zinv=-1;
 }
@@ -7403,6 +7649,10 @@ static int NW_DMU = 1;             /* 0: velocity saturation lagged in the Jacob
 static int NW_ZRED = 1;            /* 0: no one-layer reduction of z-invariant devices (env SEMISIM_NW_ZRED) */
 static double NW_DMU_TOL = 0.02;   /* (V) ... in it from an undamped update this small on (env SEMISIM_NW_DMUTOL) */
 static double NW_FTOL = 1e-12;     /* scaled residual at which the equations hold to round-off */
+static const int DG_FAST = 12;     /* rounds up to which the direct loop keeps going first: more, and the currents feed back on the potential */
+static int DG_NW = 0;              /* 1: Newton from a start with trace carriers (dg_step): pivots down to 1e-30 are their own, not
+                                      perturbed, and terminal currents at their round-off count as settled; 2: in a time level
+                                      from tr_thin, whose first iteration keeps the avalanche generation of the level before */
 static double NW_CHORD = 0.3;      /* reuse the factors while each update shrinks by this (0: never; env SEMISIM_NW_CHORD) */
 /* the solver of the whole mesh: 1 banded, 2 sparse, 0 none (one z-layer may still serve) */
 static int nw_full_kind(const Dev *d){
@@ -7423,6 +7673,7 @@ static void nw_env(void){
     if((e=env_get("SEMISIM_NW_CHORD"))) NW_CHORD=atof(e);
     if((e=env_get("SEMISIM_SP_LEAF")))  { int q=atoi(e); SP_LEAF = q<4 ? 4 : q; }
     if((e=env_get("SEMISIM_NW_DMUTOL"))) NW_DMU_TOL=atof(e);
+    if((e=env_get("SEMISIM_DIRECT")))   DG_MODE=atoi(e);
 }
 static int nw_alloc(Dev *d){
     size_t N=NN(d);
@@ -7607,9 +7858,11 @@ static int nw_factor(Dev *d, int circ){
         if(!band_lu(AB,nu,kl,ku,ld,g_nw.piv)) path=0;
     } else if(path==3){
         nw_reduce(d);
-        if(!sp_analyse(&g_sp2,d->Nx,d->Ny,1) || !sp_factor(&g_sp2,g_nw.J2,g_nw.cs2,g_nw.rs2)) path=0;
+        int ok=sp_analyse(&g_sp2,d->Nx,d->Ny,1); g_sp2.tiny = DG_NW ? 1e-30 : 0.;
+        if(!ok || !sp_factor(&g_sp2,g_nw.J2,g_nw.cs2,g_nw.rs2)) path=0;
     } else if(path==2){
-        if(!sp_analyse(&g_sp,d->Nx,d->Ny,d->Nz) || !sp_factor(&g_sp,g_nw.J,g_nw.cs,g_nw.rs)) path=0;
+        int ok=sp_analyse(&g_sp,d->Nx,d->Ny,d->Nz); g_sp.tiny = DG_NW ? 1e-30 : 0.;
+        if(!ok || !sp_factor(&g_sp,g_nw.J,g_nw.cs,g_nw.rs)) path=0;
     }
     g_nw.path=path;
     return path;
@@ -7782,7 +8035,7 @@ static void nw_assemble_p(Dev *d, const double *Va, int np, const unsigned *pm, 
     const int st = !g_nw.dc;                            /* storage terms (a transient level) */
     const double a0=st?d->tr_a[0]:0., idt=st?1./d->tr_dt:0.;   /* (the carriers' storage: tr_hist) */
     const int tdyn = st && trap_dyn_on(d);
-    const int iij = (d->models&256) && (NW_IIJ==2 || (NW_IIJ==1 && g_iij_dc));   /* exact avalanche derivatives */
+    const int iij = (d->models&256) && IIJ_ON;            /* exact avalanche derivatives */
     const double *dmu = g_nw.dmu_on ? g_nw.dmu : NULL;
     memset(J,0,63*N*sizeof(double)); memset(F,0,3*N*sizeof(double));
     for(int j=0;j<np;j++){ memset(nw_bvp(j),0,3*N*sizeof(double)); memset(nw_cvp(j),0,3*N*sizeof(double)); }
@@ -7889,7 +8142,7 @@ static void nw_assemble_p(Dev *d, const double *Va, int np, const unsigned *pm, 
         JB(k,0,2,1)+=vol*dRn;                JB(k,0,2,2)+=vol*dRp+g_nw.tk[1][k];
         }
         if(iij && MK(d,k)->ii_on){                          /* - dG/dx of the avalanche pairs (both rows) */
-            double dG[21]; ii_node_d(d,i,j,l,dG);
+            double dG[21]; ii_node_d(d,i,j,l,st?II_LAG:0.,dmu,dG);
             for(int sl=0;sl<7;sl++){
                 size_t kb=k; double h,ar;
                 if(sl && (!nbr(d,i,j,l,sl-1,&kb,&h,&ar) || d->kind[kb]!=K_SEMI)) continue;
@@ -7999,20 +8252,50 @@ static double nw_current(Dev *d, unsigned drv){
     }
     return tot;
 }
+/* 0.4: carriers that a balance of drift and diffusion holds - at the edges
+   of a depletion layer, and in the tail that a p+ region's holes reach into
+   the junction's peak field - follow the potential exponentially.  A linear
+   step leaves them off balance by about the square of their relative change:
+   nothing to them, but thousands of times a leakage current.  The avalanche
+   model takes that flux for a current, the peak field multiplies it, and the
+   next step answers to an avalanche that is not there (four times the real
+   one: a current drive on a 34 V diode's knee ended 0.2 V off, or nowhere).
+   tl: the share of each density that is held so in the present state, 1 less
+   the flux over the larger of its two parts; nw_apply moves it by exp(y) - 1
+   where it moves the carriers on their way, the rest, by y.  Not in the last
+   steps, where the potential hardly moves any more (NW_TL_TOL): the equations
+   are linear in the densities then, y solves them exactly, and exp(y) - 1 left
+   an open base's current 1e-16 A off (its minority carriers' own steps). */
+#define NW_TL_TOL 1e-6                /* V, the largest step of a potential */
+static void nw_tails(Dev *d){
+    const size_t N=NN(d);
+    g_nw.tl_on=0;
+    if(!g_nw.tl && !(g_nw.tl=(double*)malloc(2*N*sizeof(double)))) return;
+    #pragma omp parallel for schedule(static) if(N>PAR_MIN)
+    for(size_t k=0;k<N;k++){
+        double J[2][3],S[2],*t=g_nw.tl+2*k; t[0]=t[1]=0.;
+        if(d->kind[k]!=K_SEMI || car_fix(d,k)) continue;
+        int i,j,l; unidx(d,k,&i,&j,&l); node_J(d,k,i,j,l,J[0],J[1],S);
+        for(int c=0;c<2;c++) if(S[c]>0.) t[c]=1.-fmin(1.,sqrt(J[c][0]*J[c][0]+J[c][1]*J[c][1]+J[c][2]*J[c][2])/S[c]);
+    }
+    g_nw.tl_on=1;
+}
 /* The state at step length lam of the Newton update (g_nw.dx, dV) from the
    base state g_nw.b0 (psi, n, p of every node; the driven voltage Vc0):
-   psi + lam dpsi, c + lam dc - but a density falls by at most a factor
+   psi + lam dpsi, c + lam dc (the balanced share of c exponentially, with
+   the avalanche on: nw_tails) - but a density falls by at most a factor
    1000 per iteration (stays positive; a front of falling densities drops by
    decades in a few iteration).
    Returns the largest density change relative to the local charge scale. */
 static double nw_apply(Dev *d, double lam, const double *dV, const double *Vc0, int np, const unsigned *pm, double *Va, double *Vc){
-    size_t N=NN(d); int nc=d->n_cons; const double *dx=g_nw.dx, *cs=g_nw.cs, *b=g_nw.b0;
+    size_t N=NN(d); int nc=d->n_cons; const double *dx=g_nw.dx, *cs=g_nw.cs, *b=g_nw.b0, *tl= g_nw.tl_on ? g_nw.tl : NULL;
     double ec=0.;
     for(size_t k=0;k<N;k++){
         if(!is_dir(d,k)) d->phi[k]=b[3*k]+lam*dx[3*k];
         if(d->kind[k]!=K_SEMI || car_fix(d,k)) continue;
         double n=b[3*k+1], p=b[3*k+2];
         double yn=lam*dx[3*k+1]/cs[3*k+1], yp=lam*dx[3*k+2]/cs[3*k+2];
+        if(tl){ if(fabs(yn)<1.) yn+=tl[2*k]*(exp(yn)-1.-yn); if(fabs(yp)<1.) yp+=tl[2*k+1]*(exp(yp)-1.-yp); }
         double nn=fmax(n*fmax(1.+yn,1e-3),1e-30), pn=fmax(p*fmax(1.+yp,1e-3),1e-30);
         double sc=n+p+fabs(d->Nd[k]-d->Na[k])+d->tr_Sfl;
         double a=fmax(fabs(nn-n),fabs(pn-p))/sc; if(a>ec) ec=a;
@@ -8096,7 +8379,8 @@ static int nw_solve_p(Dev *d, double *Va, int np, const unsigned *pm, const doub
            the last update first - the layers are rebuilt from them) */
         if(zsym){ nw_qf(d); nw_zsym(d); }
         nw_qf(d);
-        nw_mob(d); tun_update(d,Va); te_update(d,Va); ii_update(d);
+        nw_mob(d); tun_update(d,Va); te_update(d,Va);
+        if(DG_NW!=2 || it>1) ii_update(d);             /* (2: a start that is no solution - the held generation) */
         for(int h=0;h<2;h++){
             tun_scatter(d,h); te_scatter(d,h);
             memcpy(g_nw.tk[h],d->tk,N*sizeof(double)); memcpy(g_nw.tg[h],d->tg,N*sizeof(double));
@@ -8230,12 +8514,13 @@ static int nw_solve_p(Dev *d, double *Va, int np, const unsigned *pm, const doub
         double w0=fmax(mp/0.02585,mc), lam = mp>psimax ? psimax/mp : 1.;
         if(it==1) g_nw.w1=w0;
         double ec=0.; for(int j=0;j<np;j++) Vc0[j]=Vc[j];
+        if((d->models&256) && g_nw.dc && mp>NW_TL_TOL) nw_tails(d); else g_nw.tl_on=0;
         for(int ls=0;ls<8;ls++){
             ec=nw_apply(d,lam,dV,Vc0,np,pm,Va,Vc);
             if(w0<=1. || ls==7) break;
             /* simplified correction at the trial point */
             double dIdVt;
-            if((d->models&256) && (NW_IIJ==2 || (NW_IIJ==1 && g_iij_dc))){ nw_qf(d); ii_update(d); }  /* (its own generation) */
+            if((d->models&256) && IIJ_ON){ nw_qf(d); ii_update(d); }  /* (its own generation) */
             nw_assemble(d,Va,0u,&dIdVt);
             double *tb=y;                           /* (free now: dx holds the correction) */
             for(size_t q=0;q<nu;q++) tb[q]=-F[q]/rsu[q];
@@ -8304,7 +8589,10 @@ static int nw_solve_p(Dev *d, double *Va, int np, const unsigned *pm, const doub
                                                         noise moves every terminal's current alike) */
             double Snk[NC_MAX]; net_S(d,Sk,Snk);
             if(!haveI) icv=0;
-            else for(int c=0;c<nc;c++) if(fabs(Ik[c]-Ip[c])>fmax(itol*fabs(Ik[c]),3e-14*fmax(Snk[c],Smx))) icv=0;
+            else for(int c=0;c<nc;c++){
+                const double fl = DG_NW && err<1e-3 ? fmax(3e-14,4.*err/0.02585) : 3e-14;   /* (DG_NW: S times the last update's kT) */
+                if(fabs(Ik[c]-Ip[c])>fmax(itol*fabs(Ik[c]),fl*fmax(Snk[c],Smx))) icv=0;
+            }
             memcpy(Ip,Ik,sizeof(double)*nc); haveI=1;
         }
         if(d->verbose>1) fprintf(stderr,"  newton %2d dpsi=%.3e dc=%.3e lam=%.3f |F|=%.2e Vc=%.6g path=%d%s%s\n",it,ep,ec,lam,fres,Vc[0],g_nw.path,
@@ -8422,9 +8710,661 @@ static double qf_excess(const Dev *d){
     return e;
 }
 static double QF_XTOL = 1e-6;      /* (V) the excess that a converged Newton state may keep */
+
+/* 0.4: the decoupled loop with direct continuity solves.
+   A device that blocks a high voltage in a wide-gap material - a GaN HEMT
+   or a SiC MOSFET switched off - holds 1e-30 to 1e-90 carriers per m^3 in
+   its depletion layers.  The coupled Newton then starts from extrapolated
+   quasi-Fermi levels of carriers that are not there: where the potential
+   moves next they come back as a charge that pins it (a depletion edge
+   creeps by about a volt per iteration), its updates are damped to nothing,
+   and the Gummel loop's iterative continuity solves lose rows that span a
+   hundred decades (the 650 V HEMT stalled above 10-20 V).  Its physics is
+   simple, though: next to no current flows, so the charge follows from the
+   potential and the carriers from the charge.  Here
+     - Poisson is solved with every carrier too thin to matter taken out of
+       the way (below DG_REL of the local charge or DG_ABS, and not needed by
+       a trap's occupancy); afterwards it has its density back;
+     - each carrier's continuity equation is solved directly, in unknowns in
+       which the elimination loses nothing (sp_factor_cons), traces and
+       floating regions included;
+   until the potential, the levels of the carriers that count, the terminal
+   currents and the avalanche or tunnelling generation have settled - the
+   criteria of the Gummel loop, which it otherwise is.  A blocking device
+   takes 2 to 5 rounds for a step of 50 V; a conducting one, whose currents
+   move the charge, converges slowly or not at all: after three rounds
+   without progress the loop leaves the step to the other solvers. */
+static double DG_REL = 1e-6, DG_ABS = 1e12;   /* a trace: below DG_REL (n + p + |Nd - Na|) or DG_ABS (1/m^3) */
+/* One carrier's continuity equation at the present potential, mobility and
+   other carrier, factorised:  out x density = S^-1 (src + generation). */
+typedef struct {
+    Sp S; size_t n; int one, l0;       /* one: one z-layer (l0) of a z-invariant device */
+    double *out, *src;
+} ContF;
+static ContF g_cd[2];              /* electrons, holes */
+static void cont_done(void){
+    for(int h=0;h<2;h++){ sp_free_factors(&g_cd[h].S); free(g_cd[h].out); g_cd[h].out=g_cd[h].src=NULL; }
+}
+static void dg_free(void){ cont_done(); sp_free(&g_cd[0].S); sp_free(&g_cd[1].S); }
+static double AV_LOSS = -1.;       /* >= 0: this loss rate (1/s) of both carriers in place of a time level's storage */
+/* A net sink (recombination that saturates, a lagged term) is taken as a
+   rate times the density - the same at convergence, and no density can turn
+   negative.  The avalanche generation (d->gii) is left to cont_put. */
+static int cont_fac(Dev *d, int hole){
+    ContF *C=&g_cd[hole];
+    const int Nx=d->Nx, Ny=d->Ny, Nz=d->Nz; const size_t N=NN(d), N2=(size_t)Nx*Ny;
+    const int one = Nz>1 && g_nw.ok && g_nw.zinv==1;
+    const int lz = one ? 1 : Nz, l0 = one ? Nz/2 : 0; const size_t n = one ? N2 : N;
+    const double *car = hole ? d->p : d->n;
+    if(!sp_analyse_b(&C->S,Nx,Ny,lz,1) || C->S.flops>SP_FLOPS_MAX || 16.*C->S.words>SP_MEM_MAX) return 0;
+    if(C->n!=n || !C->out){ free(C->out); C->out=(double*)malloc(2*n*sizeof(double)); if(!C->out) return 0; C->n=n; }
+    C->src=C->out+n; C->one=one; C->l0=l0;
+    double *A=(double*)calloc(8*n,sizeof(double)); if(!A) return 0;
+    double *loss=A+7*n, *out=C->out, *src=C->src;
+    tun_scatter(d,hole); te_scatter(d,hole);
+    #pragma omp parallel for collapse(2) schedule(static) if(n>PAR_MIN)
+    for(int l=0;l<lz;l++) for(int j=0;j<Ny;j++) for(int i=0;i<Nx;i++){
+        const size_t q=IDX(i,j,l,Nx,Ny), k=IDX(i,j,l+l0,Nx,Ny);
+        loss[q]=1.; out[q]=1.; src[q]=0.;
+        if(d->kind[k]!=K_SEMI || car_fix(d,k)) continue;
+        const Mat *ma=MK(d,k); double dg=0., lk=0., b=0.;
+        for(int dir=0;dir<(one?4:6);dir++){
+            size_t kb; double h,ar;
+            if(!nbr(d,i,j,l+l0,dir,&kb,&h,&ar) || d->kind[kb]!=K_SEMI) continue;
+            double VTe=ma->VT, xd=0.;
+            if(d->tb_on && MK(d,kb)!=ma){ VTe=tb_VTe(d,k,kb); xd=tb_xd(d,k,kb,hole); }
+            const double D=(d->phi[kb]-d->phi[k])/VTe + (hole ? -dlnv(d,k,kb) : dlnc(d,k,kb)) + xd;
+            const size_t kl= k<kb ? k : kb;
+            const double g=ar*(double)d->fmu[(hole?3:0)+dir/2][kl]*VTe/h;
+            const double self = hole ? g*B(D) : g*B(-D), nb = hole ? g*B(-D) : g*B(D);
+            dg+=self;
+            if(car_fix(d,kb)){ b+=nb*car[kb]; lk+=self; } else A[7*q+1+dir]=-nb;
+        }
+        double R,dRn,dRp; recombKc(d,k,hole,d->n[k],d->p[k],&R,&dRn,&dRp);
+        double dR = hole ? dRp : dRn; if(!(dR>0.)) dR=0.;
+        const double vol=volume(d,i,j,l+l0);
+        double r=vol*dR+d->tk[k], g=vol*(dR*car[k]-R)+d->tg[k];
+        if(car[k]>0.){ if(g<0.) r-=g/car[k]; if(d->gii[k]<0.) r-=d->gii[k]/car[k]; }
+        if(g<0.) g=0.;
+        if(!(r>0.)) r=0.;
+        if(AV_LOSS>=0.) r+=AV_LOSS*vol;                /* (api3_tr_growth: a growth in time as a loss) */
+        else if(d->tr_on && !d->con_mask[k]){          /* a time level: the storage (tr_hist) */
+            double sr=0., sg=0.; tr_store(d,k,hole,vol,&sr,&sg);
+            r+=sr; if(sg>=0.) g+=sg; else if(car[k]>0.) r-=sg/car[k];
+        }
+        dg+=r; lk+=r;
+        out[q]=dg; loss[q]= dg>0. ? lk/dg : 1.; src[q]=b+g;
+    }
+    #pragma omp parallel for schedule(static) if(n>PAR_MIN)
+    for(size_t q=0;q<n;q++) for(int dir=0;dir<6;dir++){
+        size_t qb; if(A[7*q+1+dir]!=0. && sp_nbr(&C->S,q,dir,&qb)) A[7*q+1+dir]/=out[qb];
+    }
+    const int ok=sp_factor_cons(&C->S,A,loss);
+    free(A);
+    return ok;
+}
+/* The densities of one carrier with the generation in d->gii.  dmax: the
+   largest change of its quasi-Fermi level, weighted as in cont_update. */
+static int cont_put(Dev *d, int hole, double *dmax){
+    ContF *C=&g_cd[hole]; const size_t n=C->n, N=NN(d), k0=(size_t)C->l0*(size_t)d->Nx*(size_t)d->Ny;
+    double *x=(double*)malloc(n*sizeof(double)); if(!x) return 0;
+    const double *out=C->out;
+    for(size_t q=0;q<n;q++){ const double g=d->gii[q+k0]; x[q]=C->src[q]+(g>0. ? g : 0.); }
+    sp_solve1(&C->S,x);
+    int ok=1; for(size_t q=0;q<n && ok;q++) if(!(x[q]>=0.) || !isfinite(x[q])) ok=0;
+    if(ok){
+        /* (the levels' bound: exact in a steady state that only recombines, the gap's size beyond it else) */
+        const double mg=qf_bounded(d) ? 0. : 4., lo=d->vlo-mg, hi=d->vhi+mg; double dm=0.;
+        double *qf = hole ? d->phi_p : d->phi_n;
+        #pragma omp parallel for reduction(max:dm) schedule(static) if(N>PAR_MIN)
+        for(size_t k=0;k<N;k++){
+            if(d->kind[k]!=K_SEMI || car_fix(d,k)) continue;
+            const size_t q = C->one ? k%n : k; const double VT=MK(d,k)->VT;
+            double c = out[q]>0. ? x[q]/out[q] : 0.; if(c<1e-250) c=1e-250;
+            double qn = hole ? d->phi[k]+VT*(log(c)-lnvK(d,k)) : d->phi[k]-VT*(log(c)-lncK(d,k));
+            if(qn<lo){ qn=lo; c=hole ? pK(d,k,d->phi[k],qn) : nK(d,k,d->phi[k],qn); }
+            else if(qn>hi){ qn=hi; c=hole ? pK(d,k,d->phi[k],qn) : nK(d,k,d->phi[k],qn); }
+            const double ch=fabs(qn-qf[k]); qf[k]=qn; if(hole) d->p[k]=c; else d->n[k]=c;
+            const double S=d->n[k]+d->p[k]+fabs(d->Nd[k]-d->Na[k]);
+            if(c>DG_REL*S && c>DG_ABS){ const double a = c>=1e-3*S ? ch : ch*1e3*c/S; if(a>dm) dm=a; }
+        }
+        *dmax=dm;
+    }
+    free(x);
+    return ok;
+}
+
+/* 0.4: the avalanche of a frozen potential as a linear map.  The pairs that
+   are generated somewhere (g) drift apart, and on their way out they
+   generate others: g' = K g.  The largest eigenvalue of K is the gain of the
+   device - the number of new pairs per pair, once their distribution has
+   settled.  It is the ionisation integral in two and three dimensions: the
+   steady state g = g_leak + K g exists while the gain is below 1, multiplies
+   the leakage by 1 / (1 - gain) near it, and at 1 there is none, however
+   small the leakage: breakdown.  Nothing here asks for a current that can be
+   resolved, so the breakdown voltage of a wide-gap device that leaks
+   1e-20 A comes out as exactly as a silicon diode's.
+   K is applied by two solves with the factors of the continuity equations
+   (cont_fac), the currents of the two solutions, and at each node a fixed
+   direction and coefficient per carrier: those of the flow that a
+   generation spread over the high-field regions settles to.  The gain and
+   the steady state come from a small Krylov space of K. */
+#define AV_KM 24
+typedef struct {
+    size_t n; int l0, mob;             /* mob: the mobilities and factors are the pairs' own (avk_mob) */
+    int nw;                            /* 1: the potential answers too (avk_loop: the coupled system's factors) */
+    double err, top;                   /* ... the largest error of their pairs, and the largest entry */
+    double *w;                         /* 6 per unknown: volume/q alpha u for the electron and the hole current */
+    double *dn, *dp, *x;               /* the densities of a generation (whole mesh), scratch */
+} AvK;
+static void avk_free(AvK *K){ free(K->w); memset(K,0,sizeof(*K)); }
+static int avk_new(Dev *d, AvK *K){
+    const size_t N=NN(d), n=g_cd[0].n; memset(K,0,sizeof(*K));
+    K->w=(double*)calloc(7*n+2*N,sizeof(double)); if(!K->w) return 0;
+    K->x=K->w+6*n; K->dn=K->x+n; K->dp=K->dn+N; K->n=n; K->l0=g_cd[0].l0;
+    return 1;
+}
+static void avk_swap(Dev *d, AvK *K){
+    double *t=d->n; d->n=K->dn; K->dn=t; t=d->p; d->p=K->dp; K->dp=t;
+}
+/* the densities that the generation g (per second and node) keeps up, above those of the sources */
+static void avk_dens(Dev *d, AvK *K, const double *g){
+    const size_t n=K->n, N=NN(d), k0=(size_t)K->l0*(size_t)d->Nx*(size_t)d->Ny;
+    for(int h=0;h<2;h++){
+        const ContF *C=&g_cd[h]; double *c = h ? K->dp : K->dn;
+        memcpy(K->x,g,n*sizeof(double)); sp_solve1(&g_cd[h].S,K->x);
+        #pragma omp parallel for schedule(static) if(n>PAR_MIN)
+        for(size_t q=0;q<n;q++) c[q+k0]= C->out[q]>0. && d->kind[q+k0]==K_SEMI ? K->x[q]/C->out[q] : 0.;
+        if(C->one) for(size_t k=0;k<N;k+=n) if(k!=k0) memcpy(c+k,c+k0,n*sizeof(double));
+    }
+}
+/* the pairs per second and node (h) that a change x of the unknowns (scaled: nw_scales) makes, by its currents */
+static void loop_pairs(const Dev *d, const AvK *K, const double *x, double *h){
+    const size_t n=K->n; const int Nx=d->Nx, Ny=d->Ny; const double *cs=g_nw.cs;
+    #pragma omp parallel for schedule(static) if(n>PAR_MIN)
+    for(size_t q=0;q<n;q++){
+        const double *w=K->w+6*q; h[q]=0.;
+        if(w[0]==0. && w[1]==0. && w[2]==0. && w[3]==0. && w[4]==0. && w[5]==0.) continue;
+        const int i=(int)(q%(size_t)Nx), j=(int)(q/(size_t)Nx%(size_t)Ny), l=(int)(q/((size_t)Nx*Ny))+K->l0;
+        const size_t k=IDX(i,j,l,Nx,Ny);
+        for(int ax=0;ax<3;ax++){
+            double sn=0., sp=0.; int cnt=0;
+            for(int side=0;side<2;side++){
+                size_t kb; double he,ar;
+                if(!nbr(d,i,j,l,2*ax+side,&kb,&he,&ar) || d->kind[kb]!=K_SEMI) continue;
+                const size_t a= side ? k : kb, b= side ? kb : k;     /* (the face upwards, as ii_node_d) */
+                const int tbe=d->tb_on && MK(d,a)!=MK(d,b);
+                const double VT=tbe ? tb_VTe(d,a,b) : MK(d,a)->VT, dps=(d->phi[b]-d->phi[a])/VT;
+                const double Dn=dps+dlnc(d,a,b)+(tbe?tb_xd(d,a,b,0):0.), Dp=dps-dlnv(d,a,b)+(tbe?tb_xd(d,a,b,1):0.);
+                const double gn=Q*(double)d->fmu[ax][a]*VT/he, gp=Q*(double)d->fmu[3+ax][a]*VT/he;
+                const double dv=(cs[3*b]*x[3*b]-cs[3*a]*x[3*a])/VT;
+                sn+=gn*(cs[3*b+1]*x[3*b+1]*B(Dn)-cs[3*a+1]*x[3*a+1]*B(-Dn)+(d->n[b]*dB(Dn)+d->n[a]*dB(-Dn))*dv);
+                sp+=gp*(cs[3*a+2]*x[3*a+2]*B(Dp)-cs[3*b+2]*x[3*b+2]*B(-Dp)+(d->p[a]*dB(Dp)+d->p[b]*dB(-Dp))*dv); cnt++;
+            }
+            if(cnt) h[q]+=(w[ax]*sn+w[3+ax]*sp)/cnt;
+        }
+    }
+}
+/* avk_apply with the potential free to answer: the pairs feed both continuity equations of the coupled system
+   (Poisson's with them, the factors of nw_factor), and the currents change with all three unknowns.  Holes that
+   collect in a region open the junction beside it, and what that injects ionises again: an open base, a
+   thyristor's or an IGBT's middle junction, a floating body.  The solves are refined until the new pairs
+   stand: the traces' unknowns (dp/p in an n+ region) are 1e18 times the majority carriers', whose rows a plain
+   solve leaves with an error of their size. */
+static void avk_loop(Dev *d, AvK *K, const double *g, double *h){
+    const size_t n=K->n, N=NN(d); const double *J=g_nw.J, *cs=g_nw.cs, *rs=g_nw.rs; double *y=g_nw.y2;
+    double *b=(double*)calloc(6*N+n,sizeof(double)); if(!b){ memset(h,0,n*sizeof(double)); K->err=1e300; return; }
+    double *x=b+3*N, *hn=x+3*N, last=1e300, err=1e300, top=0.;
+    #pragma omp parallel for schedule(static) if(N>PAR_MIN)
+    for(size_t k=0;k<N;k++){                           /* (one layer's generation, by the layers' widths) */
+        const double v= d->kind[k]!=K_SEMI || car_fix(d,k) ? 0. : n<N ? g[k%n]*d->Lz[k/n]/d->Lz[K->l0] : g[k];
+        y[3*k]=0.; y[3*k+1]=b[3*k+1]=v/rs[3*k+1]; y[3*k+2]=b[3*k+2]=v/rs[3*k+2];
+    }
+    for(int it=0;it<12;it++){
+        nw_lsolve(d,y,0);
+        #pragma omp parallel for schedule(static) if(N>PAR_MIN)
+        for(size_t q=0;q<3*N;q++) x[q]+=y[q];
+        loop_pairs(d,K,x,hn);
+        double ch=0., mx=0.; for(size_t q=0;q<n;q++){ if(it) ch=fmax(ch,fabs(hn[q]-h[q])); mx=fmax(mx,fabs(hn[q])); h[q]=hn[q]; }
+        top=mx;
+        if(it){ const double e= mx>0. ? ch/mx : 0.; err=fmin(err,ch); if(e<1e-6 || (e<1e-3 && e>0.5*last)) break; last=e; }
+        #pragma omp parallel for schedule(static) if(N>PAR_MIN)
+        for(size_t k=0;k<N;k++){                       /* what the rows still miss */
+            int i,j,l; unidx(d,k,&i,&j,&l);
+            for(int r=0;r<3;r++){
+                double f=b[3*k+r];
+                for(int s=0;s<7;s++){
+                    size_t kb=k; double he,ar; if(s && !nbr(d,i,j,l,s-1,&kb,&he,&ar)) continue;
+                    for(int c=0;c<3;c++) f-=J[63*k+9*s+3*r+c]*cs[3*kb+c]*x[3*kb+c]/rs[3*k+r];
+                }
+                y[3*k+r]=f;
+            }
+        }
+    }
+    K->err=fmax(K->err,err); K->top=fmax(K->top,top); free(b);
+}
+static void avk_apply(Dev *d, AvK *K, const double *g, double *h){
+    if(K->nw){ avk_loop(d,K,g,h); return; }
+    const size_t n=K->n; const int Nx=d->Nx, Ny=d->Ny;
+    avk_dens(d,K,g); avk_swap(d,K);
+    #pragma omp parallel for schedule(static) if(n>PAR_MIN)
+    for(size_t q=0;q<n;q++){
+        const double *w=K->w+6*q; h[q]=0.;
+        if(w[0]==0. && w[1]==0. && w[2]==0. && w[3]==0. && w[4]==0. && w[5]==0.) continue;
+        const int i=(int)(q%(size_t)Nx), j=(int)(q/(size_t)Nx%(size_t)Ny), l=(int)(q/((size_t)Nx*Ny))+K->l0;
+        double Jn[3],Jp[3],S[2]; node_J(d,IDX(i,j,l,Nx,Ny),i,j,l,Jn,Jp,S);
+        h[q]=w[0]*Jn[0]+w[1]*Jn[1]+w[2]*Jn[2]+w[3]*Jp[0]+w[4]*Jp[1]+w[5]*Jp[2];
+    }
+    avk_swap(d,K);
+}
+/* the largest eigenvalue of the m x m matrix H (columns lda apart) and its vector: H^4096 by squaring */
+static double hess_rho(const double *H, int lda, int m, double *vec){
+    double A[AV_KM*AV_KM],T[AV_KM*AV_KM];
+    for(int i=0;i<m;i++) for(int j=0;j<m;j++) A[i*m+j]=H[j*lda+i];
+    for(int t=0;t<12;t++){
+        double s=0.; for(int i=0;i<m*m;i++) s=fmax(s,fabs(A[i]));
+        if(!(s>0.)){ memset(vec,0,(size_t)m*sizeof(double)); return 0.; }
+        for(int i=0;i<m;i++) for(int j=0;j<m;j++){ double a=0.; for(int k=0;k<m;k++) a+=(A[i*m+k]/s)*(A[k*m+j]/s); T[i*m+j]=a; }
+        memcpy(A,T,(size_t)(m*m)*sizeof(double));
+    }
+    double a=0.,b=0.;
+    for(int i=0;i<m;i++) vec[i]=A[i*m];
+    for(int i=0;i<m;i++){ double y=0.; for(int j=0;j<m;j++) y+=H[j*lda+i]*vec[j]; a+=vec[i]*y; b+=vec[i]*vec[i]; }
+    return b>0. ? a/b : 0.;
+}
+/* the Krylov space of K from r (n): with y the solution of (1 - K) y = r to
+   the relative residual tol, else the gain, its last change below tol, and
+   with vec (n) its distribution */
+static double av_krylov(Dev *d, AvK *K, const double *r, double tol, double *y, double *vec){
+    const size_t n=K->n; const int lda=AV_KM+1; double H[AV_KM*(AV_KM+1)]={0.}, c[AV_KM+1], th=0.;
+    double *V=(double*)malloc((size_t)(AV_KM+1)*n*sizeof(double)); if(!V) return -1.;
+    double beta; DSUM(n, beta, s_+=r[k]*r[k]; ); beta=sqrt(beta);
+    if(y) memset(y,0,n*sizeof(double));
+    if(!(beta>0.)){ free(V); return 0.; }
+    for(size_t q=0;q<n;q++) V[q]=r[q]/beta;
+    int m=0;
+    while(m<AV_KM){
+        double *v=V+(size_t)(m+1)*n, *Hj=H+m*lda, a, s0;
+        avk_apply(d,K,V+(size_t)m*n,v);
+        DSUM(n, s0, s_+=v[k]*v[k]; );
+        for(int pass=0;pass<2;pass++) for(int i=0;i<=m;i++){
+            const double *u=V+(size_t)i*n; DSUM(n, a, s_+=u[k]*v[k]; ); Hj[i]+=a;
+            #pragma omp parallel for schedule(static) if(n>PAR_MIN)
+            for(size_t q=0;q<n;q++) v[q]-=a*u[q];
+        }
+        DSUM(n, a, s_+=v[k]*v[k]; ); a=sqrt(a); Hj[++m]=a;
+        int done = !(a>1e-14*sqrt(s0));
+        if(!done){ const double ia=1./a; for(size_t q=0;q<n;q++) v[q]*=ia; }
+        if(y){                                         /* least squares in the space: Givens rotations on 1 - H */
+            double R[AV_KM*(AV_KM+1)], g[AV_KM+1]={0.}; g[0]=beta;
+            for(int j=0;j<m;j++) for(int i=0;i<=m;i++) R[j*lda+i]=(i==j ? 1. : 0.)-(i<=j+1 ? H[j*lda+i] : 0.);
+            for(int j=0;j<m;j++){
+                const double p=R[j*lda+j], e=R[j*lda+j+1], h=hypot(p,e), cs= h>0.?p/h:1., sn= h>0.?e/h:0.;
+                for(int jj=j;jj<m;jj++){ double *C=R+jj*lda, t=cs*C[j]+sn*C[j+1]; C[j+1]=cs*C[j+1]-sn*C[j]; C[j]=t; }
+                const double t=cs*g[j]; g[j+1]=-sn*g[j]; g[j]=t;
+            }
+            for(int j=m-1;j>=0;j--){ double t=g[j]; for(int jj=j+1;jj<m;jj++) t-=R[jj*lda+j]*c[jj]; c[j]= R[j*lda+j]!=0. ? t/R[j*lda+j] : 0.; }
+            th=fabs(g[m])/beta; if(th<=tol) done=1;
+        } else {
+            const double t=hess_rho(H,lda,m,c); if(m>=3 && fabs(t-th)<=tol*fabs(t)) done=1;
+            th=t;
+        }
+        if(done) break;
+    }
+    double *o = y ? y : vec;
+    if(o){ memset(o,0,n*sizeof(double)); for(int i=0;i<m;i++){ const double *u=V+(size_t)i*n; for(size_t q=0;q<n;q++) o[q]+=c[i]*u[q]; } }
+    free(V);
+    return th;
+}
+/* The mobilities of the flow of K->dn, K->dp - saturated by its own
+   quasi-Fermi levels, not by those of the traces that were there before -
+   and the factors with them: the gain is then the potential's alone. */
+static int avk_mob(Dev *d, AvK *K){
+    const size_t N=NN(d); double *qn=(double*)malloc(2*N*sizeof(double)), *qp=qn+N; if(!qn) return 0;
+    #pragma omp parallel for schedule(static) if(N>PAR_MIN)
+    for(size_t k=0;k<N;k++){
+        if(d->kind[k]!=K_SEMI){ qn[k]=qp[k]=d->phi[k]; continue; }
+        const double VT=MK(d,k)->VT;
+        qn[k]=d->phi[k]-VT*(log(fmax(K->dn[k],1e-280))-lncK(d,k));
+        qp[k]=d->phi[k]+VT*(log(fmax(K->dp[k],1e-280))-lnvK(d,k));
+    }
+    const int mo=d->models; d->models&=~16;            /* (the channel's surface mobility needs its real densities) */
+    upd_mob_ref(d,qn,qp); d->models=mo; free(qn); K->mob=1;
+    return cont_fac(d,0) && cont_fac(d,1);
+}
+/* the avalanche gain of the present potential, with the factors of both
+   continuity equations; it leaves the map's directions in K->w and the node
+   that generates most (per volume) in d->ii_site.  -1: no memory.  From a
+   gain of 0.2 on the mobilities and the factors are those of the pairs'
+   own flow (avk_mob) and stay so: upd_mob restores the state's.
+   tol: the directions, the saturation and the non-local fields belong to a
+   flow that they change themselves; the gain is taken again with those of
+   the distribution that it gave until it stands to tol.  (Two places of
+   nearly the same gain - a power MOSFET's cell corner and its body
+   junction - trade the pairs slowly: a fixed ten rounds left the gain 0.8 %
+   high, the breakdown 0.4 % low.) */
+static double av_gain(Dev *d, AvK *K, double tol){
+    const size_t n=K->n, N=NN(d); const int Nx=d->Nx, Ny=d->Ny; const size_t k0=(size_t)K->l0*(size_t)Nx*(size_t)Ny;
+    double *g=(double*)malloc((N+2*n)*sizeof(double)); if(!g) return -1.;
+    double *v=g+N, *e=v+n, lam=0., s=0.;
+    double *const gii=d->gii; const double sg=d->gopt_sum, sb=d->btnl_sum, jfl=II_JFL; const int off=II_OFF;
+    d->ii_site=-1;
+    for(size_t q=0;q<n;q++){                           /* the start: every place whose field ionises */
+        const size_t k=q+k0; v[q]=0.; if(d->kind[k]!=K_SEMI || car_fix(d,k)) continue;
+        const Mat *m=MK(d,k); if(!m->ii_on) continue;
+        int i,j,l; unidx(d,k,&i,&j,&l); double F=0.; for(int a=0;a<3;a++){ const double x=grad_semi(d,i,j,l,a); F+=x*x; }
+        F=sqrt(F); v[q]=volume(d,i,j,l)*(ii_alpha(m,F,0)+ii_alpha(m,F,1)); s+=v[q];
+    }
+    if(s>0.){
+        const int vs=(d->models&4)!=0; int bad=0, r=0, re= vs ? 10 : 4; double last=-1.;
+        for(int o=0;o<12;o++){
+            II_JFL=1e-12;
+            for(;r<re && s>0.;r++){                    /* (the full model: directions, saturation, the non-local fields) */
+                if(r==4 && s<0.2) break;
+                if(vs && r>=4 && r%2==0 && !avk_mob(d,K)){ bad=1; break; }
+                for(size_t q=0;q<n;q++) v[q]/=s;
+                avk_dens(d,K,v); d->gii=g; II_OFF=2; avk_swap(d,K); ii_update(d); avk_swap(d,K); d->gii=gii; II_OFF=off;
+                s=0.; for(size_t q=0;q<n;q++){ v[q]=g[q+k0]; s+=v[q]; }
+            }
+            lam=s;
+            avk_swap(d,K);                             /* the directions and coefficients of that flow */
+            #pragma omp parallel for schedule(static) if(n>PAR_MIN)
+            for(size_t q=0;q<n;q++){
+                const size_t k=q+k0; double *w=K->w+6*q; for(int a=0;a<6;a++) w[a]=0.;
+                if(d->kind[k]!=K_SEMI || car_fix(d,k)) continue;
+                const Mat *m=MK(d,k); if(!m->ii_on) continue;
+                int i,j,l; unidx(d,k,&i,&j,&l); double J[2][3],S[2],E[3],Ea=0.;
+                node_J(d,k,i,j,l,J[0],J[1],S);
+                for(int a=0;a<3;a++){ E[a]=-grad_semi(d,i,j,l,a); Ea+=E[a]*E[a]; }
+                Ea=sqrt(Ea); if(!(Ea>0.)) continue;
+                const double vq=volume(d,i,j,l)/Q; const int nl=ii_nl_on(d) && d->iinl;
+                for(int c=0;c<2;c++){
+                    const double jj=sqrt(J[c][0]*J[c][0]+J[c][1]*J[c][1]+J[c][2]*J[c][2]); double u[3],F=0.;
+                    for(int a=0;a<3;a++){ u[a]= jj>1e-12*S[c] ? J[c][a]/jj : E[a]/Ea; F+=u[a]*E[a]; }
+                    const double al = nl ? ii_alpha(m,d->iinl[(size_t)(2+c)*N+k],c) : ii_alpha(m,fabs(F),c);
+                    for(int a=0;a<3;a++) w[3*c+a]=vq*al*u[a];
+                }
+            }
+            avk_swap(d,K);
+            II_JFL=jfl; d->gopt_sum=sg; d->btnl_sum=sb;
+            if(bad) lam=-1.;
+            if(!(lam>0.)) break;
+            lam=av_krylov(d,K,v,1e-5,NULL,e);
+            if(!(lam>0.2) || fabs(lam-last)<=tol*lam) break;
+            last=lam; re=r+2;                          /* on from its distribution: two more rounds */
+            s=0.; for(size_t q=0;q<n;q++){ v[q]=fabs(e[q]); s+=v[q]; }
+            for(size_t q=0;q<n;q++) v[q]/=s;
+            avk_dens(d,K,v); s=1.;
+        }
+        if(lam>0.){
+            double mx=0.;
+            for(size_t q=0;q<n;q++){
+                if(e[q]==0.) continue;
+                int i,j,l; unidx(d,q+k0,&i,&j,&l); const double a=fabs(e[q])/volume(d,i,j,l); if(a>mx){ mx=a; d->ii_site=(long)(q+k0); }
+            }
+        }
+    }
+    free(g);
+    return lam;
+}
+/* the steady state of the avalanche at this potential (gain < 1): the
+   densities and the generation that belong to each other.  On entry d->gii
+   is the generation of the present densities and g0 the one they were solved
+   with; both on return.  1: they agree to tol (of the total) */
+static int av_series(Dev *d, AvK *K, double *g0, double tol){
+    const size_t n=K->n, N=NN(d), k0=(size_t)K->l0*(size_t)d->Nx*(size_t)d->Ny; int ok=0;
+    double *r=(double*)malloc(2*n*sizeof(double)), *y=r+n, dm; if(!r) return 0;
+    for(int it=0;it<8;it++){
+        double s=0.,e=0.;
+        for(size_t q=0;q<n;q++){ r[q]=d->gii[q+k0]-g0[q+k0]; s+=fabs(d->gii[q+k0]); e+=fabs(r[q]); }
+        if(e<=tol*s){ ok=1; break; }
+        if(it==7 || av_krylov(d,K,r,1e-3,y,NULL)<0.) break;
+        for(size_t k=0;k<N;k++){
+            const size_t q = n<N ? k%n : k; const double g=g0[k]+y[q], gt=d->gii[k];
+            g0[k] = g>0. || gt<0. ? g : 0.;
+        }
+        memcpy(d->gii,g0,N*sizeof(double));
+        if(!cont_put(d,0,&dm) || !cont_put(d,1,&dm)) break;
+        ii_update(d);
+    }
+    free(r);
+    return ok;
+}
+/* a z-invariant device: every layer the middle one's (its continuity
+   equations are solved in that layer alone, cont_fac).  A layer whose
+   potential is a little off - by what the Poisson solver's tolerance leaves
+   - would keep that error: the levels follow the layer's potential, so
+   nothing but the weak coupling between the layers takes it away. */
+static void dg_layers(Dev *d, int psi){
+    const int Nz=d->Nz, lr=Nz/2; const size_t N2=(size_t)d->Nx*d->Ny;
+    if(Nz<2 || !g_nw.ok || g_nw.zinv!=1) return;
+    double *v[3]={d->phi,d->phi_n,d->phi_p};
+    for(int b=0;b<(psi?1:3);b++) for(int l=0;l<Nz;l++) if(l!=lr) memcpy(v[b]+(size_t)l*N2,v[b]+(size_t)lr*N2,N2*sizeof(double));
+}
+/* A region whose level hangs on currents far below any other - the emitter
+   of a transistor left open, its base punched through - settles by a fixed
+   fraction in every round of gum_direct.  Once the changes f of the levels
+   that count (lv: the round's start in the first half, the last round's f in
+   the second; mk: the traces) shrink by one ratio q everywhere, the same as
+   in the round before (q1; two coupled levels circle the solution: no such
+   ratio), the levels go the rest of the way at once, f q/(1-q).  1: they did. */
+static int dg_leap(Dev *d, const unsigned char *mk, double *lv, int have, double *q1){
+    const size_t N=NN(d); double ff=0.,fg=0.,gg=0.,fm=0.; double *v[2]={d->phi_n,d->phi_p};
+    for(int h=0;h<2;h++){
+        double *l=lv+h*N, *g=lv+(2+h)*N, *x=v[h], a=0., b=0., c=0.;
+        DSUM(N, a, if(d->kind[k]==K_SEMI && !((mk[k]>>h)&1)){ const double f=x[k]-l[k]; s_+=f*f; } );
+        DSUM2(N, b, c, if(d->kind[k]==K_SEMI && !((mk[k]>>h)&1)){ s_+=(x[k]-l[k])*g[k]; t_+=g[k]*g[k]; } );
+        ff+=a; fg+=b; gg+=c;
+        for(size_t k=0;k<N;k++) if(d->kind[k]==K_SEMI && !((mk[k]>>h)&1)) fm=fmax(fm,fabs(x[k]-l[k]));
+    }
+    const double q= have && gg>0. ? fg/gg : 0.;
+    const int go= q>0.4 && q<0.99 && fabs(q-*q1)<0.1*q && ff-q*fg<0.02*ff;      /* (|f - q g|^2 = ff - q fg: 14 % off the ratio) */
+    *q1= go ? 0. : q;
+    const double a= go ? fmin(q/(1.-q),0.3/fmax(fm,1e-30)) : 0.;
+    for(int h=0;h<2;h++){
+        double *l=lv+h*N, *g=lv+(2+h)*N, *x=v[h];
+        #pragma omp parallel for schedule(static) if(N>PAR_MIN)
+        for(size_t k=0;k<N;k++){
+            const int on= d->kind[k]==K_SEMI && !((mk[k]>>h)&1);
+            g[k]= on ? x[k]-l[k] : 0.;
+            if(go && on) x[k]+=a*g[k];
+        }
+    }
+    if(go){ rebuild_np(d); if(d->verbose>1) fprintf(stderr,"  direct     levels moved on, %.3g x the last round (ratio %.3f)\n",a,q); }
+    return go;
+}
+/* 2: solved, 1: not converged but the last update is below 50 mV (a start
+   for Newton), 0: neither, -1: the potential is solved, but the avalanche
+   gain exceeds 1 - no steady state at this voltage however small the
+   leakage (av_gain; d->ii_over 1) - or it runs away with a gain below 1
+   (ii_over 2): the holes that the avalanche leaves in a floating body or
+   buffer lower the source's barrier, which feeds the avalanche, and every
+   round multiplies the generation again while the potential moves on by the
+   same amount.  The low-current branch ends there, as an open-base
+   transistor's does at BV_CEO. */
+static int gum_direct(Dev *d, const double *Va, double gtol, int *its, double *res){
+    const size_t N=NN(d); const int nc=d->n_cons;
+    if(d->unstr || d->tr_on) return 0;
+    const int iion=(d->models&(256|1024|8192))!=0, av=(d->models&256)!=0;
+    double *w=(double*)malloc((iion?4:3)*N*sizeof(double)), *lv=NULL; if(!w) return 0;
+    int jump=0, nf=0; double q1=0.;                    /* (dg_leap: the round before was one; rounds in lv; their ratio) */
+    unsigned char *mk=(unsigned char*)malloc(N); if(!mk){ free(w); return 0; }
+    double *x0=w, *n0=w+N, *p0=w+2*N, *g0=w+3*N;
+    const double nt0=newton_tol(d,Va), itol=d->tol_c>0. ? d->tol_c : 1e-6, tol_ii=fmax(itol,1e-4);
+    double I[NC_MAX],S[NC_MAX],Iold[NC_MAX],Sn[NC_MAX], VT=d->n_mats>0 ? d->mats[0].VT : 0.025852;
+    double r=1e300, best=1e300, r1=1e300, dps1=0., Gs1=0., dGs=0.; int ret=0, bad=0, run=0, it;
+    const double jfl=II_JFL; AvK K; memset(&K,0,sizeof(K));
+    d->ii_gain=-1.; d->ii_over=0;
+    dg_layers(d,0); apply_bc(d,Va); rebuild_np(d);
+    /* (the currents of a predicted state are not those of any solution, and their avalanche would fill the
+       depletion layers with pairs that take many rounds to leave: first the potential without it) */
+    II_JFL=1e-12; II_OFF=1;
+    ii_update(d);
+    for(it=1;it<=40;it++){
+        if(g_stop) break;
+        memcpy(x0,d->phi,N*sizeof(double)); memcpy(n0,d->n,N*sizeof(double)); memcpy(p0,d->p,N*sizeof(double));
+        #pragma omp parallel for schedule(static) if(N>PAR_MIN)
+        for(size_t k=0;k<N;k++){
+            mk[k]=0;
+            if(d->kind[k]!=K_SEMI || car_fix(d,k)) continue;
+            const double n=d->n[k], p=d->p[k], T=fmax(DG_REL*(n+p+fabs(d->Nd[k]-d->Na[k])),DG_ABS);
+            int m=(n<T ? 1 : 0)|(p<T ? 2 : 0);
+            if(m && d->tr_rp && d->tr_rp[k]<d->tr_rp[k+1]){   /* (a trap may still count such a density) */
+                double a,b,c1,c2; trap_rho_np(d,k,n,p,&a,&c1,&c2); trap_rho_np(d,k,m&1?0.:n,m&2?0.:p,&b,&c1,&c2);
+                if(fabs(a-b)>T) m=0;
+            }
+            if((m&1) && d->phi_n[k]<d->vhi) d->phi_n[k]=d->vhi;
+            if((m&2) && d->phi_p[k]>d->vlo) d->phi_p[k]=d->vlo;
+            mk[k]=(unsigned char)m;
+        }
+        if(r<0.3 && !lv) lv=(double*)calloc(4*N,sizeof(double));
+        if(lv){ memcpy(lv,d->phi_n,N*sizeof(double)); memcpy(lv+N,d->phi_p,N*sizeof(double)); }
+        if(!poisson_newton(d,Va,fmax(nt0,0.1*gtol),100)) break;
+        dg_layers(d,1);
+        double dpsi=0.,dn=0.,dp=0.;
+        #pragma omp parallel for reduction(max:dpsi) schedule(static) if(N>PAR_MIN)
+        for(size_t k=0;k<N;k++){
+            const double a=fabs(d->phi[k]-x0[k]); if(a>dpsi) dpsi=a;
+            if(!mk[k]) continue;
+            const double VTk=MK(d,k)->VT;
+            if(mk[k]&1) d->phi_n[k]=d->phi[k]-VTk*(log(fmax(n0[k],1e-250))-lncK(d,k));
+            if(mk[k]&2) d->phi_p[k]=d->phi[k]+VTk*(log(fmax(p0[k],1e-250))-lnvK(d,k));
+        }
+        rebuild_np(d); upd_mob(d); tun_update(d,Va); te_update(d,Va);
+        if(!cont_fac(d,0) || !cont_put(d,0,&dn) || !cont_fac(d,1) || !cont_put(d,1,&dp)) break;
+        r=fmax(dpsi,fmax(dn,dp));
+        int iiok=1;
+        if(iion){                                      /* the generation of these carriers, for the next round */
+            memcpy(g0,d->gii,N*sizeof(double));
+            if(r<1e-3) II_OFF=0;
+            ii_update(d);
+            if(av && !II_OFF){
+                if(d->ii_gain<0. || dpsi>1e-6){
+                    if(!K.w && !avk_new(d,&K)) break;
+                    d->ii_gain=av_gain(d,&K,r<1e-3 ? 1e-4 : 1e-2); if(d->ii_gain<0.) break;
+                    if(d->verbose>1) fprintf(stderr,"  direct %3d avalanche gain %.6f\n",it,d->ii_gain);
+                    if(K.mob){                         /* (the pairs' own mobilities: back to the state's) */
+                        K.mob=0; upd_mob(d);
+                        if(!cont_fac(d,0) || !cont_fac(d,1)) break;
+                    }
+                }
+                if(d->ii_gain<1.) iiok=av_series(d,&K,g0,0.1*tol_ii);
+                else if(r<1e-4){ d->ii_over=1; ret=-1; break; }
+                else { II_OFF=1; ii_update(d); iiok=0; }
+            }
+            double Gs=0.; DSUM(N, Gs, s_+=d->gii[k]; ); Gs+=d->btnl_sum-d->gopt_sum;
+            if(II_OFF || fabs(Gs-Gs1)>tol_ii*fabs(Gs)) iiok=0;
+            if(d->verbose>1) fprintf(stderr,"  direct %3d generation %.6e /s\n",it,Gs);
+            if(av && !II_OFF && Gs1>0. && Gs>1.3*Gs1 && dpsi>1e-3 && dpsi>0.3*dps1){ if(++run>=4){ d->ii_over=2; ret=-1; break; } } else run=0;
+            dGs=fabs(Gs-Gs1); Gs1=Gs; dps1=dpsi;
+        }
+        terminal_currents(d,I,S); net_S(d,S,Sn);
+        if(!iiok && !II_OFF && Gs1>=0.){               /* (what the terminal currents cannot resolve need not settle) */
+            double Sm=0.; for(int c=0;c<nc;c++) if(Sn[c]>Sm) Sm=Sn[c];
+            if(Q*dGs<=3e-14*Sm*(av && d->ii_gain>0. && d->ii_gain<1. ? 1.-d->ii_gain : 1.)) iiok=1;   /* (dGs / (1 - gain): what is still to come) */
+        }
+        int icv = it>1;
+        if(icv) for(int c=0;c<nc;c++) if(fabs(I[c]-Iold[c])>fmax(itol*fabs(I[c]),fmax(3e-14,4.*r/VT)*Sn[c])) icv=0;
+        memcpy(Iold,I,sizeof(double)*nc);
+        if(d->verbose>1) fprintf(stderr,"  direct %3d dpsi=%.3e dqn=%.3e dqp=%.3e I0=%.6e\n",it,dpsi,dn,dp,nc?I[0]:0.);
+        if(!(r<1e300)) break;
+        g_prog[1]=it; g_prog[2]=r;
+        if(r<gtol && icv && iiok){ ret=2; break; }
+        /* (a depletion edge on its way moves a little more or less in every round: progress as long as it slows) */
+        if(jump) jump=0;
+        else if(r<0.7*best) bad=0; else if(!(r<(r>0.05 ? 0.95 : 0.7)*r1) && !run && ++bad>=(r<gtol ? 6 : 3) && !(q1>0.4 && r<0.99*r1)) break;
+        if(r<best) best=r;
+        r1=r;
+        if(lv && r<0.3 && r>gtol){ nf++; if(dg_leap(d,mk,lv,nf>1,&q1)){ jump=1; nf=0; bad=0; } } else { nf=0; q1=0.; }
+    }
+    II_JFL=jfl; II_OFF=0;
+    if(it>40) it--;
+    if(ret==0 && r<0.05) ret=1;
+    d->gummel_its+=it; *its=it; *res=r;
+    avk_free(&K); cont_done(); free(w); free(mk); free(lv);
+    return ret;
+}
+/* a step by the decoupled loop with direct solves - Newton from its end where it only came close;
+   0, -1 (beyond the avalanche breakdown): the state is back at the step's start */
+static int dg_step(Dev *d, const double *Va, double gtol, int last, int *its, double *res){
+    double *k0=(double*)malloc(3*NN(d)*sizeof(double)); if(!k0) return 0;
+    nw_keep(d,k0);
+    int itg=0; double rg=0.;
+    int g=gum_direct(d,Va,gtol,&itg,&rg), ok= g==2 && state_finite(d);
+    if(ok) d->dc_used=2;
+    else if(g==1 && nw_dc_on(d)){
+        int itn=0;
+        DG_NW=1; ok=dc_newton(d,Va,last,&itn,&rg) && state_finite(d); DG_NW=0;
+        if(ok){ d->dc_used=1; itg=itn; }
+    }
+    if(ok){ *its=itg; *res=rg; d->ii_err=0.; d->nw_fails=0; }
+    else nw_back(d,k0);
+    if(d->verbose) fprintf(stderr,"semisim: direct continuity solves: %s (%d rounds, %.2e V)\n",
+                           ok ? (d->dc_used==2 ? "solved" : "a start for Newton, solved") :
+                           g<0 ? (d->ii_over==2 ? "the current runs away" : "beyond the avalanche breakdown") : "not this step",itg,rg);
+    free(k0);
+    return ok ? 1 : g<0 ? -1 : 0;
+}
+/* A time level of a wide-gap device: the densities of the carriers too thin
+   to matter, from their own continuity equations (direct, with the level's
+   storage) at the predicted potential.  Predicted themselves - by
+   extrapolated quasi-Fermi levels - they come out wrong by any number of
+   decades (1e-20 per m^3 one step, 1e-30 or 1e65 the next), and Newton,
+   which must correct them, turns that into updates of the potential by
+   volts; the steps then shrank without end in a SiC MOSFET that blocks
+   800 V, before its gate had moved.  Carriers that count, before the step
+   and in its prediction, keep the prediction.  The avalanche pairs are the
+   held level's, made anew: a solve that failed leaves its own behind. */
+static void tr_thin(Dev *d, const double *Va){
+    const size_t N=NN(d); double dn=0.,dp=0.;
+    if(d->models&256){
+        double *o[5]={d->phi,d->phi_n,d->phi_p,d->n,d->p}, **x=d->tr_x[0];
+        d->phi=x[0]; d->phi_n=x[1]; d->phi_p=x[2]; d->n=x[3]; d->p=x[4];
+        upd_mob(d); ii_update(d);
+        d->phi=o[0]; d->phi_n=o[1]; d->phi_p=o[2]; d->n=o[3]; d->p=o[4];
+    }
+    double *w=(double*)malloc(4*N*sizeof(double)); if(!w) return;
+    unsigned char *mk=(unsigned char*)calloc(N,1); if(!mk){ free(w); return; }
+    double *v[4]={d->n,d->p,d->phi_n,d->phi_p};
+    for(int a=0;a<4;a++) memcpy(w+a*N,v[a],N*sizeof(double));
+    #pragma omp parallel for schedule(static) if(N>PAR_MIN)
+    for(size_t k=0;k<N;k++){
+        if(d->kind[k]!=K_SEMI || car_fix(d,k)) continue;
+        const double n0=d->tr_x[0][3][k], p0=d->tr_x[0][4][k], VT=MK(d,k)->VT;
+        const double T=fmax(DG_REL*(n0+p0+fabs(d->Nd[k]-d->Na[k])),DG_ABS);
+        if(!(n0>=T && d->n[k]>=T)){ mk[k]|=1; d->n[k]=fmax(n0,1e-250); d->phi_n[k]=d->phi[k]-VT*(log(d->n[k])-lncK(d,k)); }
+        if(!(p0>=T && d->p[k]>=T)){ mk[k]|=2; d->p[k]=fmax(p0,1e-250); d->phi_p[k]=d->phi[k]+VT*(log(d->p[k])-lnvK(d,k)); }
+    }
+    upd_mob(d); tun_update(d,Va); te_update(d,Va);
+    const int ok = cont_fac(d,0) && cont_put(d,0,&dn) && cont_fac(d,1) && cont_put(d,1,&dp);
+    #pragma omp parallel for schedule(static) if(N>PAR_MIN)
+    for(size_t k=0;k<N;k++) for(int h=0;h<2;h++)
+        if(!ok || !((mk[k]>>h)&1)){ v[h][k]=w[h*N+k]; v[2+h][k]=w[(2+h)*N+k]; }
+    free(w); free(mk); cont_done();
+}
+/* the device blocks: no terminal carries more than 1 mA/cm^2 of its footprint (0.1 A/cm^2 on the way to breakdown,
+   api3_nw_iij 2: a multiplied leakage that the potential does not feel yet) */
+static int blocks(Dev *d){
+    if(d->unstr) return 0;                              /* (the direct solves need the rectangular mesh) */
+    double I[NC_MAX],S[NC_MAX]; const double J=(NW_IIJ==2 ? 1e3 : 10.)*(d->xs[d->Nx-1]-d->xs[0])*(d->zs[d->Nz-1]-d->zs[0]);
+    terminal_currents(d,I,S);
+    for(int c=0;c<d->n_cons;c++) if(!(fabs(I[c])<J)) return 0;
+    return 1;
+}
 static int dc_step(Dev *d, const double *Va, int maxg, double gtol, int last, int retry, int *its, double *res){
     int tried=0, failed=0;
+    /* the direct loop: 2 before Newton; 1 after it has failed - a wide-gap device, or one that blocks where the Gummel loop
+       would be next (with a generation model: on the way to breakdown, api3_nw_iij 2); 3 after the Gummel loop has failed too */
+    const int dg = NW_DC!=0 || d->unstr || d->tr_on || !DG_MODE ? 0 : DG_MODE==2 || d->dg_on || d->blk ? 2 :
+                   d->wide ? 1 : retry && (!(d->models&(256|1024|8192)) || NW_IIJ==2) && blocks(d) ? 1 : 3;
     d->dc_used=2; d->dc_nwits=0;
+    if(dg==2){
+        const int g=dg_step(d,Va,gtol,last,its,res);
+        /* (a device that conducts and needed Newton to finish: Newton alone next time) */
+        if(g>0){ d->dg_on = d->wide ? *its<=DG_FAST && (d->dc_used==2 || blocks(d)) : blocks(d); return 1; }
+        if(g<0 && d->dark && (d->dg_on || d->blk)){ *its=0; *res=1.; d->dc_used=0; return 0; }   /* (a blocking device: no other solver finds a state there) */
+        d->dg_miss=1;
+    }
     if(nw_dc_on(d) && NW_DC==0 && d->nw_skip>0){       /* a stretch where Newton keeps failing */
         d->nw_skip--; tried=1;
     } else if(nw_dc_on(d)){
@@ -8462,18 +9402,44 @@ static int dc_step(Dev *d, const double *Va, int maxg, double gtol, int last, in
             }
             free(keep);
         }
-        if(nok){ d->dc_used=1; d->nw_fails=0; *its=itn; *res=rn; d->ii_err=0.; return 1; }
+        if(nok){ d->dc_used=1; d->nw_fails=0; d->dg_on=0; *its=itn; *res=rn; d->ii_err=0.; return 1; }
         if(d->verbose) fprintf(stderr,"semisim: Newton step failed (%d its)%s\n",itn,retry&&NW_DC==0?" - the Gummel loop":"");
         nw_back(d,g_nw.bk);
-        if(!retry || NW_DC==1){ *its=itn; *res=rn; d->dc_used=0; return 0; }
+        if(dg==1){
+            const int g=dg_step(d,Va,gtol,last,its,res);
+            if(g>0){ d->dg_on = d->wide ? *its<=DG_FAST : blocks(d); return 1; }
+            if(g<0 && d->ii_over==1 && (d->blk || NW_IIJ==2)){ *its=0; *res=1.; d->dc_used=0; return 0; }
+        }
+        if(!retry || NW_DC==1 || (d->dg_on && d->dg_try<2)){ *its=itn; *res=rn; d->dc_used=0; return 0; }
         failed=1;
     }
     d->dc_used = tried ? 4 : 2;
+    double *k0 = dg==3 ? (double*)malloc(3*NN(d)*sizeof(double)) : NULL;
+    if(k0) nw_keep(d,k0);
     int ok=gummel(d,Va,maxg,gtol,last,its,res);
     if(ok && !state_finite(d)){ ok=0; if(d->verbose) fprintf(stderr,"semisim: the Gummel loop: NaN in the state\n"); }
+    if(!ok && k0 && !g_stop){                          /* (a floating region between two blocking junctions: an IGBT or a thyristor that blocks) */
+        nw_back(d,k0);
+        if((d->wide || blocks(d)) && dg_step(d,Va,gtol,last,its,res)>0){ free(k0); d->dg_on=blocks(d); return 1; }
+        d->dc_used = tried ? 4 : 2;
+    }
+    free(k0);
     /* Newton failed where the Gummel loop did not, twice in a row: leave
        the next steps to the Gummel loop (then try Newton again) */
     if(ok && failed && ++d->nw_fails>=2){ d->nw_skip=6; d->nw_fails=0; }
+    if(ok) d->dg_on=0;
+    /* 0.4, on the way to breakdown (api3_nw_iij 2): the Gummel loop settles the avalanche's multiplication by the
+       fraction 1 - gain in a round and ends on a small change - a leakage near the currents' resolution is left at a
+       part of its value, a current past the knee up to 1 % off.  The potential is right, and at a given potential the
+       pairs' equations are nearly linear: Newton with their derivatives, on from there, takes them the rest of the way
+       (where it does not, the loop's state stands). */
+    if(ok && last && tried && (d->models&256) && NW_IIJ==2){
+        const int mx=NW_DC_MAXIT; int itn=0; double rn=0.;
+        nw_keep(d,g_nw.bk); NW_DC_MAXIT=12;
+        if(dc_newton(d,Va,1,&itn,&rn) && state_finite(d)){ d->dc_used=1; *its=itn; *res=rn; d->ii_err=0.; }
+        else { nw_back(d,g_nw.bk); upd_mob(d); ii_update(d); }
+        NW_DC_MAXIT=mx;
+    }
     return ok;
 }
 /* the solver of DC solves: 0 auto, 1 Newton, 2 Gummel; transients: Newton
@@ -8481,7 +9447,7 @@ static int dc_step(Dev *d, const double *Va, int maxg, double gtol, int last, in
 void api3_set_method(int m){
     NW_DC = m<0||m>2 ? 0 : m;
     TR_METHOD = NW_DC==2 ? 1 : 0;
-    g_nw.ok=0; gdev.nw_fails=gdev.nw_skip=0;
+    g_nw.ok=0; gdev.nw_fails=gdev.nw_skip=gdev.dg_on=0;
 }
 int api3_get_method(void){ return NW_DC; }
 /* tuning knobs of the coupled Newton (tests, experiments): 0 velocity-
@@ -8489,8 +9455,9 @@ int api3_get_method(void){ return NW_DC; }
    sub-step tolerance (V), 3 the sparse path's flop limit, 4 its memory
    limit (bytes), 5 sparse paths on/off, 6 the one-layer reduction of
    z-invariant devices on/off, 7 the factor-reuse contraction (0: always
-   refactorise), 8 the nested dissection's leaf size (nodes).  Returns the
-   old value. */
+   refactorise), 8 the nested dissection's leaf size (nodes), 9 the decoupled
+   loop with direct continuity solves (gum_direct: 0 never, 1 where Newton
+   fails, 2 first).  Returns the old value. */
 double api3_nw_set(int what, double v){
     double o=0.;
     switch(what){
@@ -8502,13 +9469,125 @@ double api3_nw_set(int what, double v){
     case 5: o=NW_SPARSE; NW_SPARSE = v!=0.; g_nw.ok=0; break;
     case 6: o=NW_ZRED; NW_ZRED = v!=0.; g_nw.ok=0; break;
     case 7: o=NW_CHORD; NW_CHORD=v; break;
-    case 8: o=SP_LEAF; SP_LEAF = v<4. ? 4 : (int)v; g_nw.ok=0; g_sp.ok=0; g_sp2.ok=0; break;
+    case 8: o=SP_LEAF; SP_LEAF = v<4. ? 4 : (int)v; g_nw.ok=0; g_sp.ok=0; g_sp2.ok=0; g_cd[0].S.ok=g_cd[1].S.ok=0; break;
+    case 9: o=DG_MODE; DG_MODE = v<0. ? 0 : v>2. ? 2 : (int)v; gdev.dg_on=0; break;
     }
     return o;
 }
 /* what solved the last DC step: 1 Newton, 2 the Gummel loop, 4 the Gummel
    loop after a failed Newton */
 int api3_get_dc_used(void){ return gdev.dc_used; }
+/* the avalanche gain of the present state (d->ii_gain: 1 = breakdown) where
+   the loop with direct continuity solves found it, else -1 (then
+   api3_calc_ii_gain) */
+double api3_get_ii_gain(void){ return gdev.have_solution ? gdev.ii_gain : -1.; }
+/* the avalanche gain of the present state, whichever solver found it - also
+   with the avalanche model off (then at the potential without the pairs it
+   would generate); -1: no solution, a triangular mesh, or too large a mesh
+   for the direct solves */
+static double state_gain(Dev *d){
+    AvK K; double g=-1.; memset(&K,0,sizeof(K));
+    if(d->unstr || d->tr_on) return -1.;
+    if(cont_fac(d,0) && cont_fac(d,1) && avk_new(d,&K)) g=av_gain(d,&K,1e-4);
+    avk_free(&K); cont_done(); upd_mob(d);
+    return g;
+}
+/* 0.4: the avalanche of a time level's potential as an instability.  Past the breakdown a trace of carriers
+   multiplies at a rate s, the loss rate that brings the gain back to 1, and takes tens of e-folds from the
+   leakage to a current that the terminals see.  The state without that current solves an implicit step's
+   equations too: a step longer than 1/s skips the growth, and the error estimates, blind to a trace, let the
+   voltage rise far past the breakdown (a PN diode of 21 V reached 190 V at 20 V/ns).  Returns s where it
+   exceeds a tenth of 1/h, else 0: also where the avalanche already carries a tenth of Isc (A, the largest
+   current of the run; the estimates see it then), and within 5 % of a gain of 1 (the gain of a steady
+   avalanche is 1 up to the mobilities).  st[0..1], kept by the caller, 0 at the start: the last gain and
+   its peak field, which spare most of the work far below the breakdown (carried on by the field's eighth power,
+   and only while the field has not grown by 15 % since: from a low field the gain grows much faster). */
+double api3_tr_growth(double h, double Isc, double *st){
+    Dev *d=&gdev;
+    if(!(d->models&256) || !d->tr_on || d->unstr || !(h>0.)) return 0.;
+    const size_t N=NN(d); double I=0., E=0.;
+    DSUM(N, I, if(d->kind[k]==K_SEMI && d->gii[k]>0.) s_+=d->gii[k]; );
+    if(Q*I>0.1*Isc) return 0.;
+    #pragma omp parallel for reduction(max:E) schedule(static) if(N>PAR_MIN)
+    for(size_t k=0;k<N;k++) if(d->kind[k]==K_SEMI && MK(d,k)->ii_on){
+        int i,j,l; unidx(d,k,&i,&j,&l); double f=0.; for(int a=0;a<3;a++){ const double x=grad_semi(d,i,j,l,a); f+=x*x; }
+        if(f>E) E=f;
+    }
+    E=sqrt(E);
+    if(st[1]>0. && E<1.15*st[1] && st[0]*pow(E/st[1],8.)<0.7) return 0.;
+    AvK K; memset(&K,0,sizeof(K)); double r=0.1/h, g=-1., g0=0., r0=0.;
+    for(int it=0;it<12;it++){
+        AV_LOSS=r;
+        if(cont_fac(d,0) && cont_fac(d,1) && avk_new(d,&K)) g=av_gain(d,&K,1e-2);
+        AV_LOSS=-1.; avk_free(&K); upd_mob(d);
+        if(!it){ st[0]=fmax(g,1e-30); st[1]=E; }
+        if(g<1.05) break;
+        g0=g; r0=r; r*=4.; g=-1.;
+    }
+    cont_done();
+    if(!(r0>0.)) return 0.;
+    return g>0. && g<g0 ? r0*exp(log(4.)*fmin(1.,log(g0)/log(g0/g))) : r0;     /* (ln g is close to straight in ln r) */
+}
+/* the gain with the potential free to answer (avk_loop): the avalanche's own and the transistors' feedback
+   together, at the currents of the present state; -1: not known (no coupled system for this mesh) */
+static double state_loop(Dev *d){
+    if(d->unstr || d->tr_on || !nw_dc_on(d)) return -1.;
+    AvK K; double g=-1., Va[NC_MAX], G=0.; memset(&K,0,sizeof(K)); const size_t N=NN(d);
+    double *b0=(double*)malloc(3*N*sizeof(double)); if(!b0) return -1.;
+    nw_keep(d,b0);
+    for(int c=0;c<d->n_cons;c++) Va[c]=d->cons[c].Vprev;
+    if(cont_fac(d,0) && cont_fac(d,1) && avk_new(d,&K)) g=av_gain(d,&K,1e-4);
+    if(g>0.){
+        g_nw.dc=1; g_nw.dmu_on=0; DG_NW=1;
+        nw_qf(d); nw_mob(d); tun_update(d,Va); te_update(d,Va);
+        for(int h=0;h<2;h++){
+            tun_scatter(d,h); te_scatter(d,h);
+            memcpy(g_nw.tk[h],d->tk,N*sizeof(double)); memcpy(g_nw.tg[h],d->tg,N*sizeof(double));
+        }
+        nw_assemble(d,Va,0u,&G); nw_scales(d);
+        double *v=nw_factor(d,0) ? (double*)malloc(2*K.n*sizeof(double)) : NULL;
+        if(v){
+            for(size_t q=0;q<K.n;q++){ v[q]=0.; for(int a=0;a<6;a++) v[q]+=fabs(K.w[6*q+a]); }
+            K.nw=1; g=av_krylov(d,&K,v,1e-4,NULL,v+K.n);
+            if(d->verbose) fprintf(stderr,"semisim: loop gain %.6g (its solves to %.1e)\n",g,K.err/K.top);
+            if(!(K.err<0.02*K.top)) g=-1.;
+        } else g=-1.;
+        free(v); DG_NW=0; g_nw.dc=0;
+    }
+    avk_free(&K); cont_done(); nw_back(d,b0); free(b0); upd_mob(d);
+    return g;
+}
+double api3_calc_ii_loop(void){
+    Dev *d=&gdev;
+    if(!d->have_solution) return -1.;
+    mob0_init(d); upd_mob(d);
+    const double g=state_loop(d);
+    mob_display(d);
+    if(ii_nl_on(d)) ii_update(d);
+    return g;
+}
+double api3_calc_ii_gain(void){
+    Dev *d=&gdev;
+    if(!d->have_solution) return -1.;
+    mob0_init(d); upd_mob(d);                          /* (after a solve d->mu_n, mu_p hold the display's mobilities) */
+    const double g=state_gain(d);
+    mob_display(d);
+    if(ii_nl_on(d)) ii_update(d);                      /* (its relaxed fields are the display's) */
+    return g;
+}
+/* the end of the last solve: 0 at its voltages or where it stalled, 1 at the
+   avalanche breakdown (gain = 1), whose contact voltages go to V, 2 below a
+   runaway of the current (the voltages reached) */
+int api3_get_ii_bv(double *V){
+    const Dev *d=&gdev; if(d->ii_bv && V) for(int c=0;c<d->n_cons;c++) V[c]=d->ii_Vb[c];
+    return d->ii_bv;
+}
+/* where the avalanche of the last known gain generates most (m); 0: not known */
+int api3_get_ii_site(double *xyz){
+    const Dev *d=&gdev; if(!d->allocated || d->unstr || d->ii_site<0 || (size_t)d->ii_site>=NN(d)) return 0;
+    int i,j,l; unidx(d,(size_t)d->ii_site,&i,&j,&l); xyz[0]=d->xs[i]; xyz[1]=d->ys[j]; xyz[2]=d->zs[l];
+    return 1;
+}
 /* the coupled Newton's linear solver for this device: out[0] path (1 banded,
    2 sparse, 3 one z-layer, 0 none), [1] z-invariant (1/0/-1), [2] predicted
    flops and [3] factor bytes of the sparse path in use, [4] perturbed pivots
@@ -8698,7 +9777,7 @@ int api3_dc_circuit(int drv, double G, double S, double *out){
     } else {
         for(int c=0;c<nc;c++){ d->cons[c].Vprev=d->cons[c].V; Va[c]=d->cons[c].V; }
         set_vrange(d,Va);
-        d->e_n=0;                                   /* (no sweep predictor across this solve) */
+        d->e_n=0; d->dg_on=0; d->ii_gain=-1.; d->ii_err=0.;  /* (no sweep predictor across this solve; Newton's own state) */
     }
     ii_update(d);
     report_currents(d,ok);
@@ -9490,6 +10569,7 @@ int api3_tr_begin(void){
     d->tr_Sfl=1e-6*nm+1e6;
     for(int c=0;c<d->n_cons;c++) d->cons[c].V=d->cons[c].Vprev;   /* the voltages of the present state */
     d->tr_Vo[0]=d->tr_Vo[1]=d->tr_Vo[2]=d->tr_Vo_new=0.;           /* a load capacitor starts discharged */
+    d->tr_iij=d->tr_rob=0;
     /* trap dynamics: the occupancy history, from the steady state of the start */
     for(int a=0;a<4;a++){ free(d->trf[a]); d->trf[a]=NULL; } d->trf_n=0;
     if(d->tr_rp && d->tr_rp[N]>0){
@@ -9520,6 +10600,7 @@ void api3_tr_restart(void){ Dev *d=&gdev; if(d->tr_nh>1) d->tr_nh=1; }
    - api3_get_contact_I - are then the total terminal currents), 0 when not,
    -1 when a circuit is asked for on the Gummel path (solve it outside).  The
    level is kept only by api3_tr_accept. */
+#define TR_IIJ_ITS 8                /* (tr_solve: a level with more iterations asks for the avalanche's derivatives) */
 /* the ports of a circuit with several (api3_tr_ports; tr_solve mode 4) */
 static struct { int np; unsigned pm[NPM]; double G[NPM*NPM], S[NPM]; } g_tp;
 static int tr_solve(double dt, int order, int guess, double vscale, unsigned drv, int mode,
@@ -9589,9 +10670,33 @@ static int tr_solve(double dt, int order, int guess, double vscale, unsigned drv
     set_vrange(d,Va); clamp_qf(d); apply_bc(d,Va); rebuild_np(d);
     int maxg = d->max_gummel>0 ? d->max_gummel : 100, its=0, tot=0, ok=0; double gtol=gummel_tol(d), res=0.;
     if(newton){
-        if(mode==4) ok=nw_solve_p(d,Va,g_tp.np,g_tp.pm,g_tp.G,g_tp.S,40,gtol,&its,&res);
-        else ok=nw_solve(d,Va,drv,circ,Gc,Sc,40,gtol,&its,&res);
-        tot=its;
+        /* 0.4: a level that fails is tried again from its start before the step is given up.  First with the trace
+           carriers' own start and pivots (tr_thin; a wide-gap device: always) - minority carriers swept out of an n+
+           region extrapolate to 1e-10 per m^3 and make the matrix singular.  Then with the avalanche the other way:
+           its generation lags the iteration, as in a sweep, until a level fails or takes more than TR_IIJ_ITS
+           iterations - a device that clamps its circuit in breakdown, where a lagged source converges as slowly as
+           its gain is near 1 - and enters by its exact derivatives from then on.  What helped stays on. */
+        const int wide = d->wide && DG_MODE, av = (d->models&256) && NW_IIJ==1, iij0=d->tr_iij;
+        int rob = wide || (d->tr_rob && DG_MODE);
+        double *k0=(double*)malloc(3*N*sizeof(double)), Va0[NC_MAX];
+        if(k0) nw_keep(d,k0);
+        memcpy(Va0,Va,sizeof(Va0));
+        for(;;){
+            g_iij_tr = av && d->tr_iij;
+            if(rob){ DG_NW=1; if(guess==0){ tr_thin(d,Va); if(!g_iij_tr) DG_NW=2; } II_JFL=1e-12; }
+            if(mode==4) ok=nw_solve_p(d,Va,g_tp.np,g_tp.pm,g_tp.G,g_tp.S,40,gtol,&its,&res);
+            else ok=nw_solve(d,Va,drv,circ,Gc,Sc,40,gtol,&its,&res);
+            DG_NW=0; II_JFL=0.; g_iij_tr=0; tot+=its;
+            if(ok){ if(av && its>TR_IIJ_ITS) d->tr_iij=1; if(rob) d->tr_rob=1; break; }
+            if(g_stop || !k0) break;
+            if(!rob && DG_MODE) rob=1;
+            else if(av && d->tr_iij==iij0) d->tr_iij=!iij0;
+            else { d->tr_iij=iij0; break; }
+            memcpy(Va,Va0,sizeof(Va0));
+            for(int c=0;c<nc;c++) d->cons[c].V=Va[c];
+            set_vrange(d,Va); nw_back(d,k0); apply_bc(d,Va); rebuild_np(d);
+        }
+        free(k0);
     } else {
         ok=gummel(d,Va,maxg,gtol,1,&its,&res); tot=its;
         if(!ok && !g_stop){
@@ -9703,6 +10808,25 @@ int api3_tr_accept(double t){
     if(d->models&2048) trap_push(d,0);         /* (the traps' occupancy of the accepted level) */
     tr_push(d,t); return d->tr_nh;
 }
+/* How many densities the second-order formula would ask to be negative after a
+   step dt (its history c_h of tr_hist below zero, in a carrier that counts):
+   a depletion edge that sweeps a node empty faster than the steps follow.
+   Backward Euler, whose history is the density itself, has none - the step
+   loops fall back to it after such a step has failed (0.4). */
+int api3_tr_neg(double dt){
+    Dev *d=&gdev;
+    if(!d->allocated || d->tr_nh<3 || !(dt>0.) || !(d->tr_h[0]>0.)) return 0;
+    const double w=dt/d->tr_h[0], a1=-(1.+w), a2=w*w/(1.+w); int n=0;
+    for(size_t k=0;k<NN(d);k++){
+        if(d->kind[k]!=K_SEMI || d->con_mask[k]) continue;
+        const double S=d->tr_x[0][3][k]+d->tr_x[0][4][k]+fabs(d->Nd[k]-d->Na[k])+d->tr_Sfl;
+        for(int q=3;q<5;q++){
+            const double c0=d->tr_x[0][q][k], c1=d->tr_x[1][q][k];
+            if(a1*c0+a2*c1>0. && fmax(c0,c1)>TR_TRACE*S) n++;
+        }
+    }
+    return n;
+}
 /* trap dynamics: the occupancy of trap entry q at the newest level (-1: none) */
 double api3_tr_trap_f(int q){
     Dev *d=&gdev; if(!d->trf[0] || q<0 || q>=d->trf_n) return -1.;
@@ -9730,7 +10854,7 @@ int api3_tr_restore(void){
 void api3_tr_end(void){
     Dev *d=&gdev;
     int was=d->tr_on;
-    d->tr_on=0; d->tr_nh=0; d->e_n=0; d->tr_Cl=d->tr_Rl=0.;
+    d->tr_on=0; d->tr_nh=0; d->e_n=0; d->ii_gain=-1.; d->tr_Cl=d->tr_Rl=0.;
     if(d->allocated && d->have_solution){
         double Va[NC_MAX]; for(int c=0;c<d->n_cons;c++) Va[c]=d->cons[c].Vprev;
         set_vrange(d,Va);
@@ -10463,6 +11587,7 @@ int api3_heat_T(double *T, double *H){
      api3_th_set(T): a map into the models directly (a steady electro-
        thermal point, the checks); NULL: Tamb.
      api3_th_get(T, H): the map in the models and the last heat (W per node).
+     api3_th_con(Tc): the hottest node of every contact in the map.
      api3_th_end(): the models back at the device's temperature. */
 static double *g_thT1 = NULL, g_thR[NC_MAX], g_thTa = 300.; static size_t g_thNT = 0;
 static int th_alloc(size_t N, size_t NT){
@@ -10520,6 +11645,17 @@ int api3_th_get(double *T, double *H){
     if(T) memcpy(T,g_thT,N*sizeof(double));
     if(H && g_heatH && g_heatN==N) memcpy(H,g_heatH,N*sizeof(double));
     return 1;
+}
+/* the hottest node of every contact (K) in the map in time - a gate: of the surface under it (0.4: where a
+   contact's metal melts); returns the number of contacts, 0 without a map */
+int api3_th_con(double *Tc){
+    Dev *d=&gdev; size_t N=NN(d); if(!g_th_ok || g_thN!=N || !g_thT) return 0;
+    for(int c=0;c<d->n_cons;c++) Tc[c]=0.;
+    for(size_t k=0;k<N;k++){
+        const int c=d->con_mask[k]-1;
+        if(c>=0 && c<d->n_cons && g_thT[k]>Tc[c]) Tc[c]=g_thT[k];
+    }
+    return d->n_cons;
 }
 void api3_th_end(void){
     Dev *d=&gdev; g_th_ok=0;

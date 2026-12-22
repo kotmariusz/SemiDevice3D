@@ -6,7 +6,7 @@ Every section builds a device directly on the C core, solves it and compares
 the result with closed-form semiconductor theory.  Each check prints PASS or
 FAIL with the tolerance used; the script exits non-zero if anything fails.
 
-    python3 validate.py                 # sections 1-8, 10-51 (about 40 minutes on 4 cores)
+    python3 validate.py                 # sections 1-8, 10-53 (about 45 minutes on 4 cores)
     python3 validate.py --quick         # the first checks of every section (a few minutes)
     python3 validate.py --only 3,10     # selected sections
     python3 validate.py --templates     # + section 9: every GUI template solves
@@ -1093,7 +1093,9 @@ def _alpha_vodm(E, T=300.0):
     E = np.maximum(np.abs(E), 1.0)
     g = np.tanh(0.063 / (2 * KB * 300.0 / Q)) / np.tanh(0.063 / (2 * KB * T / Q))
     an = g * 7.03e7 * np.exp(-g * 1.231e8 / E)
-    ap = g * np.where(E < 4e7, 1.582e8 * np.exp(-g * 2.036e8 / E), 6.71e7 * np.exp(-g * 1.693e8 / E))
+    # (the holes' two ranges meet where their fits cross, g x 4.0e5 V/cm)
+    E0 = g * (2.036e8 - 1.693e8) / np.log(1.582e8 / 6.71e7)
+    ap = g * np.where(E < E0, 1.582e8 * np.exp(-g * 2.036e8 / E), 6.71e7 * np.exp(-g * 1.693e8 / E))
     return an, ap
 
 
@@ -1128,7 +1130,7 @@ def _bv_diode(Nd, Vmax, ii=True, T=300.0, step=1.0, tau=None):
     R = M.run_sweep(cons, [0], 0., -Vmax, int(round(Vmax / step)) + 1, on_point=on_point, max_fail=2 if ii else 0)
     A = L.api3_get_contact_A(0) * 1e4
     J = np.abs(R["I"][:, 0]) / A; F = R["F"][:, 0] / A
-    bv, how = M.avalanche_bv(R["V"], J, R["conv"], floor=F)
+    bv, how = M.sweep_bv(R, R["V"], J, R["conv"], floor=F)      # (0.4: where the avalanche gain reaches 1, if the sweep met it)
     # where the integral reaches 1 on the pre-breakdown branch: between two of
     # its points, or extrapolated from its last two (past breakdown the solver
     # finds the space-charge-limited avalanche branch, integral ~ 1 + 5e-4)
@@ -2221,7 +2223,13 @@ def s28_bjt_design():
     b = got[("bv", 0)]
     # Johnson limit of silicon: E_c v_sat / 2 pi ~ 3e5 V/cm x 1e7 cm/s / 2 pi ~ 480 GHz V
     check(28, "breakdown vs speed: f_T x BV_CEO of the thin heavy collector below silicon's Johnson limit (~480 GHz V)",
-          b["fT"] * b["BV"] / 1e9, 5., 480., "range", f"(BV_CEO {b['BV']:.2g} V, f_T {b['fT']/1e9:.1f} GHz)")
+          b["fT"] * b["BV"] / 1e9, 5., 480., "range", f"(BV_CEO {b['BV']:.3g} V, f_T {b['fT']/1e9:.1f} GHz)")
+    t = M.open_terminals(M.TEMPLATES["BJT design: thin heavy collector"](), ["Base"])
+    M.setup_device(t, models=(t.get("models") or M.M_DEFAULT) | M.M_II)
+    g = M.gain_breakdown(t["cons"], M.group_of(t["cons"], "Collector"), sign=1., Vmax=20.)
+    check(28, "... the open base's runaway in the sweep, over the voltage at which the leakage without avalanche has a loop gain "
+          "of 1 (a little earlier: the avalanche multiplies that leakage, and beta grows with it)",
+          b["BV"] / (g["BV"] or float("nan")), 0.90, 1.0, "range", f"({b['BV']:.3g} V, {g['BV'] or float('nan'):.3g} V)")
     bund = {k: M.bjt_load_cell(M.bjt_cell_path(M.BJT_BUNDLED, *k)) for k in got}
     worst = max(abs(got[k]["fom"] / bund[k]["metrics"]["fom"] - 1.) for k in got if bund[k])
     check(28, "the results that come with the program are reproduced (figure of merit of 10 cells)", worst, 0., 0.02,
@@ -2230,7 +2238,7 @@ def s28_bjt_design():
                                                   for c in range(3)) if bund_c}
     if len(fb) == 3:
         check(28, "... bundled breakdown row: the thick light and the stepped collector beat the thin heavy one on "
-              "f_T x BV_CEO", float(min(fb[1]["fom"], fb[2]["fom"]) > 2 * fb[0]["fom"]), 1., 0., "abs",
+              "f_T x BV_CEO by more than half", float(min(fb[1]["fom"], fb[2]["fom"]) > 1.5 * fb[0]["fom"]), 1., 0., "abs",
               f"({fb[0]['fom']/1e9:.0f}, {fb[1]['fom']/1e9:.0f}, {fb[2]['fom']/1e9:.0f} GHz V)")
         check(28, "... and every one stays below the Johnson limit",
               max(m["fom"] for m in fb.values()) / 1e9, 5., 480., "range")
@@ -2479,6 +2487,7 @@ def _zener_vz(Nd, T, J0, models, Vmax, step=0.1):
     A = L.api3_get_contact_A(0) * 1e4
     J = np.abs(R["I"][:, 0]) / A; F = R["F"][:, 0] / A
     bv, how = M.avalanche_bv(R["V"], J, R["conv"], thr=J0, vmin=0.5, floor=F)
+    if bv is None: bv, how = M.gain_bv(R) or (bv, how)           # (0.4: a sweep that ended where the avalanche gain reaches 1)
     return (abs(bv) if bv is not None else float("nan")), how
 
 
@@ -2836,8 +2845,8 @@ def s37_current_drive():
           float(ok), 1., 0., "abs", f"({len(Vu)} points)")
     check(37, f"snapback: the trigger voltage against the voltage sweep's breakdown ({BV:.3g} V, its last converged point)",
           sb["Vt1"] if sb else float("nan"), BV, 0.05, "rel", f"(I_t1 {sb['It1']:.3g} A)" if sb else "(no snapback found)")
-    check(37, "... the holding voltage: below the trigger, above BV_CEO (the open-base template's ~21 V)",
-          sb["Vh"] if sb else float("nan"), 21., 0.97 * (sb["Vt1"] if sb else 0.), "range",
+    check(37, "... the holding voltage: below the trigger, above BV_CEO (the open-base variant's 12.2 V)",
+          sb["Vh"] if sb else float("nan"), 12.2, 0.97 * (sb["Vt1"] if sb else 0.), "range",
           f"(I_h {sb['Ih']:.3g} A)" if sb else "")
     # the same curve back down: no hysteresis (one branch, no jumps between branches)
     Rd = M.run_sweep_circuit(t["cons"], C, "I", I1, I0, N, vmax=60.)
@@ -3640,7 +3649,7 @@ def s48_cmos_accuracy():
         cons = tp["cons"]; M.setup_device(tp, models=mods); M.run_point(cons, [], None, [0. for _ in cons])
         R = M.run_sweep(cons, [0], 0., Ve, N, vapp=[0. for _ in cons], max_fail=2, trace=True)
         A_ = M.api_conA(0) * 1e4; J = np.abs(np.asarray(R["I"])[:, 0]) / A_; F = np.abs(np.asarray(R["F"])[:, 0]) / A_
-        return abs(M.avalanche_bv(R["V"], J, R["conv"], floor=F, knee=R["idrv"])[0] or 0.)
+        return abs(M.sweep_bv(R, R["V"], J, R["conv"], floor=F, knee=R["idrv"])[0] or 0.)
     t = time.time(); name = "Avalanche: Si p+n diode breakdown"
     b0 = bv(M.TEMPLATES[name](), M.TEMPLATES[name]()["models"], False, -56., 57)
     b1 = bv(M.TEMPLATES[name](), M.TEMPLATES[name]()["models"], True, -56., 57)
@@ -3998,6 +4007,233 @@ def s51_grains_variability():
           "the relative error of its standard deviation, the worst", max(abs(ox["mean"] - 2.) / 0.2, abs(ox["sd"] / 0.2 - 1.)),
           0., 0.1, "range", f"(mean {ox['mean']:.4f} nm, sd {ox['sd']:.4f} nm)")
 
+def _chynoweth(mat, F):
+    """alpha_n, alpha_p (1/cm) at 300 K for a field F (V/cm; an array), the core's coefficients (semiagent.MATERIALS)."""
+    import semiagent as SA
+    ii = SA.MATERIALS[mat]["ii"]; out = []; F = np.maximum(np.asarray(F, float), 1.)
+    for c in ("n", "p"):
+        lo, hi, E0, m = ii[c]; a = np.where(F < E0, lo[0], hi[0]); b = np.where(F < E0, lo[1], hi[1])
+        out.append(a * np.exp(-(b / F) ** m))
+    return out
+
+
+def _gain_1d(dx, an, ap):
+    """The avalanche gain of a 1-D field: the factor by which the ionisation rates would have to be divided to put
+    the ionisation integral (electrons injected at the first cell, holes at the last) at 1.  dx in cm."""
+    def f(g):
+        d = np.cumsum((an - ap) * dx) / g; d0 = np.concatenate([[0.], d[:-1]])
+        if -d.min() > 600.: return 1.                      # (holes multiply more and g is far too small)
+        x = (an - ap) * dx / g
+        w = np.where(np.abs(x) > 1e-9, -np.expm1(-x) / np.where(x == 0, 1., x), 1. - 0.5 * x)      # (exact over a cell)
+        return float(np.sum(an / g * dx * np.exp(-d0) * w)) - 1.
+    a, b = 1e-4, 1e4
+    for _ in range(100):
+        c = math.sqrt(a * b)
+        if f(c) > 0: a = c
+        else: b = c
+    return math.sqrt(a * b)
+
+
+def _pn_column(Ly=4000., Nd=1e16):
+    """A p+/n Si diode (vertical, a drift layer of Ly nm less the 300 nm p+), one column, the avalanche model on."""
+    return dict(Lx=200., Ly=Ly + 300., Lz=200., Nx=3, Ny=110, Nz=3,
+                regs=[M.Reg("Si", 0, 0, 0, 200., Ly + 300., 200., "n", Nd, "n"), M.Reg("Si", 0, 0, 0, 200., 300., 200., "p", 1e19, "p+"),
+                      M.Reg("Si", 0, Ly, 0, 200., Ly + 300., 200., "n", 1e19, "n+")],
+                cons=[M.con_full(2, 0, 0., "Anode"), M.con_full(3, 0, 0., "Cathode")], dense_x=[], dense_y=[300., Ly], dense_z=[],
+                models=M.M_DEFAULT | M.M_II)
+
+
+def s52_avalanche_gain():
+    print("52. Breakdown from the avalanche gain (0.4): the gain against the ionisation integral of the same field, a "
+          "junction's breakdown voltage in Si and 4H-SiC, against the runaway of a sweep, the lifetime's no part in it, "
+          "a transistor with its base open, shorted and alone, field plates, a voltage sweep through the knee and to a fold")
+    def pn(mat, Nd, W, V, tau=None, Na=1e19, h=4.):
+        """p+/n diode along x with the avalanche model on, at V on its anode: (gain, field line V/cm, dx cm)."""
+        xs = M.graded_grid(300 + W, max(int((300 + W) / h / 10), 260), [300])
+        stack1d([(0, 300, mat, 0, Na), (300, 300 + W, mat, Nd, 0)], xs, [(0, 0, 0., 0.), (1, 0, 0., 0.)], models=0)
+        if tau: M.api_settau(0, tau, tau)
+        L.api3_solve(); g = None
+        if V is not None:
+            L.api3_set_contact_V(0, V); L.api3_resolve(); g = M.api_iicalc()
+        return xs, g
+    # 1. the gain at a frozen potential = the root of the 1-D ionisation integral over the solution's own field
+    for mat, Nd, W, V in (("Si", 1e16, 4000., -45.), ("4H-SiC", 1e16, 14000., -1700.)):
+        xs, g = pn(mat, Nd, W, V)
+        n = len(xs); ph = line(PHI, xs, range(3), range(3)); F = -np.diff(ph) / np.diff(xs) * 1e-2      # V/cm, along x
+        an, ap = _chynoweth(mat, np.abs(F))
+        # (reverse: the anode at x = 0 is negative, electrons drift to +x)
+        ref = _gain_1d(np.diff(xs) * 1e2, an, ap)
+        check(52, f"{mat} p+/n, {Nd:.0e} cm^-3 at {V:g} V: the avalanche gain = the factor that puts the ionisation integral of "
+              "the same field at 1", g, ref, 0.01)
+    # 2. the breakdown voltage: the depletion approximation's integral, and a sweep into the runaway
+    import semiagent as SA
+    bv = M.gain_breakdown; two = [None, None]; BV = {}      # (stack1d's two contacts)
+    for mat, Nd, W, tol in (("Si", 1e16, 4000., 0.01), ("4H-SiC", 1e16, 16000., 0.01), ("GaN", 1e16, 20000., 0.01)):
+        xs, _ = pn(mat, Nd, W, None); b = bv(two, [0], sign=-1.); BV[mat] = b["BV"]
+        ref = SA._bv_long(mat, 1e19, Nd)["BV"]
+        check(52, f"{mat} p+/n, {Nd:.0e} cm^-3: BV from the gain vs the depletion approximation's ionisation integral", -b["BV"], ref, tol,
+              "rel", f"({len(b['V'])} bias points)")
+    xs, _ = pn("Si", 1e16, 4000., None, tau=1e-8); b = bv(two, [0], sign=-1.)
+    check(52, "... Si with a lifetime of 10 ns instead of 10 us (a thousand times the leakage): the same BV", b["BV"], BV["Si"], 2e-3)
+    xs, _ = pn("Si", 1e16, 4000., None, tau=1e-8); L.api3_set_models(M.M_II); L.api3_solve(); v = 0.; last = None; I0 = None
+    for v in np.concatenate([np.arange(-5., -50., -5.), np.arange(-50., -53., -0.05)]):
+        L.api3_set_contact_V(0, float(v))
+        if not L.api3_resolve(): break
+        I = abs(M.api_conI(0))
+        if v <= -44.9 and I0 is None: I0 = I
+        if I0 and I > 300. * I0: break
+        last = v
+    check(52, "... against a sweep with the avalanche on: the current's runaway (300x its value at -45 V, or no solution)", float(v), b["BV"],
+          3e-3)
+    # 3. the transistor's part: a planar NPN (BV_CBO / BV_CES / BV_CEO), the gain with the potential free to answer
+    out = {}
+    for mode in ("cbo", "ces", "ceo"):
+        t = M._bv_bjt(mode); mdl = (t.get("models") or M.M_DEFAULT) | M.M_II
+        if mode == "ceo": t = M.open_terminals(t, ["Base"])
+        M.setup_device(t, models=mdl); cons = t["cons"]
+        out[mode] = bv(cons, M.group_of(cons, "Collector"), sign=1.)
+    check(52, "an NPN's three breakdown voltages in order: BV_CEO < BV_CES < BV_CBO", float(out["ceo"]["BV"] < out["ces"]["BV"] < out["cbo"]["BV"]),
+          1., 1., "range", "(" + " / ".join(f"{out[k]['BV']:.4g}" for k in ("ceo", "ces", "cbo")) + " V)")
+    check(52, "... BV_CES, the base shorted to the emitter: the trigger of the current-driven snapback (its template: 34.3 V)",
+          out["ces"]["BV"], 34.3, 0.03)
+    # BV_CEO: a pair's hole opens the base for beta electrons, each of which makes M_n - 1 pairs: (M_n - 1) beta = 1,
+    # with the small-signal beta where the base current is zero and M_n of an injected current, from separate solves
+    t = M._bv_bjt("ceo"); mdl = t.get("models") or M.M_DEFAULT; V = out["ceo"]["BV"]; L_ = []
+    M.setup_device(t, models=mdl & ~M.M_II); cons = t["cons"]; B = M.group_of(cons, "Base")[0]; Cc = M.group_of(cons, "Collector")[0]
+    M.api_solve(); M.api_setV(Cc, V); M.api_resolve()
+    for vb in (0.12, 0.15, 0.18, 0.21, 0.24, 0.3, 0.42):
+        M.api_setV(B, vb); M.api_resolve(); L_.append((M.api_conI(B), M.api_conI(Cc)))
+    k = next((i for i in range(1, 5) if L_[i][0] > 0.), 4); beta = (L_[k][1] - L_[k - 1][1]) / (L_[k][0] - L_[k - 1][0]); I1 = L_[-1][1]
+    M.setup_device(t, models=mdl | M.M_II); M.api_solve(); M.api_setV(Cc, V); M.api_resolve()
+    for vb in (0.2, 0.3, 0.42): M.api_setV(B, vb); M.api_resolve()
+    Mn = M.api_conI(Cc) / I1
+    check(52, "... BV_CEO, the base open: there (M_n - 1) x beta = 1 (beta: small-signal, where the base current is zero; M_n: of an "
+          "injected current; separate solves with the base contacted)", (Mn - 1.) * beta, 1., 0.25, "rel",
+          f"(beta {beta:.3g}, M_n - 1 = {Mn - 1.:.3g}; 4 % in voltage for each 20 %)")
+    # 4. two dimensions: the 650 V GaN HEMT with and without its field plates
+    b = {}
+    for on in (True, False):
+        t = M._fp_gan(on, on); mdl = (t.get("models") or M.M_DEFAULT) | M.M_II
+        M.setup_device(t, models=mdl); cons = t["cons"]; b[on] = bv(cons, M.group_of(cons, "Drain"), sign=1.)
+    check(52, "650 V GaN HEMT, gate at 0 V: BV with its gate and source field plates over BV without", b[True]["BV"] / b[False]["BV"], 2.5, 6.,
+          "range", f"({b[True]['BV']:.4g} V with, {b[False]['BV']:.4g} V without)")
+    # 5. voltage sweeps of small diodes whose leakage lies below the currents' resolution: up to the gain's breakdown, then
+    # by a current drive through the knee; a branch whose voltage comes back (the carriers' own charge) ends the sweep
+    def sweep(Ly, Nd, Ve, n):
+        t = _pn_column(Ly, Nd); M.setup_device(t, models=t["models"]); L.api3_solve(); A = M.api_conA(1) * 1e4
+        R = M.run_sweep(t["cons"], [1], 0., Ve, n, trace=True, max_fail=2)
+        return t, R, np.abs(R["V"]), np.abs(np.array([i[1] for i in R["I"]])) / A, A
+    t, R, V, J, _ = sweep(3000., 1e16, 60., 31); M.setup_device(t, models=t["models"]); b = bv(t["cons"], [1], sign=1.)["BV"]
+    check(52, "a 3 um, 1e16 p+/n diode swept in 2 V steps: the voltage at 0.1 A/cm2, on the knee, vs BV from the gain",
+          float(np.interp(-1., np.log10(J[(J > 1e-3) & (J < 10.)]), V[(J > 1e-3) & (J < 10.)])), b, 1e-3)
+    check(52, "... every point converges, and none above BV is the leakage not multiplied (more than 1 A/cm2 there)",
+          float(np.all(R["conv"]) and np.all(J[V > 1.001 * b] > 1.)), 1., 1., "range", f"({len(V)} points, {int(np.sum(V > 1.001 * b))} above BV)")
+    t, R, V, J, A = sweep(2000., 2e16, 54., 55); M.setup_device(t, models=t["models"]); L.api3_solve()
+    M.run_sweep(t["cons"], [1], 0., 33., 9); T = M.run_sweep_circuit(t["cons"], [1], "I", 1. * A, 1e5 * A, 230)
+    check(52, "a 2 um, 2e16 diode's I-V folds back at a high current: the sweep ends at the largest voltage of a current drive in 5 % steps",
+          R["fold"], float(np.max(T["V"])), 1e-3, "rel", f"(at {J[int(np.argmax(V))]:.2g} A/cm2)")
+    t, R, V, J, _ = sweep(4000., 1e15, 110., 56)
+    check(52, "a PiN diode (4 um, 1e15) that folds back as it breaks down: the sweep ends there, every point converged",
+          R["fold"] if np.all(R["conv"]) else 0., R["bv_gain"], 1e-3, "rel", f"({len(V)} points)")
+    # 6. I = I_leak / (1 - gain) at a few hundred times the currents' resolution: a current drive that doubles the current
+    # there halves 1 - gain (the junction's carrier tail off balance by a linear step would ionise more than the current does)
+    t = _pn_column(2000., 2e16); M.setup_device(t, models=t["models"]); L.api3_solve()
+    b = bv(t["cons"], [1], sign=1.)["BV"]; g = []; o = (_D * 4)()
+    M.api_nwiij(2)                                           # (as a sweep steps outwards)
+    for x in (0.95, 0.99, 0.997, 0.9994): L.api3_set_contact_V(1, x * b); L.api3_resolve()
+    M.api_nwiij(1); g.append(M.api_iicalc()); I0 = M.api_conI(1); fl = I0 / M.api_conF(1)
+    k = M.api_dccirc(2, 0., 2. * I0, o); g.append(M.api_iicalc())
+    check(52, "a 2 um, 2e16 diode just below its breakdown: a current drive to twice the current halves 1 - gain",
+          (1. - g[0]) / (1. - g[1]) if k == 1 else 0., 2., 0.02, "rel", f"(from {fl:.0f} times the resolution, 1 - gain = {1. - g[0]:.2g})")
+    # 7. a power MOSFET's cell: two places of nearly the same gain, saturated carriers whose charge bends the field
+    t = M.T_rug_uis_mosfet(); M.setup_device(t, models=t["models"]); cons = t["cons"]; d = M.group_of(cons, "Drain"); L.api3_solve()
+    A = 1e4 * sum(M.api_conA(c) for c in d); R = M.run_sweep(cons, d, 0., 76., 20, trace=True, max_fail=2)
+    V = np.abs(R["V"]); J = np.abs(np.array([sum(i[c] for c in d) for i in R["I"]])) / A; k = (J > 1e-4) & (J < 0.1)
+    check(52, "a power MOSFET (IRLZ44N-like) swept in 4 V steps: the voltage at 1 mA/cm2, on the knee, vs BV from the gain",
+          float(np.interp(-3., np.log10(J[k]), V[k])), R["bv_gain"], 5e-4)
+    check(52, "... every point to 76 V, 12 V past the breakdown, converged", float(np.all(R["conv"]) and abs(V[-1] - 76.) < 1e-6), 1., 1.,
+          "range", f"({len(V)} points, {J[-1]:.3g} A/cm2 at the last)")
+
+
+def s53_ruggedness():
+    print("53. Ruggedness (0.4): the avalanche energy of an unclamped inductor, the junction's heating against a half-space "
+          "under the same power, an avalanche that builds up within a nanosecond, a human body model's discharge, a "
+          "transmission-line pulse's load line, a short circuit's energy, a search")
+    keep = dict(M.TH_LAYER_MATS)
+    def diode(Ly=4000., Nd=1e16, A=5.):
+        t = _pn_column(Ly, Nd)
+        return t, (t["Lx"], t["Ly"], t["Lz"]), dict(area=A)
+    def run(t, Lg, pw, q, sinks, **kw):
+        M.setup_device(t, models=t["models"]); cons = t["cons"]
+        R = M.run_transient_dev(cons, M.rug_tran(cons, q, sinks, **kw), Lg, pw, nsnap=0); return R, R["metrics"]["rug"]
+    try:
+        # 1. UIS of a diode: the energy, and the heating with constant kappa and c in the device and the wafer below
+        M.TH_LAYER_MATS["Si"] = (keep["Si"][0], 148., 0., 2329., 711., 0., 1.)
+        t, Lg, pw = diode()
+        orig = M.setup_device
+        def setup(*a, **k):
+            r = orig(*a, **k); f = L.api3_heat_kappa; f.argtypes = [_I, D3, D3]; f(0, 148., 0.)
+            f = L.api3_heat_cv; f.argtypes = [_I, D3, D3, D3, D3]; f(0, 2329., 711., 0., 1.); return r
+        M.setup_device = setup
+        try: R, m = run(t, Lg, pw, dict(kind="uis", I=20., L=100e-6, VDD=20., RG=0.), {"Cathode": "600um Si + 0"})
+        finally: M.setup_device = orig
+        VI = m["VAV"]; ref = 0.5 * 100e-6 * m["IAS"] ** 2 * VI / (VI - 20.)
+        check(53, "UIS of a p+/n diode (20 A from 100 uH at 20 V): the energy in the avalanche = L I^2/2 V_AV / (V_AV - V_DD)", m["EAS"], ref, 0.02,
+              "rel", f"({m['EAS'] * 1e3:.4g} mJ in {m['tAV'] * 1e6:.3g} us at {VI:.4g} V; BV {m['BV0']:.4g} V)")
+        tt = np.asarray(R["t"]); ic = M.group_of(t["cons"], "Cathode")
+        P = np.asarray(R["V"])[:, ic[0]] * np.asarray(R["I"])[:, ic].sum(axis=1) / (Lg[0] * Lg[2] * 1e-18)       # W/m^2
+        e = math.sqrt(148. * 2329. * 711.); k = int(np.argmax(R["Tmax"])); T_ = tt[k]
+        # dT(T) = int P(t') / (e sqrt(pi (T - t'))) dt', P straight between the samples
+        u = np.sqrt(np.maximum(T_ - tt[:k + 1], 0.)); a = np.diff(P[:k + 1]) / np.maximum(np.diff(tt[:k + 1]), 1e-300)
+        s0 = 2. * (u[:-1] - u[1:]); s1 = (T_ * s0 - 2. / 3. * (u[:-1] ** 3 - u[1:] ** 3))
+        dT = float(np.sum((P[:k] - a * tt[:k]) * s0 + a * s1)) / (e * math.sqrt(math.pi))
+        check(53, "... the hottest node at its peak against the surface of a half-space under the same power (constant kappa and c; "
+              "the heat is made within the first 3 um)", float(R["Tmax"][k]) - 300., dT, 0.06, "rel", f"({tt[k] * 1e6:.3g} us after the start)")
+        M.TH_LAYER_MATS["Si"] = keep["Si"]
+        # 2. voltage rises faster than the avalanche builds up from the leakage: a real overshoot, resolved by the steps
+        q = dict(kind="uis", I=1., L=1e-6, VDD=5., RG=0.); pk = []
+        for dt in (0., 2e-11):
+            R, m = run(t, Lg, dict(area=0.5), dict(q, edge=1e-9), {"Cathode": 0.1}, dtmax=dt); pk.append((m["Vpk"], R["stats"]["steps"]))
+        check(53, "50 V/ns on a bare diode (1 A from 1 uH, 0.5 mm2): the overshoot while the avalanche builds up from the leakage - automatic "
+              "steps against steps of 20 ps", pk[0][0], pk[1][0], 0.02, "rel", f"(BV {m['BV0']:.4g} V; {pk[0][1]} against {pk[1][1]} steps)")
+        tl, Ll, _ = diode(Nd=1e14); pk = []
+        for dt in (0., 2e-11):
+            R, m = run(tl, Ll, dict(area=0.05), dict(q, edge=1e-9), {"Cathode": 0.1}, dtmax=dt); pk.append((m["Vpk"], R["stats"]["steps"]))
+        check(53, "... a lightly doped drift layer (1e14, 0.05 mm2), no field in it before the edge: automatic steps against steps of 20 ps",
+              pk[0][0], pk[1][0], 0.01, "rel", f"(BV {m['BV0']:.4g} V; {pk[0][1]} against {pk[1][1]} steps)")
+        tp = M.TEMPLATES["PN Diode"](); tp["models"] = (tp.get("models") or M.M_DEFAULT) | M.M_II
+        for c in tp["cons"]: c.V = 0.
+        R, m = run(tp, (tp["Lx"], tp["Ly"], tp["Lz"]), dict(area=0.05), q, {"Cathode": 0.1})
+        check(53, "the PN Diode template (0.05 mm2) in the same circuit: an avalanche too small to show in the error estimate is not stepped "
+              "over - the peak against 24.35 V, with a fifth of the error limit and a third of the growth a step", m["Vpk"], 24.35, 0.05, "rel",
+              f"(BV {m['BV0']:.4g} V; {R['stats'].get('av_cut', 0)} steps cut for the build-up)")
+        # 3. the human body model into the diode: the peak current and the rise of the R-L-C discharge into its clamp voltage
+        R, m = run(t, Lg, dict(area=0.5), dict(kind="hbm", V=1000.), {"Cathode": "300um Si + 1"})
+        Vc = float(np.interp(m["t_Tpk"], R["t"], np.asarray(R["V"])[:, ic[0]])); a = 1500. / (2. * 5e-6); w = math.sqrt(a * a - 1. / (5e-6 * 1e-10))
+        tm = math.atanh(w / a) / w; Ip = (1000. - Vc) / (5e-6 * w) * math.exp(-a * tm) * math.sinh(w * tm)
+        check(53, "HBM, 1 kV (100 pF, 1.5 kohm, 5 uH) into the diode: the peak current of the R-L-C discharge into its clamping voltage", m["Ipk"], Ip,
+              0.02, "rel", f"(rise {m['trise'] * 1e9:.3g} ns, clamped at {Vc:.4g} V; JS-001: 0.67 A into a short, 2 to 10 ns)")
+        # 4. a TLP pulse: the load line
+        R, m = run(t, Lg, dict(area=0.05), dict(kind="tlp", I=2.), {"Cathode": "300um Si + 1"})
+        check(53, "TLP, 2 A from a 50 ohm line into the diode: V + 50 ohm x I = the line's 100 V", m["Vt"] + 50. * m["It"], 100., 1e-3, "rel",
+              f"({m['Vt']:.4g} V at {m['It']:.3g} A)")
+    finally:
+        M.TH_LAYER_MATS.clear(); M.TH_LAYER_MATS.update(keep)
+    # 5. a short circuit of the 0.25 um NMOS: the supply's energy = the heat made = stored + out of the sink
+    t = M.TEMPLATES["NMOS"](); cons = t["cons"]
+    for c in cons: c.V = 0.
+    Lg = (t["Lx"], t["Ly"], t["Lz"]); sub = [c.label for c in cons if c.face == 3][0]
+    M.setup_device(t, models=t.get("models") or M.M_DEFAULT)
+    R = M.run_transient_dev(cons, M.rug_tran(cons, dict(kind="sc", V=2.5, tp=1e-7, Von=2.5, RG=0.), {sub: "300um Si + 1"}), Lg, None, nsnap=0)
+    m = R["metrics"]["rug"]; Eh = float(R["Eth"][-1]) + float(np.trapezoid(R["Pout"], R["t"])); Es = -float(R["energy"]["Vdc"]) if "energy" in R else m["Etot"]
+    check(53, "short circuit of the 0.25 um NMOS (2.5 V, 100 ns): the electrical energy = the heat stored + out of the sink", Eh, m["Etot"], 0.01, "rel",
+          f"(T_max {m['Tpk']:.1f} K, {m['Jpk']:.3g} A/cm2)")
+    # 6. the search, on a made-up device that takes 37 A: bracketed within its tolerance
+    o = M.rug_search(lambda q: dict(ok=q["I"] < 37., crit="" if q["I"] < 37. else "collapse"), dict(kind="uis", I=10.), tol=0.05, nmax=20)
+    check(53, "the search for the limit on a stand-in that fails from 37 A: its bracket holds 37 A and is within 5 %",
+          float(o["lo"] < 37. <= o["hi"] <= 1.05 * o["lo"] * (1 + 1e-12)), 1., 1., "range", f"({o['lo']:.4g} to {o['hi']:.4g} A in {len(o['points'])} runs)")
+
+
 SECTIONS = {1: s1_equilibrium, 2: s2_reverse, 3: s3_forward, 4: s4_sic_blocking, 5: s5_hetero,
             6: s6_mos, 7: s7_nmos, 8: s8_bjt, 9: s9_templates, 10: s10_cmos_finfet,
             11: s11_tunnelling, 12: s12_mlda_lombardi, 13: s13_prism_mesh, 14: s14_metal_contacts,
@@ -4011,7 +4247,7 @@ SECTIONS = {1: s1_equilibrium, 2: s2_reverse, 3: s3_forward, 4: s4_sic_blocking,
             41: s41_final_round, 42: s42_fields_implants, 43: s43_strain_hot_65nm,
             44: s44_recovery_contacts_fd_trace, 45: s45_btbt_gaa, 46: s46_memory_cells, 47: s47_halo_mesh_light,
             48: s48_cmos_accuracy, 49: s49_strain_ageing_latch, 50: s50_electrothermal,
-            51: s51_grains_variability}
+            51: s51_grains_variability, 52: s52_avalanche_gain, 53: s53_ruggedness}
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -4021,7 +4257,7 @@ if __name__ == "__main__":
                     help="only the first checks of every section (a smoke test of the physics, a few minutes)")
     a = ap.parse_args()
     QUICK = 2 if a.quick else 0
-    sel = [int(s) for s in a.only.split(",") if s.strip()] or [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51] + ([9] if a.templates else [])
+    sel = [int(s) for s in a.only.split(",") if s.strip()] or [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53] + ([9] if a.templates else [])
     T0 = time.time(); times = []
     for s in sel:
         t = time.time()

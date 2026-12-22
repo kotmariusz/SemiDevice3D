@@ -19,7 +19,7 @@ solution), or triangular prisms (`semimesh.py`) that follow round and sloped
 interfaces. The core (`semiconductor_3d.c`, OpenMP) returns bands, quasi-Fermi
 levels, fields, currents, mobilities, recombination and trapped charge; the
 interface (`main.py`, Python/Tk) builds the device, runs bias points and sweeps
-and draws the results. The 126 templates range from textbook diodes to FinFETs,
+and draws the results. The 132 templates range from textbook diodes to FinFETs,
 CMOS inverters (65 nm, 45 nm high-k/metal gate), field-plate terminations, SiC/GaN power devices, comb-emitter power BJTs and parts
 modelled on real components (device class only - not their real dies).
 
@@ -511,8 +511,37 @@ rises by decades within a fraction of a volt (the 1N4148 template: 5e-14 to
 ill-conditioned that a solver which lags the generation stalls; past it the
 current is held back only by the series resistance and the space charge of
 the avalanche carriers, and the solver converges again on that high-current
-branch. So a voltage sweep with impact ionisation (or band-to-band
-tunnelling) on (since 0.3.2; the Sweep button and `semiagent.py run`):
+branch. A voltage sweep with impact ionisation on (the Sweep button and
+`semiagent.py run`) therefore finds the breakdown voltage before it gets
+there (0.4):
+
+* While the device blocks (less than 1 mA/cm² of its footprint), the sweep
+  computes the avalanche gain of a state here and there on its way out (see
+  *The breakdown voltage from the avalanche gain*). The logarithm of the gain
+  is nearly straight in 1/V, so the voltage where it reaches 1 is known early,
+  and it is the BV that the I-V tab reports.
+* A step that would pass that voltage goes up to it first, each time 4/5 of
+  what is left. Below the breakdown a steady state exists, and close to it the
+  multiplied leakage stands clear of the currents' round-off. From there a
+  current drive climbs the knee to the step's voltage, and the sweep goes on
+  by voltage. No point of the knee fails: the 1N4148 template takes 10 s
+  (0.3.4: 3 minutes).
+* No knee can show where the leakage lies below the resolution of the currents
+  (a SiC or GaN device) or takes another way than the avalanche and hardly
+  multiplies. The sweep then ends within 0.25 % of the breakdown voltage.
+* A state past the breakdown that a solver takes for converged counts as
+  failed. Near the resolution floor it is the leakage, hardly multiplied: a
+  small diode that breaks down at 51.9 V showed points at 52.2 V that way.
+* An I-V that folds back ends the sweep. At a high current the carriers' own
+  charge turns the field over, or a parasitic transistor opens, and the voltage
+  falls while the current rises: above the fold that branch has no state. The
+  sweep follows the curve by a current drive until the voltage has come back
+  by 2 %, keeps those points and says where it folds (the LDMOS template:
+  159 V).
+
+Where the gain does not tell - band-to-band tunnelling, a current that rises
+before the avalanche does (punch-through), a floating body - or a climb
+stalls, the sweep (since 0.3.2):
 
 * solves its steps towards breakdown (|V| ≥ 3 V, away from 0 V) with the
   generation's exact derivatives in the Newton Jacobian - lagged, the
@@ -538,15 +567,26 @@ tunnelling) on (since 0.3.2; the Sweep button and `semiagent.py run`):
   solution of the ill-conditioned knee and is dropped (the Results log
   says how many).
 
-The I-V tab reports BV where the traced current is 100× its value before
-the knee (a multiplication of 100: within a fraction of a volt of the
-vertical asymptote; the p+n template 51.8 V against the ionisation
-integral's 51.9 V), or, with `BV knee` > 0, where the current density
-reaches that value. Without a trace (the knee not reached, a floating
-terminal), BV is where 1/I, extrapolated from the last converged points,
-reaches zero (1/I falls to zero at breakdown, for a junction and for an
-open-base transistor alike), and a sweep ends after two failed points in a
-row. Checked in validate.py sections 17 and 44.
+Without a gain the I-V tab reports BV where the traced current is 100× its
+value before the knee (a multiplication of 100: within a fraction of a volt
+of the vertical asymptote; the p+n template 51.8 V against the ionisation
+integral's 51.9 V), or the trigger where the voltage falls back before that
+(the highest voltage of the knee: the NPN template's BV_CES), and with
+`BV knee` > 0 where the current density reaches that value. Without a trace
+(the knee not reached, a floating terminal), BV is where 1/I, extrapolated
+from the last converged points, reaches zero (1/I falls to zero at breakdown),
+and a sweep ends after two failed points in a row. Checked in validate.py sections 17, 44 and 52.
+
+An open terminal (an open base: BV_CEO) runs away in another way: the
+carriers that the avalanche sends into the base come back multiplied by the
+transistor's gain, and where (M − 1)·β = 1 the leakage has no balance any
+more. The next one lies at high injection, where β has fallen, with a current
+decades higher. The sweep balances the open terminal to a ten-thousandth of
+the largest terminal current, however small that is, halves the step that
+jumps five times, reports its middle as BV and ends two points later (0.4;
+before, the balance was only as good as the contact fluxes' resolution, and an
+open base that had already run away passed as balanced at 0 V: the NPN
+template gave 21 V instead of 12.2 V). Checked in sections 28 and 52.
 
 **Current drive, load lines and arc length (snapback).** Sweep page →
 `Drive` (device files `sweep.drive`, `I0`, `I1`, `R`). `current`: a
@@ -755,7 +795,7 @@ variants)`, 2-D sections, seconds per bias point):
 | BJT effects: emitter current crowding | one 20 µm emitter / four 5 µm fingers | Base 0.6 → 0.98 V at V_CE = 2 V | Current tab, `Contact` = Emitter: at 0.98 V the middle of the wide emitter carries 1.4 % of its edge current density; the fingers deliver 3.5× its collector current for the same V_BE |
 | BJT effects: Early effect (output curve) | base 5e16 / 2e17 cm⁻³ | Collector 0 → 5 V at V_BE = 0.75 V | V_A = 5.6 V (light base) / 42 V (heavy base, lower β) |
 | Avalanche: Si p+n diode breakdown | impact ionisation on / off | Anode 0 → −56 V | BV ≈ 52 V (ionisation integral 51.9 V, Baliga 53.4 V); with impact ionisation off no breakdown at all |
-| Avalanche: NPN BV_CBO, BV_CES, BV_CEO | base shorted to the emitter / base open / emitter left out (pick two) | Collector 0 → 60 V | BV_CBO ≈ 56 V > BV_CES ≈ 34 V (the avalanche holes flowing to the base contact turn the emitter edge on) > BV_CEO ≈ 21 V (open base: M = 1 + 1/β; Miller's BV_CBO/β^(1/4) gives 22 V) |
+| Avalanche: NPN BV_CBO, BV_CES, BV_CEO | base shorted to the emitter / base open / emitter left out (pick two) | Collector 0 → 60 V | BV_CBO ≈ 56 V > BV_CES ≈ 34 V (the avalanche holes flowing to the base contact turn the emitter edge on) > BV_CEO = 12.2 V (open base: (M − 1)·β = 1, a few per cent of multiplication at β = 24 to 54) |
 | Snapback: NPN, base shorted to emitter (current drive) | - | Collector current 1 pA → 30 µA per cell (Drive = current) | the voltage triggers at 34.3 V (0.23 µA, the voltage sweep's breakdown) and snaps back to 31.9 V (5.9 µA), then rises again; Drive = arc length traces the same curve from 0 V |
 
 ## MOSFET: R_DS(on), capacitances
@@ -940,7 +980,7 @@ eight minutes on two cores, most of it the breakdown row). Two views:
 | Emitter crowding (J centre / J edge) | one 20 µm emitter: 0.014 | four 5 µm fingers: 0.17 | fingers + 0.5 µm emitter ballast: 0.69 |
 | Kirk effect (peak f_T) | collector 1e16: 6.3 GHz | collector 1e17: 11.5 GHz | selectively implanted collector 3e17: 13.6 GHz |
 | Early effect (V_A · β) | base 5e16: 5.6 V, β 88 (496 V) | base 2e17: 42 V, β 16 (652 V) | collector 1e15, base 8e16: 24 V, β 39 (951 V) |
-| Breakdown vs speed (f_T · BV_CEO) | thin heavy collector: 12.5 GHz, 3.5 V (44 GHz·V) | thick light: 5.5 GHz, 21.5 V (118 GHz·V) | stepped: 6.3 GHz, 18.2 V (115 GHz·V) |
+| Breakdown vs speed (f_T · BV_CEO) | thin heavy collector: 12.5 GHz, 2.6 V (33 GHz·V) | thick light: 5.5 GHz, 12.2 V (67 GHz·V) | stepped: 6.3 GHz, 11.7 V (74 GHz·V) |
 
 The maps show the current density under the emitters (crowding), the hole
 density at the highest current - the base pushed into the collector (Kirk) -
@@ -998,11 +1038,10 @@ time and a long run can be stopped and continued, or left running overnight.
 - **The table** - BV, the voltage reached and the current density there,
   R_on,sp of an output curve, V_th and SS of a transfer curve, the peak field
   in the semiconductor at the last converged point and the run time (CSV…).
-  BV follows the I-V tab's rules; "≈ … stall" means the solver could not
-  pass that voltage while the current was still below its resolution: in a
-  wide-gap material at room temperature there are almost no carriers to
-  multiply, so the avalanche shows only as the stall - refine the sweep
-  there to confirm.
+  BV follows the I-V tab's rules; a blocking sweep whose current stays below
+  the resolution (SiC, GaN) reads it from the avalanche gain (0.4). "≈ …
+  stall" means the solver could not pass that voltage: check it with
+  Analysis → Breakdown and ruggedness.
 - **Open this cell in the main window** opens its results file (the last
   converged point) in every tab.
 - **Time-domain cells** - a device whose Sweep page is in Transient mode is
@@ -1022,11 +1061,12 @@ The table shows only the columns some cell fills.
 | A 600 V Si PiN rectifier (10 mm², ±100 V sine through 10 Ω) at 1 kHz, 100 kHz and 1 MHz with lifetimes of 100 ns, 1 µs and 10 µs, each run to its stabilized cycle | η = 1.000 / 1.000 / 0.999 at 1 kHz, 0.995 / 0.893 / 0.687 at 100 kHz, 0.776 / 0.270 / 0.094 at 1 MHz - the diode stops rectifying once the half period nears the lifetime; stable after 3 cycles, 6 at 1 MHz with τ = 10 µs (the plasma builds up over several periods: after 3 periods η was still 0.098) |
 | The short-channel grid (above) | planar, FinFET, GAA at 100, 30, 12 nm |
 
-IGBT forward blocking does not converge yet: the n⁻ base floats between two
-junctions with almost no current (the open-base case) and the Gummel
-iteration stalls below 1 V. The `RW: SiC MOSFET 900V` template was built for
-the on-state: its p-body is only 0.5 µm of 1e17 cm⁻³ under the source, so in
-blocking it punches through at about 75 V.
+An IGBT with its gate off (its n⁻ base floats between two junctions with almost no
+current) starts from a direct solution of the three equations since 0.4; its breakdown
+voltage takes under a minute from the avalanche gain (Breakdown voltage and ruggedness,
+below). The `RW: SiC MOSFET 900V` template was built for the on-state: its p-body is
+only 0.5 µm of 1e17 cm⁻³ under the source, so in blocking it punches through at about
+75 V.
 
 ## Transient: switching and frequency response in time
 
@@ -1419,6 +1459,116 @@ spreading in the solder and the copper - a datasheet's R_thJC has it); no Peltie
 Thomson heat; above ~600 K most models leave their fitted range. Agent: `transient DEVICE
 --heat "Drain=..." [--heat-dt K] [--heat-start steady] [--heat-stop K]`.
 
+## Breakdown voltage and ruggedness (0.4)
+
+**Analysis → Breakdown and ruggedness…** answers two questions about a power device or an
+ESD clamp: how much voltage it blocks, and what it takes - an inductor's energy in avalanche
+(UIS), a short circuit, an ESD pulse (TLP, HBM). The first is a search over bias points; the
+tests are transients with the heat in time (above) whose circuit the program writes from a few
+numbers. Agent: `bv DEVICE` and `rugged uis|sc|tlp|hbm DEVICE` ([AGENT.md](AGENT.md)).
+
+### The breakdown voltage from the avalanche gain
+
+The avalanche gain is the number of pairs that one generated pair makes on its way out of
+the device. It reaches 1 at the breakdown: from there the avalanche feeds itself. The device
+is solved *without* avalanche - such a state exists at every voltage, below the breakdown and
+past it - and its field gives the gain. No current runs away, no knee has to be crawled along
+and no leakage has to be resolved: silicon, SiC and GaN take seconds (table), where a sweep
+takes minutes and a wide-gap one shows no current at all before the breakdown.
+
+| Device (template) | BV | Time, 1 thread |
+|---|---|---|
+| PN Diode | 20.8 V | 1.5 s |
+| a p⁺/n junction, 1e16 cm⁻³, in Si / 4H-SiC / GaN (validate.py 52) | 51.7 / 1951 / 2129 V | 1-3 s |
+| SiC MOSFET of the short-circuit template | 1816 V | 8 s |
+| RW: C4D class JBS | 1581 V | 16 s (its sweep: 40 min before 0.4) |
+| Field plate: 650 V GaN HEMT, with / without its plates | 882 / 237 V | 18 s |
+| NPN of `Avalanche: NPN BV_CBO, BV_CES, BV_CEO` | 55.5 / 35.0 / 12.7 V | 12-16 s |
+| RW: BT151 class thyristor, forward | 436 V | 25 s |
+
+- **Stressed terminal**: the one that blocks (the drain, collector or cathode, unless you
+  choose another); the others stay at 0 V, the gate at **Gate off**. **Direction**:
+  *blocking* takes the sign that the junctions behind the terminal block (an IGBT's
+  collector and a thyristor's anode: forward); positive or negative set it by hand.
+  **Open terminals** are left unconnected, the regions behind them floating (`Base`: BV_CEO,
+  `Emitter`: BV_CBO).
+  **At most** is where the search gives up.
+- The gain is taken twice: in the field as it stands (*the avalanche alone*, the ionisation
+  integral in three dimensions), and with the potential free to answer. The carriers that an
+  avalanche sends into a floating or weakly held base (holes into a p base, electrons into an
+  n base) collect there and open the junction beside it; the transistor then multiplies the
+  avalanche. In an IGBT, a thyristor, a transistor with its
+  base open or shorted the second gain reaches 1 first: that is the device's breakdown
+  voltage, and the text gives both.
+- The text also names the place where most pairs are made (in nm), and the voltage from which
+  more than 1 mA/cm² flows without any avalanche: punch-through, or a channel that is not off.
+- The plots: the gain against the voltage, and 1 − gain (one over the multiplication), which
+  crosses zero at the breakdown. **Copy CSV** has every point.
+- A real part breaks down at its edge termination or its weakest cell, below this.
+
+### The four tests
+
+| Test | You give | The circuit | It fails when |
+|---|---|---|---|
+| **Avalanche energy (UIS)** | the current at the turn-off, the inductance, the supply, R_G | the inductor's current flows through the device; its gate turns off (a device without a gate: an ideal switch beside it opens) and the current has nowhere else to go | the voltage collapses while the current still flows (second breakdown) |
+| **Short circuit** | the supply, the pulse, the gate's levels, R_G, a stray inductance | the supply straight across the device while the gate is on | a contact's metal melts, or after the turn-off the hot device's leakage grows again (delayed runaway) |
+| **ESD: TLP** | the current of a 50 Ω line, rise time, width (100 ns) | a rectangular pulse into the terminal, everything else grounded | the hottest node or a metal reaches its end |
+| **ESD: HBM** | the pre-charge, C, R, L | 100 pF through 1.5 kΩ (5 µH set the 6 ns rise) | the same |
+
+Every test also ends when the hottest node reaches 1500 K, the end of the models. **Metal
+melts at** watches the hottest point under every contact (aluminium 933 K, copper 1358 K, 0:
+not watched). **Active area** (mm²) or, for ESD, **Device width** (µm) is the die that the
+currents are for: the simulated cell is one slice of it. **Heat sinks** are the Solver page's;
+a device that names none gets the rest of a die (170 µm of SiC or 250 µm of Si), solder,
+1.27 mm of copper and 0.2 K·cm²/W under its bottom contact.
+
+- **Run once** writes the test into the Sweep page's Transient form and starts it. The
+  Transient tab shows the waveforms and the temperature, the time slider the maps of every
+  snapshot (3D Slicer: `lattice T`, `log10 G avalanche`), and the window's table the verdict.
+- **Find the limit** repeats the pulse, each time into a cold device, until the largest
+  stress that held and the smallest that failed are within 5 %: the avalanche current (and
+  its energy), the short-circuit withstand time, the HBM voltage. A short circuit that fails
+  during its pulse tells the time itself. **TLP curve** runs the listed currents until one
+  fails: the trigger voltage V_t1, the holding voltage and the on-resistance (the straight
+  line through the snapped-back points), the failure current I_t2. A pulse whose line voltage
+  50 Ω × I lies below V_t1 does not trigger the clamp.
+- **Put on the Sweep page** fills the form without running. The device file keeps the test in
+  a few numbers: `transient.test = {"kind": "uis", "I": 25, "L": 4.7e-4, "VDD": 25, "RG": 25}`.
+
+**What the numbers mean.** In UIS the energy is E_AS = ½·L·I²·V_AV/(V_AV − V_DD): the
+inductor's own and what the supply adds while the current falls. The avalanche voltage V_AV
+lies above the cold breakdown voltage because the junction heats (+0.1 %/K in silicon) and
+the current's own space charge and resistance add to it. The junction's temperature peaks
+about halfway through the pulse. When it reaches the point where the hot junction makes more
+carriers by itself than its doping (about 700-750 K in silicon), the voltage collapses. In a
+short circuit the device carries its saturation current at the full supply: tens of kW/cm² in
+silicon, a MW/cm² in SiC, whose heat is made in a drift layer ten times thinner - so a SiC
+MOSFET lasts microseconds where an IGBT lasts tens.
+
+The templates under Devices → `Ruggedness (avalanche, short circuit, ESD)`; `⏱ Transient`
+(F6) runs each one:
+
+- **Si power MOSFET, avalanche energy (UIS)**: the IRLZ44N-like cell under its data sheet's
+  conditions (25 A, 470 µH, 25 V): 203 mJ in 167 µs, the junction at 565 K; it holds up to
+  33.6 A (365 mJ, 720 K) and fails at 35 A. The data sheet guarantees 210 mJ.
+- **SiC MOSFET 1200 V, short circuit**: a planar 1200 V cell, 10 mm² (37 mΩ), 800 V across it for 3 µs at
+  V_GS = 15 V: 1250 A/cm² at the peak, 2.9 J/cm²; the hottest node, in the top of the drift
+  layer, 958 K, the source's aluminium 766 K. It survives; the aluminium melts after 4.7 µs, with
+  18 V on the gate after 3.2 µs. Infineon guarantees 3 µs for a part of this class.
+- **Si IGBT 1200 V, short circuit**: a 110 µm field-stop cell, 40 mm², 600 V for 10 µs: 564 A/cm² at the
+  peak, 2.5 J/cm², 522 K. The same energy per area as in the SiC part, spread over ten times
+  the depth.
+- **ggNMOS ESD clamp, TLP pulse** and **human body model**: a 3.3 V clamp, 100 µm
+  wide. 0.5 A for 100 ns: it triggers at 9.2 V and holds 4.8 V at 4 mA/µm (510 K); the TLP curve
+  ends at 6.8 mA/µm (924 K), 0.9 A destroys it. A foundry's 3.3 V ggNMOS: 8.2 V, 4.4 V, 9.3 mA/µm.
+  A 1 kV discharge: 0.62 A at the peak, 525 K; it takes 1.59 kV and is destroyed at 1.66 kV.
+
+Limits: every cell of the die carries the same current and is as hot as the simulated one.
+Real parts fail in one weak or hot place first, so they fail earlier than this, and their
+data sheets guarantee less again: use the results to compare designs, not to rate a part.
+There is no current filament (the cell would have to be a whole die), no bond wire, no oxide
+wear and no crack; above ~600 K most material data are extrapolated.
+
 ## Grains, process defects and variability (0.3.4)
 
 Real devices are not perfect copies of their drawing: metal gates and
@@ -1702,7 +1852,7 @@ uniform. It replaces the local model where both are on; rectangular mesh
 | Template | Numbers | A/B variant |
 |---|---|---|
 | Esaki tunnel diode (Ge) | peak 160 A/cm² at +0.08 V, valley 0.02 A/cm² at 0.34 V (peak-to-valley ~9000: no excess current in the model), −2200 A/cm² at −0.2 V | local Hurkx model: no forward peak (2e-6 A/cm²), 2.3× the reverse current |
-| Tunnel FET (Si, double gate) | SS 38 mV/dec at its steepest, V_th 0.79 V, I_on 2.4e-9 A per cell (0.024 µA/µm), I_off 6e-16 A | local Hurkx model |
+| Tunnel FET (Si, double gate) | SS 38 mV/dec at its steepest, V_th 0.79 V, I_on 2.4e-9 A per cell (0.024 µA/µm), I_off below the resolution (under 1e-17 A) | local Hurkx model |
 | GAA nanosheet stack (3 sheets) | three 30 × 5 nm sheets, L_g 12 nm, inner spacers: V_th 0.27 V, SS 80 mV/dec, 104 µA per stack at 0.7 V, DIBL 97 mV/V | the wire stack |
 | GAA nanowire stack (3 wires) | three 8 nm wires: V_th 0.31 V, SS 77 mV/dec, 38 µA, DIBL 78 mV/V | the sheet stack |
 
@@ -1755,22 +1905,26 @@ uniform. It replaces the local model where both are on; rectangular mesh
   biases. The 65 nm NMOS aged with K = 4e11, n = 0.5 gives back 3.9e11 and
   0.497.
 - **Field plates**: a metal box in the field oxide on the anode's (or the
-  gate's) net. *Field plate: planar p+n junction edge* breaks down at 44.8 V
+  gate's) net. *Field plate: planar p+n junction edge* breaks down at 44.9 V
   with a 3 µm plate over 400 nm, 39.9 V without (the parallel-plane junction:
   ~52 V). *Field plate: LDMOS drain extension (off-state)*: a drift of twice
   the RESURF dose (2.1e12 cm⁻²) breaks down at 56.4 V at the field oxide's
   source-side edge; with the gate run on 3 µm over the oxide, 130.8 V. At the
-  RESURF dose (variants C, D) the plate costs voltage: 153 V without, 136 V
+  RESURF dose (variants C, D) the plate costs voltage: 153 V without, 137 V
   with it - plates pay where the drift is above RESURF. The LDMOS sweep takes
-  15-30 minutes. Plates on GaN HEMTs: not yet (the off-state does not
-  converge above ~20 V).
+  ~4 minutes (0.4; 15-30 before). *Field plate: 650 V GaN HEMT (off-state)* (0.4): 237 V
+  without plates (the drain's voltage piles up at the gate's edge), 887 V with
+  the gate's plate and 882 V with a second one on the source, which holds the
+  drain off the gate; a sweep to 1000 V takes 10-20 seconds and ends at the
+  breakdown by itself.
 - **Thyristor gate by arc length**: the BT151 template's gate sweep follows
   the curve through the trigger (V_GT 0.62 V) and back to V_G = 0 latched,
   ~1700 A/cm² where it blocked 3e-11 A/cm²: 74 points in ~40 s (the voltage
   sweep had 2-3 failed points and took 10-20 minutes).
 - **Avalanche knees cost less**: a sweep spends at most 12 failed solves on a
   knee and climbs it by current after two failed retries (the NPN BV_CES
-  template's sweep: ~4 instead of ~11 minutes, the same curve).
+  template's sweep: ~4 instead of ~11 minutes, the same curve). Since 0.4 it
+  starts the climb at the breakdown voltage itself (see *Impact ionisation*).
 
 ## Agent toolkit: design, check, run and judge devices without the window
 
@@ -1855,15 +2009,16 @@ sets the defaults and your choices override them.
 
 ## Validation
 
-`python3 validate.py` runs 552 checks against closed-form theory (about 60 min
-on two cores); `--templates` adds section 9: all 678 checks in about 65 min.
+`python3 validate.py` runs 583 checks against closed-form theory (about 60 min
+on two cores); `--templates` adds section 9: all 712 checks in about 65 min.
 `python tests/check_release.py` runs the release checks on your computer
-(sections 27 and 40-51, every section's first checks, the agent and platform
-tests, the GUI smoke test's 0.3.1 to 0.3.4 steps, every template's Run one
-after another in one session, the 65 nm and 1N4148 numbers; about 60-70
-min, `--full` about 4 h with every template's sweep). `python tests/template_cycle.py`
-alone runs every template in one session (`--sweep` what F6 runs,
-`--reverse` the menu backwards) and lists any that fail and writes one short report, `check_release_output.txt`.
+(sections 27 and 40-53, every section's first checks, the agent and platform
+tests, the GUI smoke test's 0.3.1 to 0.4 steps, every template's Run one
+after another in one session, the 65 nm and 1N4148 numbers; about 80 min,
+`--full` about 5 h with every template's sweep) and writes one short report,
+`check_release_output.txt`. `python tests/template_cycle.py` alone runs every
+template in one session (`--sweep` what F6 runs, `--reverse` the menu
+backwards) and lists any that fail.
 Each check prints PASS/FAIL with its tolerance, and the script doubles as an
 example of driving the core without the interface. The references are in
 [SOURCES](SOURCES.md).
@@ -1878,7 +2033,7 @@ example of driving the core without the interface. The references are in
 | 6 | MOS capacitor: flat band, ψₛ(V_T) = 2φ_F, inversion charge | 0.06 mV; dQ/dV = 0.96 C_ox |
 | 7 | Long-channel NMOS, linear region: I_D vs μQ_inv V_DS/L | +1.25 % |
 | 8 | 2-D BJT (band-gap narrowing, τ(N)): base current vs Gummel number | within 0.45 % |
-| 9 | (`--templates`) all 126 templates converge at their default bias | all converge |
+| 9 | (`--templates`) all 132 templates converge at their default bias | all converge |
 | 10 | CMOS inverter, FinFET | V_T ±0.48 vs ±0.46 V; V_M 1.14 V; SS 67 mV/dec, DIBL 28 mV/V |
 | 11 | Gate tunnelling: Tsu-Esaki kernel, thin SiO2, high-k, Fowler-Nordheim | kernel 0.01 %; 81 A/cm² at 1 V (1.2 nm); FN slope 2.25e10 V/m |
 | 12 | MLDA quantum confinement, Lombardi mobility | ΔV_th +57 mV, centroid 0.82 nm; universal curve within 18 % |
@@ -1921,10 +2076,13 @@ example of driving the core without the interface. The references are in
 | 49 | 0.3.3: a 40 %-relaxed SiGe film's stress, Matthews-Blakeslee (ε_MB(h_c) = f, h_c of Si0.8Ge0.2, the `mb` option), the 3-D stress of a 1 µm wide device against plane strain and of a 100 nm one with a −0.4 GPa trench, the hot-carrier ageing fit's round trip (K and n back from data made with them), the thyristor's arc-length gate sweep (V_GT, every point, still latched at V_G = 0) | exact; 13.4 nm; 0.1 %; σzz −0.18 against −0.06 GPa; K −2.2 %, n 0.497; 0.62 V, 74/74, latched/off 5.6e10 |
 | 50 | 0.3.4: a uniform 350 K map in the models against the device built at 350 K, a p+/n diode with 300 → 400 K across it at 0 V and its Kirchhoff at 0.6 V, Z_th(t) of a heated bar and of the bar on a 20 µm layer against the exact series, the layer's steady T_max, the energy in time with κ(T), c(T), two layers and an R_th, a heated start's layers, a PiN run in time to its steady state against the steady map, runaway against stable, Z_th's end and its Foster fit | 3e-12; 1e-24 A, 0; 2.2e-3 (both); 1e-10; 1e-10; 1e-8 K; 0.006 K, 3e-4; runs away at 32.5 ms / settles at 325 K; exact, 1 % |
 | 51 | 0.3.4: grains and variability - a work-function shift on every gate node against the same shift of the gate voltage (depletion to inversion), the barrier of the grain boundaries of p 1e18 poly-Si with 2e12 cm⁻² midgap traps against the exact sheet-charge solution (Seto plus the Debye tail), their area and states, a tilted boundary on a staircase mesh, random dopants (Poisson draw, the dopants kept through their charge clouds, the counts' variance), the same and another seed, a TiN gate's 60 % share, rough edges and surfaces (rms, autocorrelation), a rough gate's area and oxide | 6e-14 V; −0.16 %; exact; −0.08 %; 0.8 σ, exact, 1.003; identical / different; 60.1 %; +0.1 %, 0.369 (e⁻¹ = 0.368), the surface 3.9 %, the gate's edges −2.4 %; area exact, oxide mean +0.02 rms, σ −0.1 % |
+| 52 | 0.4: breakdown from the avalanche gain - the gain of a Si and a 4H-SiC junction below breakdown against the ionisation integral of the same field, BV of a 1e16 junction in Si, 4H-SiC and GaN against the depletion approximation's, the same with a thousand times the leakage, against the runaway of a sweep; an NPN's BV_CEO < BV_CES < BV_CBO, BV_CES against the snapback's trigger, (M_n − 1)·β = 1 at BV_CEO with M_n and β from separate solves; a 650 V GaN HEMT with its field plates against without; a voltage sweep in 2 V steps through the knee: the voltage at 0.1 A/cm² against BV from the gain, every point converged and none past BV a leakage; the I-V of a 1.7 µm, 2e16 drift that folds back against a dense current drive, a drift (3.7 µm, 1e15) that folds as it breaks down; a current drive that starts 0.06 % below a diode's breakdown: twice the current for half of 1 − gain; a power MOSFET in 4 V steps to 12 V past its breakdown: the voltage at 1 mA/cm² against BV from the gain, every point converged | −0.5 %, −0.4 %; 51.7 V (+0.06 %), 1951 V (+0.01 %), 2129 V (+0.01 %); 0.001 %; 0.02 %; 12.7 / 35.0 / 55.5 V, +2 %, 0.84; 882 against 237 V; exact; 51 points; 45.13 V (−0.001 %), 95.7 V; 2.000; 63.74 V, −0.003 %, 46 of 46 |
+| 53 | 0.4: ruggedness - the energy of an unclamped inductor in a diode's avalanche against L·I²/2·V_AV/(V_AV − V_DD), the junction's heating against a half-space under the same power, 50 V/ns on a bare diode (the overshoot while the avalanche builds up) against 20 ps steps, the same on a lightly doped drift, no step over an avalanche too small to see, an HBM discharge's peak current against the R-L-C circuit, a TLP pulse's load line, a short circuit's energy balance, the search for a limit | +0.07 %; −2.0 %; −0.3 %; −0.06 %; the peak +2.9 %; +0.05 %; exact; −0.01 %; the bracket within 5 % |
 
 ## Device templates
 
-The default bias is what **Run** solves; the sweep is what **Sweep** runs.
+The default bias is what **Run** (F5) solves; the sweep is what **Sweep** runs (F6: the
+button reads **Transient** or **Run AC** where the template is set to one).
 Currents are per simulated cell. Positive current flows into the device
 through that terminal. y is depth: the top surface is y = 0 in every template.
 
@@ -1969,8 +2127,9 @@ through that terminal. y is depth: the top surface is y = 0 in every template.
 | RW: GaN RF HEMT 28 V, GaN HEMT 650 V (GS66508) | RF HEMT; e-mode p-GaN gate | V_D 28 / 1 V | Drain / gate |
 | RW: Thyristor 800 V (BT151) | 4-layer pnpn; the gate trigger at V_GT 0.62 V | V_AK 2 V | Gate 0…1 V by arc length (0.3.3): up to the trigger (3 µA per cell), then back to V_G = 0 latched at ~1700 A/cm²; 74 points, ~40 s (the voltage sweep before: 2-3 failed points at the jump, 10-20 min) |
 | **Transient: Si PiN reverse recovery (t_rr)** | 600 V PiN diode (10 mm², τ = 1 µs), Sweep page in Transient mode: 10 A, then the source ramps to −300 V through 1.9 Ω | Source 20 V | Transient: I_RM −11.1 A, t_rr 615 ns, Q_rr 3.44 µC - see *Transient* |
-| **Field plate: planar p+n junction edge** (0.3.3) | A p+ anode implanted through a window in 600 nm of field oxide into a 1e16 drift; the anode metal run on 3 µm over 400 nm of oxide (B: no plate) | 0 V | Anode 0…−60 V: BV 44.8 V (no plate 39.9 V), the knee traced by current |
-| **Field plate: LDMOS drain extension (off-state)** (0.3.3) | Lateral DMOS, 400 nm field oxide over a 1.4e16 drift (2× RESURF), the gate run on 3 µm over the oxide; B no plate, C/D the RESURF drift 7e15 without / with the plate | 0 V | Drain 0…160 V: BV 130.8 V (B 56.4, C 153, D 136 V); 15-30 min |
+| **Field plate: planar p+n junction edge** (0.3.3) | A p+ anode implanted through a window in 600 nm of field oxide into a 1e16 drift; the anode metal run on 3 µm over 400 nm of oxide (B: no plate) | 0 V | Anode 0…−60 V: BV 44.9 V (no plate 39.9 V), the knee traced by current; ~3 min |
+| **Field plate: LDMOS drain extension (off-state)** (0.3.3) | Lateral DMOS, 400 nm field oxide over a 1.4e16 drift (2× RESURF), the gate run on 3 µm over the oxide; B no plate, C/D the RESURF drift 7e15 without / with the plate | 0 V | Drain 0…160 V: BV 130.8 V (B 56.4, C 153, D 137 V), folds back at 159 V; ~4 min |
+| **Field plate: 650 V GaN HEMT (off-state)** (0.4) | Lateral GaN HEMT with a p-GaN gate, L_gd 15 µm, a carbon-doped buffer, a plate on the gate (1.5 µm over 220 nm of nitride) and one on the source (4 µm over 420 nm); B the gate's plate alone, C none | 0 V | Drain 0…1000 V, the gate at 0 V: BV 882 V (B 887, C 237 V), from the avalanche gain; 10-20 s |
 | **Transient: PiN recovery, snappy (40 µm drift) / soft (100 µm drift)** (0.3.2) | The 600 V class PiN (1e14, τ = 1 µs) with a thin drift that punches through at 300 V, or a thick one that keeps plasma at the cathode; 10 A, a 1 µs ramp to −300 V through 1.9 Ω and 100 nH (A/B twins) | Source 20 V | Snappy: I_RM −22 A, t_rr 257 ns, softness 0.68, fitted Lauritzen-Ma τ 391 ns, T_M 43 ns; soft: −20 A, 516 ns, S 2.6, τ 966 ns, T_M 324 ns |
 | **Circuit: double-pulse test, Si power MOSFET, soft-recovery diode** (0.3.2) | The MOSFET double-pulse test with its freewheeling diode as a Lauritzen-Ma model (τ 10 ns, T_M 5 ns: the plain diode's stored charge, leaving with a tail) | - | E_on 7.05 µJ, I_D peak 34.7 A (plain diode: 7.53 µJ, 40.7 A); A/B twin with the plain diode (~6 min) |
 | **Transient: photodiode light pulse (BPW34 class)** (0.3.2) | The BPW34-class PIN (30 µm intrinsic) at −5 V through an ideal source; a 20 ns pulse of 850 nm light (0.1 ns edges) | - | I_ph 41.4 µA, rise and fall 1.5 ns, 98.4 % collected; −1 V variant: 7.0 / 11.8 ns, 94 % - see *Where the light goes* |
@@ -1983,7 +2142,8 @@ through that terminal. y is depth: the top surface is y = 0 in every template.
 | **Tunnel FET (Si, double gate)** (0.3.2) | p+ source, intrinsic 10 nm body under two gates (1 nm EOT), n+ drain, L_g 50 nm | V_G 1, V_D 0.6 V | Gate 0…1.2 V: SS 38 mV/dec, I_on 2.4e-9 A per cell |
 | **NAND flash: floating-gate cell / thick IPD; charge-trap cell (TANOS) / (SONOS); 6T SRAM cell (65 nm, half-cell)** (0.3.2) | Memory cells: see *Memory cells* (Analysis → Memory cell) | V_G 0, V_D 0.1 V (SRAM: the read bias) | I_D(V_G) 0…6 V (SRAM: the read transfer curve, Q floating) |
 | **Self-heating: …** (5) | Power MOSFET on-state (IRLZ44N-like), PiN at high forward current, NPN at a fixed V_BE on a good and on a poor heat sink, SOI LDMOS hot spot - see *Self-heating* | Run: the self-heated bias point | Isothermal output or Gummel curve |
-| **Electro-thermal: …** (5) | MOSFET short circuit (25 V, 10 µs), PiN surge current (300 A, 10 ms), NPN runaway in time and its stable twin, Z_th of a power MOSFET die - see *The heat in time* | Run: the transient with the heat in time (the Z_th template: the bias point, then Analysis → Thermal impedance) | - |
+| **Electro-thermal: …** (5) | MOSFET short circuit (25 V, 10 µs), PiN surge current (300 A, 10 ms), NPN runaway in time and its stable twin, Z_th of a power MOSFET die - see *The heat in time* | Transient (F6): the pulse with the heat in time; the Z_th template: Run (the bias point), then Analysis → Thermal impedance | - |
+| **Ruggedness: …** (5) (0.4) | A 55 V Si power MOSFET in avalanche (25 A, 470 µH: 203 mJ), a 1200 V SiC MOSFET and a 1200 V Si IGBT in short circuit, a grounded-gate NMOS clamp under a TLP pulse and under the human body model - see *Breakdown voltage and ruggedness* | Transient (F6): the pulse with the heat in time; Analysis → Breakdown and ruggedness: the limit | - |
 | **Variability: 45nm NMOS, …; Grains: …; Process defects: …** (5) | A 45 nm NMOS with TiN gate grains, the same with random dopants and rough gate edges (each a Monte-Carlo over seeds), a poly-Si resistor with trapping grain boundaries, a Schottky diode on a patchy metal, a p+n diode with an epitaxial spike - see *Grains, process defects and variability* | the NMOS V_G 1.0, V_D 0.05 V; the resistor 1 V; the diodes 0 V | the NMOS gate 0…1 V; the resistor 0…1 V; the Schottky −1.5…+0.7 V; the spike diode 0…−56 V |
 | **BJT design: …** (12) | The devices of the BJT design grid (Analysis → BJT design): emitter crowding, Kirk effect, Early effect, breakdown vs speed - a plain design and two fixes each | V_CE 2 V | Gummel plot, output curve or open-base sweep - see *BJT design* |
 
@@ -2111,6 +2271,18 @@ In short:
   its six neighbours and the field along J) are in the Jacobian, and the
   terminal's voltage counts as converged to the resolution its current's
   floor allows.
+* **Blocking devices** (0.4). Where a wide-gap device's currents lie below
+  their resolution, or Newton fails in a device that blocks (an IGBT, a
+  thyristor, an open base), Poisson's equation takes turns with one direct
+  solve per continuity equation (`gum_direct`): an elimination that only adds
+  positive numbers (Grassmann, Taksar and Heyman), so a density of
+  1e-40 cm⁻³ keeps its digits; the level of a floating region is
+  extrapolated. With impact ionisation on, the same factors give every
+  state's avalanche gain (`av_gain`). A sweep whose leakage is lost ends
+  where the gain reaches 1; one whose leakage is resolved goes on through
+  the knee with a current drive, and a state that conducts goes back to
+  Newton. Equations and pictures: [PHYSICS.md](PHYSICS.md).
+  `SEMISIM_DIRECT=0` switches it off, `2` takes it first in every solve.
 * **Stored charge.** `api3_carrier_sums` returns Σn dV and Σp dV; every sweep
   point records them (the quasi-static f_T).
 * **Transient.** The time derivatives of the carrier densities by BDF1/BDF2
@@ -2165,9 +2337,9 @@ In short:
   (its floor raised to the disagreement) where it does not - under strong
   generation (light) the solver's residuals at interior nodes outweigh the
   contact region's round-off. With impact ionisation or band-to-band
-  tunnelling on, the contact fluxes stay (near breakdown the tiny floors held
-  an open-base transistor's floating base to a balance its solve could not
-  meet). `SEMISIM_WCUR=0` switches it off.
+  tunnelling on, the contact fluxes stay, except where a floating terminal is
+  solved (0.4): the balance of an open base is a matter of its leakage, far
+  below the contact fluxes' floor. `SEMISIM_WCUR=0` switches it off.
 
 ## Limitations
 
@@ -2199,9 +2371,9 @@ In short:
   2-3 V Zener's temperature coefficient comes out near −0.03 %/K where real
   ones show −0.05 to −0.08 %/K.
 * **A fixed voltage inside the avalanche knee** is still ill-conditioned:
-  a sweep traces the knee with a current drive once it has jumped it (see
-  *Impact ionisation*), but a bias point (Run) asked for inside the knee
-  can fail - the red strip's `Trace breakdown` drives a current through it.
+  a sweep climbs the knee with a current drive (see *Impact ionisation*),
+  but a bias point (Run) asked for inside the knee can fail - the red strip's
+  `Trace breakdown` drives a current through it.
   A sweep with a floating terminal is not traced.
 * **Currents near avalanche** are converged to their resolution floor; when
   the multiplied current is below ~1e-16 A per cell it can still move by a
@@ -2254,7 +2426,7 @@ In short:
   mesh only; the layers below a heat sink are 1-D (no spreading in the solder
   and the copper); sweeps and snapback stay isothermal.
 * **Field plates** (0.3.3) are metal boxes on a contact's net, checked on a silicon junction's
-  edge; on GaN HEMTs the off-state does not converge above ~20 V yet. Sweeps are isothermal, transients too unless Heat in time is on; a circuit netlist holds one simulated device on at most
+  edge; their corners are sharp, so the peak field in the dielectric is overstated. Sweeps are isothermal, transients too unless Heat in time is on; a circuit netlist holds one simulated device on at most
   four circuit nodes; a large 3-D mesh or a prism mesh runs on the
   Gummel loop (minutes to hours); hard switching of a 2-D device takes minutes - hours if the circuit
   rings undamped (give the stray inductance a snubber: the time steps follow every cycle). The C-V sweep's

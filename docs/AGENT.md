@@ -46,6 +46,8 @@ without solving).
 | `calibrate DEVICE --data v_i.csv --fit PATH=LO:HI[:log] [--terminal T] [--scale log|lin]` | fit parameters to a measured I-V (Levenberg-Marquardt on log|I|): values, standard errors, fitted.json |
 | `transient DEVICE [--shape … --freq … --R … --L … --C … --Rload … --stabilize --netlist FILE --light-pulse "td,tr,tw,tf" --tau … --area … --heat SINKS --heat-dt K --heat-start steady --heat-stop K] [-o DIR] [--assess]` | time-domain run (the core's transient solver): reverse recovery, switching, rectification, stabilized cycles, the device in a circuit netlist, a photodiode's response to a light pulse; `--heat`: the temperature map in time (0.3.4) | `results.npz`, `transient.csv`, `transient.png`, `device.json`, `params.json` |
 | `zth DEVICE --sinks SINKS [--bias …] [--t0 S] [--t1 S] [--points N] [-o DIR]` | the thermal impedance Z_th(t) of the bias point (0.3.4), a Foster network fitted to it | `zth.csv`, `zth.png`, `device.json`, `params.json` |
+| `bv DEVICE [--terminal T] [--bias T=V,…] [--open T,…] [--sign blocking\|positive\|negative] [--vmax V] [--tol X] [-o DIR]` | the breakdown voltage of a terminal from the avalanche gain (0.4): seconds, silicon or wide-gap, an IGBT's or an open base's transistor action included; `--open Base`: BV_CEO, `--open Emitter`: BV_CBO | `bv.csv`, `bv.png`, `device.json`, `params.json` |
+| `rugged uis\|sc\|tlp\|hbm DEVICE [the test's numbers] [--area MM2 \| --width UM] [--sinks S] [--search] [--currents I1,I2,…] [-o DIR] [--assess]` | what the device takes (0.4), with the heat in time: an inductor's energy in avalanche, a short circuit, an ESD pulse (TLP, human body model); `--search`: the limit (`tlp`: the I-V curve of pulses) | as `transient`; a search: `runs.csv`, `rugged.png`, `device.json`, `params.json` |
 | `mc DEVICE [--seeds N] [--start S] [-o DIR] [--threads N] [--no-plot]` | Monte-Carlo over seeds (0.3.4): the device's sweep once per seed, every random seed (grains, random dopants, rough edges, oxide) moved on by S, S + 1, …; the mean, σ and range of V_th, SS, I_on, I_off (decades), BV, R_on | `mc.csv`, `mc.json`, `mc.png`; up to 36 seeds also `mc_grid.json` (+ `_results/`), a grid the window opens |
 | `waveform DEVICE --terminal T --shape sine …` | quasi-static response to V(t) (a quick sketch) | `waveform.csv`, `.png`, `.json` |
 | `cut DEVICE [--path 'x,y,z; x,y,z; …'] [--name P] [--straight] [--bias T=V,…] [--out FILE.csv]` | the bias point sampled along a path (a smooth curve through the points, or straight segments; default: the device's saved path): the bands, densities, net doping, \|E\|, the field along the path and the critical field, per sample's region; the field-line breakdown estimate | `*_cut.csv` |
@@ -95,8 +97,9 @@ Shortcuts: `--bias "Gate=1,Drain=0.05"`,
 From the device file alone (no solving), with the solver's own material parameters:
 
 - **Doping islands**: connected n- and p-type parts of the semiconductor, which contacts
-  touch them, which gates sit over them; islands with no contact (they float - the
-  open-base case that slows or stalls the Gummel loop when they block).
+  touch them, which gates sit over them; islands with no contact (they float: an open base, an
+  IGBT's or a thyristor's n⁻ layer. Since 0.4 a device that blocks with one is solved directly; its
+  breakdown voltage includes the transistor it opens - `bv`).
 - **Junctions**: for every touching n/p pair, along a line through it (both orientations
   when the junction has two large faces): V_bi, the depletion width at 0 V and at the
   largest reverse voltage the bias point and the sweep apply, the peak field, punch-through
@@ -383,9 +386,10 @@ their theory comparison and caveats, and never changes the program's source.
   boron penetration)` (metal and boron-penetration variants), `Field plate: planar p+n junction
   edge` (no-plate variant), `Field plate: LDMOS drain extension (off-state)` (a drift of twice the
   RESURF dose: 56.4 V without the gate plate, 130.8 V with it; the RESURF drift's variants show the
-  plate costing voltage there, 153 against 136 V). `RW: Si thyristor 800V (BT151)` now sweeps its gate by arc length.
+  plate costing voltage there, 153 against 137 V). `RW: Si thyristor 800V (BT151)` now sweeps its gate by arc length.
 - Sweeps into an avalanche knee spend at most 12 failed solves on it (`main.KNEE_FAILS`) and climb
-  it by current after two failed retries: the NPN BV_CES sweep went from ~11 to ~4 minutes.
+  it by current after two failed retries: the NPN BV_CES sweep went from ~11 to ~4 minutes (0.4: the
+  knee is climbed from the breakdown voltage itself, below).
 
 ## New in 0.3.4: the heat in time, layers below a heat sink, Z_th
 
@@ -453,6 +457,53 @@ their theory comparison and caveats, and never changes the program's source.
   epitaxial spike` (BV 36.0 V against 51.9 V without the spike, with a `snapback` line).
 - An I-V summary no longer finds an Esaki peak in currents below the resolution floor, nor a
   diode ideality on an avalanche knee (both came from noise or the reverse branch).
+
+## New in 0.4: breakdown voltage from the avalanche gain, ruggedness tests
+
+- `bv "RW: Si IGBT 1200V (IKW40N120)"` - the avalanche gain (pairs made per generated pair on its way
+  out; 1 at the breakdown) of the device solved without avalanche, stepped past the breakdown and
+  bracketed: 750 V in a minute or two, 1581 V for the C4D-class SiC JBS in 20 s. `params.json` `bv`:
+  `BV`; `kind` 1 (the avalanche alone) or 2 (with the transistor it opens - a loop gain of 1; then
+  `BV0` is the avalanche alone); `how` in words; `site` (nm), where most pairs are made; `Vleak`, from
+  where more than 1 mA/cm² flows without avalanche (punch-through: then the BV is not what limits the
+  device); the points `V`, `gain`, `gain0`, `I`. `BV_1d_estimate`: `check`'s 1-D ionisation integral of
+  the junction that blocks. The terminal: the drain, collector or cathode, a thyristor's anode, or
+  `--terminal`; the direction: what its junctions block. A rectangular mesh only.
+- `rugged uis DEVICE --I 25 --L 470u --VDD 25 --RG 25 --area 5` - unclamped inductive switching. The test
+  goes into the device file as `transient.test = {"kind": "uis", "I": 25, "L": 4.7e-4, …}`; the circuit,
+  the run's length and the plotted terminal follow from it (`transient dev.json` runs it as well;
+  another source or circuit drops it). Keys: `uis` I, L, VDD, RG, Von, Voff, edge, BV; `sc` V, tp, Von,
+  Voff, RG, Ls, tail; `tlp` I, tr, tw, Z0; `hbm` V, C, R, L; all: Tmet (933 K), t_end, hi. A device
+  without a gate gets an ideal switch beside it for `uis`; impact ionisation is switched on.
+- `params.json` `rugged`: `ok`, `why` in words, `crit` (`T`: the hottest node reached 1500 K; `metal`: a
+  contact's metal melts; `collapse`: the voltage fell with the current still flowing; `runaway`: the
+  current grows after a short circuit's turn-off; `unfinished`: no verdict), `t_fail`; die values `EAS`,
+  `IAS`, `VAV`, `tAV`, `BV0` (uis); `Ipk`, `Jpk`, `Jend` (A/cm²), `esc` (J/cm²), `t_met` (sc); `Vpk`, `Vt`,
+  `It`, `Jt` (A/µm), `snap` (tlp, read at 70-90 % of the pulse); `Ipk`, `trise`, `Vpk`, `E` (hbm); `Tpk`,
+  `t_Tpk` and `Tcon`, the hottest point under each contact. `--assess` compares E_AS with ½·L·I²·V_AV/(V_AV − V_DD), V_AV with
+  the breakdown voltage, the heating with two closed forms, the numbers with what real parts take.
+- `--search`: a cold device per pulse, the stress up or down until the largest that held and the smallest
+  that failed are within `--tol` (5 %): `uis` the current, `hbm` the pre-charge, `sc` the pulse's length
+  (a failure during the pulse tells it at once). `tlp --search`: the curve, `--currents 0.2,0.3,0.5`.
+  `params.json` `rugged`: `lo` (the largest that held), `hi` (the smallest that failed), `points`; the curve's
+  `Vt1`, `Vh`, `Ron`, `It2`, `Ifail`. `device.json` is the last stress that held. Each run takes minutes for a 2-D
+  cell: give the search time.
+- `check`'s `junctions` name their two islands (`p`, `n`).
+- A voltage sweep with impact ionisation on finds its breakdown on the way out, from the avalanche gain,
+  steps up to it and climbs the knee from there by a current drive: every point of the knee converges, and
+  `metrics.BV` is the voltage at which the gain reaches 1 (`BV_how` says so). A state past it that carries only
+  the leakage, not multiplied, counts as failed. `sweep.folds_back_at_V`: above this voltage the I-V has no state
+  on its branch (snapback at a high current); the sweep ends there, its last points up to 2 % back from it.
+- A sweep with an open terminal and impact ionisation (BV_CEO) ends two points after the open base's
+  transistor runs away; `BV` is the middle of the step in which the current jumps, halved five times
+  (`BV_how` says so). Results of 0.2.9 to 0.3.4 for such sweeps were too high (the NPN template 21 V
+  instead of 12.2 V): run them again. `bv --open Base` reads ~4.5 % above the sweep: its loop gain is taken
+  at the leakage without avalanche.
+- Templates `Ruggedness: Si power MOSFET, avalanche energy (UIS)` (203 mJ at 25 A, 565 K; the limit
+  33.6 A), `… SiC MOSFET 1200 V, short circuit` (3 µs at 800 V: 958 K), `… Si IGBT 1200 V, short circuit`
+  (10 µs at 600 V: 522 K), `… ggNMOS ESD clamp, TLP pulse` (V_t1 9.2 V, I_t2 6.8 mA/µm) and `… human body
+  model` (1.59 kV for 100 µm); `Field plate: 650 V GaN HEMT (off-state)` (882 V with its plates, 237 V
+  without).
 
 ## For developers
 

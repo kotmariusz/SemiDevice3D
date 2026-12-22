@@ -211,6 +211,20 @@ correction (the same factors, the new residual) has shrunk.
   channel converges linearly (a GaN HEMT at 0.75 per iteration, 40
   iterations; with them in 4-6). Far from the solution they are left out:
   the lagged iteration is the more robust there.
+* **Carriers in balance** (0.4). At the edges of a depletion layer, and in the
+  tail that the holes of a p⁺ region reach into the junction's peak field, a
+  strong drift and a strong diffusion cancel, and the density follows the
+  potential as $`e^{\mp\psi/V_T}`$. A linear update leaves the two out of
+  balance by the square of the relative change: nothing to those carriers, but
+  thousands of times a leakage. The avalanche model takes that flux for a
+  current and the peak field multiplies it, so that the next iteration answers
+  to an avalanche that is not there (four times the real one on a 34 V diode's
+  knee; a current drive ended 0.2 V off, or nowhere). With impact ionisation on,
+  the share of a density that is in balance (1 less its flux over the larger of
+  the flux's two parts) therefore moves by $`e^{y}-1`$ instead of its linear
+  update $`y`$. The last steps, once no potential moves by more than a microvolt,
+  are linear again: at a fixed potential the equations are linear in the
+  densities, and $`y`$ solves them exactly.
 * **Reused factors.** While the updates shrink at least threefold per
   iteration, the next one reuses the last factorisation (a simplified
   Newton step costs a solve, ~10 % of a factorisation); the final step of a
@@ -338,6 +352,74 @@ flowchart LR
   whose current falls is solved again with the generation lagged: with the
   exact derivatives a point close to breakdown can accept a state that is
   no solution (a tiny update no longer means a small residual).
+* **The knee from below** (0.4). A sweep with impact ionisation knows the
+  breakdown voltage before it gets there. The avalanche gain $`g`$ of the
+  states on the way out (*The avalanche gain and the breakdown voltage*, below)
+  is nearly straight as $`\ln g`$ against $`1/V`$, and the voltage where it
+  reaches 1 is the knee's vertical asymptote. Below it a steady state exists at
+  every voltage, the leakage multiplied by $`1/(1-g)`$. The sweep steps up to
+  it, each time by 4/5 of what is left and to five times the current, until
+  that current stands a thousand times above its resolution; from there a
+  current drive takes it through the knee to the sweep's next voltage. The start
+  matters: next to the breakdown the round-off of the currents is multiplied
+  like the leakage, and from a current of a hundred resolution floors a current
+  drive does not find its first point. A leakage that does not grow with the
+  gain, at its floor or on another way than the avalanche, shows no knee: the
+  sweep ends within 0.25 % of the breakdown, because the solvers of such a
+  device take a minute and more for a step where $`1-g`$ is a thousandth. The
+  drift region's carriers move at their saturation velocity in the knee, so the
+  derivatives of the avalanche's generation contain those of the mobility too:
+  without them the knee of a 60 V power MOSFET converged by a factor of two per
+  iteration at 0.2 µA and not at all at 1 µA, with them in 4 iterations per
+  point.
+* **States that do not exist** (0.4). Above the breakdown only the carriers' own
+  space charge or a series resistance holds the current. A state there that
+  carries less than 1 mA/cm² while its gain is 1 or more is the leakage, not
+  multiplied, which a solver took for the solution: it counts as failed.
+* **What the Gummel loop leaves of the multiplication** (0.4). The loop lags the
+  generation: a round adds the fraction $`1-g`$ of what is missing, and the loop
+  ends when a round changes little. A multiplied leakage came out up to three
+  times too small that way, a current past the knee up to 1 %. The potential is
+  right by then, and at a given potential the pairs' equations are nearly
+  linear, so a few Newton steps with the generation's derivatives take the
+  state the rest of the way.
+* **Folds** (0.4). At a high current the avalanche's own carriers shape the
+  field. The electrons that cross an n drift compensate its donors and then
+  outnumber them, the field grows again at the far end, and pairs are made at
+  both ends for less voltage (Egawa 1966); or the current opens a parasitic
+  transistor. The voltage then falls while the current rises, and above the fold
+  a voltage sweep has no next point. A current drive follows the curve; once the
+  voltage has come back by 2 %, its highest value is reported as the voltage at
+  which the device snaps back. A 1.7 µm drift of 2e16 cm⁻³ breaks down at 33.8 V
+  and folds at 45.1 V (validate.py section 52); a drift that is depleted from
+  end to end before the breakdown has no rising branch at all, and folds where
+  it breaks down (3.7 µm, 1e15 cm⁻³: 95.7 V).
+* **Blocking devices whose leakage is lost** (0.4): a GaN HEMT or a SiC
+  MOSFET that is switched off holds $`10^{-36}`$ to $`10^{-96}`$ carriers per
+  cm³ in its depletion layers. The coupled Newton then starts from the
+  quasi-Fermi levels of carriers that are not there; where the potential
+  moves next they come back as a charge that pins it, and the depletion edge
+  creeps by about a volt per iteration. Such a device takes another path: a
+  Gummel loop in which Poisson's equation is solved with every carrier too
+  thin to matter taken out of the way, and each continuity equation is solved
+  *directly*, in unknowns in which the elimination loses nothing. In the
+  unknowns (outflow coefficient) × (density) the matrix of one carrier's
+  equation is a conservation law - what leaves a node arrives in its
+  neighbours or is lost - so each pivot can be summed up from the entries of
+  its column instead of being what a subtraction leaves (Grassmann, Taksar
+  and Heyman 1985; O'Cinneide 1993). Every number stays a sum of terms of one
+  sign, and each density comes out right to its last digits, whether it is
+  $`10^{20}`$ or $`10^{-90}`$, also in a floating region whose only way out is
+  a junction leaking $`10^{-30}`$ of its internal fluxes. A step of 50 V
+  takes 2-5 rounds. (A floating region that only a trickle reaches - an open
+  emitter behind a punched-through base - closes a nearly constant fraction of
+  its remaining distance per round instead; once two rounds in a row show the
+  same ratio its level jumps to the limit of that geometric series, Aitken's
+  extrapolation, and the next rounds confirm it.) It goes first in a wide-gap device whose terminal
+  currents lie below their resolution, and gets its turn in any device that
+  blocks (no terminal above 1 mA/cm²) where the Newton path fails: an IGBT
+  or a thyristor in forward blocking, whose base floats between two
+  junctions.
 
 Each frame below is one converged solve of this loop: a 1-D silicon p-n
 junction (10¹⁷ cm⁻³ on both sides) with the anode stepped from −2 V to
@@ -391,6 +473,33 @@ flowchart TD
   re-evaluated at every iteration but held in the Jacobian. Large 3-D meshes
   use the Gummel loop of section 4 with the storage terms in (slower:
   minutes to hours).
+* **Levels that fail** (0.4) are tried again from their start before the step
+  is given up. First with the trace carriers' own start: minority carriers
+  swept out of an n⁺ region extrapolate to $`10^{-16}`$ cm⁻³ and leave a
+  singular matrix, so they are taken from their own continuity equation and
+  keep pivots of their own size. Then with the avalanche generation's exact
+  derivatives in the Jacobian - a device that clamps its circuit in
+  breakdown has a gain near 1, and a generation that lags the iteration
+  converges as slowly as $`\text{gain}^k`$. What helped stays on for the rest
+  of the run. And where a depletion edge sweeps a node empty faster than the
+  steps follow, the second-order formula's history
+  $`(1+\omega)\,n(t) - \omega^2/(1+\omega)\,n(t-h_\text{prev})`$ goes
+  negative and asks for a negative density: that step is taken with backward
+  Euler, whose history is the density itself.
+* **An avalanche that starts from nothing** (0.4). Past the breakdown voltage
+  a trace of carriers multiplies as $`e^{st}`$ and takes tens of e-folds from
+  the leakage to a current that the terminals see. The state *without* that
+  current solves the implicit equations of a long step just as well, so a
+  step longer than $`1/s`$ skips the growth, and the error estimate, blind to
+  a trace, lets the voltage run away (a 21 V diode reached 190 V at 20 V/ns).
+  With impact ionisation on, each accepted level is therefore asked for its
+  growth rate $`s`$: the loss rate which, added to both continuity equations,
+  brings the avalanche gain (below) back to 1. A step with $`hs > 0.5`$ is
+  taken again with $`0.35/s`$, and the next one is at most $`0.4/s`$, until
+  the avalanche carries a tenth of the run's largest current and the error
+  estimate sees it. What remains is physical: a voltage that rises within a
+  nanosecond overshoots, because the avalanche needs that time to build up
+  from the leakage (delayed breakdown).
 * **The circuit.** One terminal is driven by a source through a series
   $`R`$ and $`L`$, or by a current source; optionally a load capacitor
   $`C`$ (with a resistor across it) in series. In the Newton path the
@@ -638,6 +747,107 @@ breakdown voltage by scaling that line's field like an abrupt junction's
 depletion layer ($`E \to kE(x/k)`$, the drop $`\to k^2`$ times) until the
 integral is one.
 
+### The avalanche gain and the breakdown voltage (0.4)
+
+At a given potential the avalanche is linear: the pairs generated somewhere,
+$`g(\mathbf r)`$, drift apart, and on their way out they make others,
+$`g' = Kg`$. $`K`$ is applied by solving both continuity equations for the
+source $`g`$ and taking the generation that the two currents cause. The steady
+state
+
+```math
+g = g_\text{leak} + K g
+```
+
+exists as long as the largest eigenvalue of $`K`$ - the **avalanche gain**,
+the number of pairs that one pair makes before it has left, once their
+distribution has settled - is below 1; it multiplies the leakage by
+$`1/(1-\text{gain})`$ and, however small the leakage, has no solution at 1.
+In one dimension that condition is the ionisation integral; $`K`$ is the same
+thing in three. The eigenvalue comes from a small Krylov space of $`K`$, whose
+solves reuse the factors of section 4's direct continuity solve, so it costs
+about as much as one bias point. The space is built again from the distribution
+that it found until the eigenvalue stands to 10⁻⁴: where two places of a device
+have nearly the same gain (the cell of a power MOSFET), the first one still mixes
+them and lies up to 1 % high.
+
+The breakdown voltage tool solves the device with the avalanche model *off*,
+where a state exists at every voltage, and looks for gain = 1. No current has
+to be resolved: a SiC diode that leaks $`10^{-20}`$ A gives its breakdown
+voltage as exactly as a silicon one (three abrupt junctions in Si, 4H-SiC and
+GaN agree with the ionisation integral of the depletion approximation's field
+to 0.06 %).
+
+**The loop gain.** The potential does not stand still when the avalanche's
+carriers collect in a region they cannot leave (holes in a p base, electrons in
+an n base): they open the junction beside it, and what that injects ionises
+again. The same Krylov space is therefore built
+a second time with $`K`$ applied through the *coupled* system: the pairs feed
+both continuity equations of the Newton matrix (with Poisson's equation, the
+contacts and the circuit's terminals in it), and the currents change with all
+three unknowns. The largest eigenvalue is now the gain of the avalanche and the
+transistors together: for an open base it reaches 1 where
+$`(M-1)\,\beta = 1`$, the textbook condition for BV_CEO; for a thyristor or an
+IGBT where the middle junction's avalanche closes the loop of its two
+transistors. The device breaks down at the lower of the two voltages. The loop
+gain is linear: it says where the off state becomes unstable at the currents
+of that state, the leakage without avalanche. An open base's β grows with the
+current, and the leakage that the avalanche multiplies is larger; a sweep of
+such a device therefore runs away a little earlier (the NPN template at 12.2 V
+against 12.7 V; at 2.5 V the thin-collector design of the BJT grid has a loop
+gain of 0.50 without avalanche in the state and 0.62 with it).
+
+A sweep uses the gain too: a step of a blocking device that ends beyond gain 1
+is followed back to where it is 1, and the sweep reports that voltage as the
+breakdown.
+
+### Ruggedness tests (0.4)
+
+Avalanche energy, short circuit, TLP and HBM are transients with the heat in
+time (above) and a small netlist: an inductor with an ideal freewheel for UIS,
+a stiff supply with a stray inductance for the short circuit, a 50 Ω line with
+its pulse, a capacitor behind 1.5 kΩ and 5 µH. What the run is checked against:
+
+* **UIS**: the inductor's current falls at $`(V_{AV}-V_{DD})/L`$, so the
+  energy in the device is $`E_{AS} = \tfrac12 L I^2\,V_{AV}/(V_{AV}-V_{DD})`$
+  (0.07 % in validate.py). The power falls linearly from
+  $`P_0 = V_{AV}I`$ to zero in $`t_{AV}`$; made at the surface of a thick slab,
+  that raises the surface by at most
+  $`\Delta T = 0.532\,P_0\sqrt{t_{AV}}\,/\sqrt{\kappa\rho c}`$, at
+  $`t_{AV}/2`$ (1.9 % in validate.py, whose heat is made within 3 µm).
+* **Short circuit**: at constant power, $`\Delta T = 1.128\,P_0\sqrt{t}\,/
+  \sqrt{\kappa\rho c}`$ bounds the temperature from above; the heat spread
+  evenly over the drift layer and its diffusion length bounds it from below.
+* **The end of a device.** The hottest node at 1500 K; a contact's hottest
+  point at the melting point of its metal; after a short circuit's turn-off a
+  current that grows again (the leakage of the hot blocking junction feeds
+  itself: $`dP/dT`$ exceeds what the heat's path carries away); in avalanche a
+  voltage below 60 % of its peak for good while the current still flows. This
+  last one is thermal breakdown: at 700-750 K the pairs that heat generates in
+  the junction's depletion layer carry the whole current, no avalanche is
+  needed any more and the voltage collapses.
+
+Every cell of the die carries the same current here. Real failures start in
+one cell, one filament or one hot spot, so real limits are lower.
+
+### Materials at high voltage and temperature (0.4)
+
+* **4H-SiC, saturation velocity.** Electrons: $`v_\text{sat} = 2.2\times10^7
+  (T/300)^{-0.46}`$ cm/s and $`\beta = 1.20\,(T/300)^{0.88}`$ (Hatakeyama et
+  al. 2013); a short-circuited SiC MOSFET sees 600-1200 K, where the constant
+  values used before gave 40-90 % too much. The values at 300 K are unchanged.
+* **4H-SiC, impact ionisation.** The phonon factor
+  $`\gamma = \tanh(\hbar\omega/2kT_0)/\tanh(\hbar\omega/2kT)`$ with
+  $`\hbar\omega = 0.19`$ eV scales both the coefficients' $`a`$ and $`b`$, as
+  for silicon: 1 at 300 K, the breakdown voltage +5 % at 600 K.
+* **Silicon holes.** Van Overstraeten and de Man give holes two sets of
+  coefficients, below and above $`4\times10^5`$ V/cm. With the phonon factor
+  both sets shift, and at $`T \ne 300`$ K the two laws no longer met at that
+  field: the coefficient jumped there. The switch now sits at
+  $`\gamma E_0`$, where they do meet. At 300 K nothing changes; the breakdown
+  voltage of a 1e16 junction rises by 0.3 % at 350 K, 0.8 % at 400 K and 2.5 %
+  at 600 K.
+
 ### Process implants (0.3.1)
 
 A recipe (ion, energy $`E`$, dose $`\Phi`$) takes the projected range
@@ -872,7 +1082,7 @@ $`\ln K`$ is the least-squares fit of $`\ln|\Delta V_{th}| = \ln g_n(Kt^n)`$.
 | Subthreshold swing | the steepest decade of the transfer curve above the current floor |
 | Capacitances | quasi-static: the electrode charges (Gauss's law) of two solves at $`V \pm \delta V`$, as a matrix; or at a frequency: $`\text{Im}\,Y/\omega`$ from small-signal AC |
 | Transit frequency $`f_T`$ | AC tab: where $`|h_{21}| = 1`$; I-V tab (BJT sweeps): quasi-static, $`g_m / (2\pi\,C_\text{in})`$ with $`C_\text{in}`$ from the stored charge |
-| Breakdown voltage | where the current runs away with impact ionisation on; from one solution: the field-line estimate (above) |
+| Breakdown voltage | where the current runs away with impact ionisation on; without a current, where the avalanche gain reaches 1 (0.4, above); from one solution: the field-line estimate (above) |
 | $`R_\text{DS(on)}`$, $`R_\text{on,sp}`$ | 1 / slope of the output curve near $`V_{DS} = 0`$; times the cell's area |
 | $`t_\text{rr}`$, $`Q_\text{rr}`$, $`I_\text{RM}`$ | IEC 60747-2: from the zero crossing to where the line through 90 % and 25 % of $`I_\text{RM}`$ reaches zero |
 | Rectification $`\eta`$, ripple, load voltage | over the last (stabilized) period |
@@ -883,9 +1093,9 @@ parameter table and the Transient tab.
 ## 7. How it is checked
 
 `python3 validate.py` runs the core against closed-form theory and exact
-solutions: 552 checks in 50 sections (about 60 minutes on two cores);
-`--templates` adds section 9, every one of the 126 templates at its default
-bias: 678 checks. Each check prints its value, the reference and the
+solutions: 583 checks in 52 sections (about 60 minutes on two cores);
+`--templates` adds section 9, every one of the 132 templates at its default
+bias: 704 checks. Each check prints its value, the reference and the
 tolerance. Some of them:
 
 | Check | Agreement |
@@ -895,7 +1105,8 @@ tolerance. Some of them:
 | Long-base diode current against Shockley's theory | within 0.5 % |
 | Schottky diodes against Crowell-Sze thermionic emission | within 0.22 % |
 | Prism mesh against the rectangular mesh (same device) | 1e-5 at every node |
-| Avalanche breakdown against the ionisation integral | within 0.2 % |
+| Avalanche breakdown against the ionisation integral | sweep within 0.2 %; avalanche gain (Si, 4H-SiC, GaN) within 0.06 % |
+| Avalanche energy of an unclamped inductor against $`\tfrac12LI^2V_{AV}/(V_{AV}-V_{DD})`$; the junction's heating against a half-space | 0.07 %; 1.9 % |
 | BDF1 / BDF2: observed order of accuracy | 0.99 / 2.01 |
 | Diode storage time against Kingston's formula | within 3 % |
 | Stabilized cycles of an RC load against the phasor solution | 2e-5 |
@@ -928,6 +1139,8 @@ largest open point (see [Status](../README.md#status)).
 | Sparse direct solver: nested dissection, multifrontal LU, z-layer reduction | `sp_analyse`, `sp_factor`, `sp_solve`, `nw_zcheck` |
 | Gummel map with Anderson acceleration | `gummel` |
 | Continuation, terminal currents | `cont_path`, `report_currents` |
+| Blocking devices: the direct continuity solves; the avalanche gain, the loop gain, the growth in time | `gum_direct`, `sp_factor_cons`; `av_gain`, `avk_loop`, `api3_tr_growth` in `semiconductor_3d.c` |
+| Breakdown voltage from the gain; ruggedness tests | `gain_breakdown`; `rug_*` in `main.py` |
 | Transient: storage terms, BDF, coupled Newton, circuit | `api3_tr_*`, `nw_solve` in `semiconductor_3d.c` |
 | Transient driver: steps, error control, stabilized cycles | `run_transient` in `main.py` |
 | Sweeps, adaptive refinement | `run_sweep`, `amr_run` in `main.py` |
