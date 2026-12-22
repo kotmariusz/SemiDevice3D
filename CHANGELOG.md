@@ -162,6 +162,13 @@
   impact ionisation, band-to-band tunnelling, a temperature map or in a
   transient. Newton also takes a step at its round-off floor as
   converged only with freshly factored Jacobians.
+- Terminal currents keep more digits. The band-edge difference along a
+  mesh edge no longer carries the last digit of ln N_c, which a gcc 15
+  build rounded one way in the equations and another way in the terminal
+  currents: 2.3e-16 A at each n+ contact of the 100 nm planar NMOS of the
+  short-channel grid (0.14 % of its off-state current), 1.5e-6 of the
+  collector current in the sum over a BJT's terminals at V_BE 0.55 V
+  (now 2e-9). `validate.py` sections 8 and 24 failed there on it.
 - `validate.py`: section 50's zero current with a temperature gradient is
   compared with the state's resolution floor (a gcc 15 build gives 1.6e-19
   A, gcc 13 5e-25 A), section 29's netlist against the built-in circuit to

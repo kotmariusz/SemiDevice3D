@@ -1008,9 +1008,20 @@ static inline double pK(const Dev *d, size_t k, double psi, double qp){
     const Mat *m=MK(d,k); return exp(clampe(m->lnv+d->bgn[k]+d->qcp[k]+d->fdp[k]+(qp-psi)/m->VT));
 }
 /* band-potential differences of an edge a->b (units of VT): electrons
-   D = dpsi/VT + d(ln Nc_eff), holes D = dpsi/VT - d(ln Nv_eff) */
-static inline double dlnc(const Dev *d, size_t a, size_t b){ return lncK(d,b)-lncK(d,a); }
-static inline double dlnv(const Dev *d, size_t a, size_t b){ return lnvK(d,b)-lnvK(d,a); }
+   D = dpsi/VT + d(ln Nc_eff), holes D = dpsi/VT - d(ln Nv_eff).
+   Term by term, ln Nc itself (~58) left out inside one material: its last
+   digit, 7e-15, is 4e-15 of the one-way fluxes at a heavily doped contact,
+   and a gcc 15 core rounded it one way in the equations and another in the
+   terminal currents - 2.3e-16 A at each n+ contact of a 100 nm NMOS, 0.14 %
+   of its off-state current (0.3.4) */
+static inline double dlnc(const Dev *d, size_t a, size_t b){
+    double x=(d->bgn[b]-d->bgn[a])+(d->qcn[b]-d->qcn[a])+(d->fdn[b]-d->fdn[a]);
+    return d->mat_idx[a]==d->mat_idx[b] ? x : x+(MK(d,b)->lnc-MK(d,a)->lnc);
+}
+static inline double dlnv(const Dev *d, size_t a, size_t b){
+    double x=(d->bgn[b]-d->bgn[a])+(d->qcp[b]-d->qcp[a])+(d->fdp[b]-d->fdp[a]);
+    return d->mat_idx[a]==d->mat_idx[b] ? x : x+(MK(d,b)->lnv-MK(d,a)->lnv);
+}
 /* 0.3.4 electro-thermal: an edge whose nodes hold different temperatures
    (thermal bins, tb_apply).  Each node keeps n = N_c exp(-(E_c - E_Fn)/kT)
    at its own T; the SG flux takes the edge's mean inverse thermal voltage

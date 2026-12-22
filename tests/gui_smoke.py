@@ -278,7 +278,7 @@ try:
         log = app.res_log.get("1.0", "end"); assert "Self-heating: P =" in log and "T_max" in log, log[-500:]
         assert app.sol is not None and app.sol.get("Tlat") is not None and app.sol["Tlat"].max() > 300.5, "T map"
         app.nb.select(app.ts); app.sl_qty.set("lattice T"); app._upd_slice(); pump(0.4)
-        d = app._device_json(); assert d["solver"]["selfheat"] == {"on": True, "sinks": {"Bulk": 0.0}}, d["solver"]
+        d = app._device_json(); assert d["solver"]["selfheat"] == {"on": True, "sinks": {"Bulk": 0.0}, "local": False}, d["solver"]
         app.sh_on.set(False); app.sh_sinks.set("")
     step("Fermi-Dirac switch; self-heating of the bias point, the lattice-T slice, the device file", fd_selfheat)
 
