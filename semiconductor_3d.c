@@ -1,5 +1,5 @@
 /*
- * semiconductor_3d.c - SemiSim 3D 0.1 core: 3D drift-diffusion on non-uniform
+ * semiconductor_3d.c - Simulatoriusz 0.1 core: 3D drift-diffusion on non-uniform
  * tensor grids and triangular-prism meshes (box method)
  *
  * Transport core:
@@ -76,7 +76,7 @@ static double phys_ram_bytes(void){
 #endif
 }
 
-/* An environment variable (tuning knobs, SEMISIM_*).  On Windows it is read
+/* An environment variable (tuning knobs, SIMULATORIUSZ_*).  On Windows it is read
    from the process environment itself: a core linked to another C runtime
    than Python's would not see os.environ changes through getenv(). */
 static const char *env_get(const char *name){
@@ -166,7 +166,7 @@ enum { K_SEMI=0, K_INS=1, K_METAL=2 };
    6 arrays but its 6e-8 rounding, re-applied every Gummel iteration in
    velocity-saturated channels, leaves a ~1e-8 V noise floor on phi_n. */
 #define AA_MAX 12          /* max Anderson depth (memory: 24 B/node per level) */
-#ifdef SEMISIM_FLOAT_MU
+#ifdef SIMULATORIUSZ_FLOAT_MU
 typedef float mu_t;
 #else
 typedef double mu_t;
@@ -763,7 +763,7 @@ static void mat_init(Mat *m, int id, double T){
                 gets (see semidefects.py) */
         m->insulator=1; m->Eg=10.; m->chi=0.; m->eps_r=1.0e3; m->mt_e=1.; m->mt_h=1.; break;
     default:
-        fprintf(stderr,"semisim: WARNING unknown material id %d, using Si\n",id);
+        fprintf(stderr,"simulatoriusz: WARNING unknown material id %d, using Si\n",id);
         mat_init(m,0,T); return;
     }
     if(!m->insulator && !(m->mq_e1>0.)){    /* generic: DOS-like single masses */
@@ -1719,7 +1719,7 @@ static void tun_build(Dev *d){
         if(cn->snl<1) continue;
         if(!tun_push(d,d->rob_k[r],d->rob_A[r],c,cn->face,cn->snl,cn->smat,cn->st)) return;
     }
-    if(d->verbose) fprintf(stderr,"semisim: %d tunnelling paths, %d column nodes\n",d->n_tp,d->n_col);
+    if(d->verbose) fprintf(stderr,"simulatoriusz: %d tunnelling paths, %d column nodes\n",d->n_tp,d->n_col);
 }
 
 /* ---------------------------------------------- unstructured counterparts */
@@ -1822,7 +1822,7 @@ static void tun_build_graph(Dev *d){
         double u[3]={0,0,0}; int f=cn->face; u[f/2] = (f&1) ? 1. : -1.;   /* outward normal of the face */
         if(!tun_push_g(d,d->rob_k[r],d->rob_A[r],c,u,0.,cn->snl,cn->smat,cn->st)) return;
     }
-    if(d->verbose) fprintf(stderr,"semisim: %d tunnelling paths, %d column nodes (graph)\n",d->n_tp,d->n_col);
+    if(d->verbose) fprintf(stderr,"simulatoriusz: %d tunnelling paths, %d column nodes (graph)\n",d->n_tp,d->n_col);
 }
 
 /* Metal (thermionic-emission) contacts.  Every semiconductor node of such a
@@ -1941,7 +1941,7 @@ static int traps_build(Dev *d){
             d->tr_cn[e]=s->sn*vn; d->tr_cp[e]=s->sp*vp;
         }
     }
-    if(d->verbose) fprintf(stderr,"semisim: %d trap entries (%d species) on the mesh\n",d->n_tr,d->n_tsp);
+    if(d->verbose) fprintf(stderr,"simulatoriusz: %d trap entries (%d species) on the mesh\n",d->n_tr,d->n_tsp);
     return 1;
 }
 
@@ -2094,7 +2094,7 @@ static int coul_build(Dev *d){
     }
     free(qu); free(inq);
     d->lbc=1;
-    if(d->verbose) fprintf(stderr,"semisim: %d interface nodes for Coulomb scattering\n",cnt);
+    if(d->verbose) fprintf(stderr,"simulatoriusz: %d interface nodes for Coulomb scattering\n",cnt);
     return 1;
 }
 /* N_C of every entry at the reference quasi-Fermi potentials: fixed charge
@@ -2245,7 +2245,7 @@ static int prepare(Dev *d){
         free(d->imgn); free(d->imgp); free(d->te_vw); free(d->te_ax);
         d->imgn=d->imgp=NULL; d->te_vw=NULL; d->te_ax=NULL; d->img_N=0;
     }
-    if(d->verbose && d->n_te) fprintf(stderr,"semisim: %d metal-contact nodes, %d column nodes\n",d->n_te,d->n_tc);
+    if(d->verbose && d->n_te) fprintf(stderr,"simulatoriusz: %d metal-contact nodes, %d column nodes\n",d->n_te,d->n_tc);
     if(!traps_build(d)) return 0;
     if(!coul_build(d)) return 0;
     if(!ion_build(d)) return 0;
@@ -2721,7 +2721,7 @@ static double bicgstab(Dev *d, const double *b, double *x, int maxit,
     memcpy(x0,x,N*sizeof(double));
     double r0, rn=bicgstab_core(d,b,x,maxit,rtol,atol,its,&r0);
     if(!(rn<=fmax(r0,1e-300)) && d->nlev>1){   /* diverged / NaN: ILU only */
-        if(d->verbose) fprintf(stderr,"semisim: MG-BiCGSTAB diverged (%.2e > %.2e), retry ILU\n",rn,r0);
+        if(d->verbose) fprintf(stderr,"simulatoriusz: MG-BiCGSTAB diverged (%.2e > %.2e), retry ILU\n",rn,r0);
         memcpy(x,x0,N*sizeof(double));
         int its2; mg_off=1;
         rn=bicgstab_core(d,b,x,4*maxit,rtol,atol,&its2,&r0);
@@ -2868,7 +2868,7 @@ static int g_chunks(const Dev *d, size_t N){
    layers, thin prism layers) instead of the plain neighbourhood, which on
    such meshes made coarse corrections weak and left smooth errors in the
    continuity solves.  agg[i] = aggregate, returns their number. */
-static int GMG_PASSES=3; static double GMG_BETA=0.5;    /* SEMISIM_GPASS / SEMISIM_GBETA override */
+static int GMG_PASSES=3; static double GMG_BETA=0.5;    /* SIMULATORIUSZ_GPASS / SIMULATORIUSZ_GBETA override */
 static int g_pair(int N, const int *rp, const int *cj, const double *w, int *agg){
     for(int i=0;i<N;i++) agg[i]=-1;
     int na=0;
@@ -2996,8 +2996,8 @@ static int g_coarse_pattern(Lev *f, Lev *c){
 
 static int gmg_alloc(Dev *d){
     mg_free(d);
-    { const char *e=env_get("SEMISIM_GPASS"); if(e) GMG_PASSES=atoi(e);
-      const char *b=env_get("SEMISIM_GBETA"); if(b) GMG_BETA=atof(b); }
+    { const char *e=env_get("SIMULATORIUSZ_GPASS"); if(e) GMG_PASSES=atoi(e);
+      const char *b=env_get("SIMULATORIUSZ_GBETA"); if(b) GMG_BETA=atof(b); }
     Lev *f=&d->lev[0];
     f->Nx=(int)NN(d); f->Ny=f->Nz=1; f->N=NN(d);
     f->rp=d->grp; f->cj=d->gcol; f->rv=d->grev; f->nnz=d->nE; f->va=d->gval; f->dg=d->A.c;
@@ -3027,7 +3027,7 @@ static int gmg_alloc(Dev *d){
         if(!z->LU||!z->piv) return 0;
     }
     d->nlev=nl;
-    if(d->verbose) fprintf(stderr,"semisim: graph multigrid %d levels, coarsest %zu unknowns\n",nl,z->N);
+    if(d->verbose) fprintf(stderr,"simulatoriusz: graph multigrid %d levels, coarsest %zu unknowns\n",nl,z->N);
     return 1;
 }
 
@@ -4415,7 +4415,7 @@ static inline int aa_sig(const Dev *d, size_t k, int hole){
     double c = hole ? d->p[k] : d->n[k];
     return c > 1e-6*(d->n[k]+d->p[k]+fabs(d->Nd[k]-d->Na[k]));
 }
-static int AA_DEPTH = AA_MAX;    /* env SEMISIM_AAM (0 = plain Gummel) */
+static int AA_DEPTH = AA_MAX;    /* env SIMULATORIUSZ_AAM (0 = plain Gummel) */
 static void aa_reset(Dev *d){ d->aa_n=0; d->aa_pos=0; d->aa_have=0; }
 static double dot_fd(const float *a, const double *b, size_t L){
     double s=0.;
@@ -4649,7 +4649,7 @@ static int gummel(Dev *d, const double *Va, int maxit, double gtol, int last, in
         /* Poisson failed and nothing moved: the next iteration would repeat
            this one (an overflowed density after a quasi-Fermi clamp) */
         if(!pok && dq<gtol && dpsi<gtol){
-            if(d->verbose) fprintf(stderr,"semisim: Poisson solve failed with nothing moving - not converged\n");
+            if(d->verbose) fprintf(stderr,"simulatoriusz: Poisson solve failed with nothing moving - not converged\n");
             break;
         }
         /* metal contacts: potentials converged but a terminal current keeps
@@ -4666,7 +4666,7 @@ static int gummel(Dev *d, const double *Va, int maxit, double gtol, int last, in
                 else if(d->n_te>0 && d->cont_atol_f>1e-6){ d->cont_atol_f*=1e-3; did=1; }
                 if(did){
                     stall=0; ntight++; best_mark=1e300; it_mark=it;
-                    if(d->verbose) fprintf(stderr,"semisim: terminal current not settling - continuity tolerance %.0e, floor %.0e\n",
+                    if(d->verbose) fprintf(stderr,"simulatoriusz: terminal current not settling - continuity tolerance %.0e, floor %.0e\n",
                                            d->bicg_rtol,CONT_ATOL*d->cont_atol_f);
                 } else if(d->n_te>0 && loose>=8 && iiok && pok){
                     /* nothing left to tighten: the reverse current of a metal
@@ -4674,7 +4674,7 @@ static int gummel(Dev *d, const double *Va, int maxit, double gtol, int last, in
                        region (tens of kT per mesh step) whose density settles
                        only to ~1e-5; accept it once stable to 1e-4 */
                     memcpy(d->phi,xk,N*sizeof(double)); conv=1;
-                    if(d->verbose) fprintf(stderr,"semisim: accepted at the metal-contact noise floor (res %.2e)\n",r);
+                    if(d->verbose) fprintf(stderr,"simulatoriusz: accepted at the metal-contact noise floor (res %.2e)\n",r);
                     break;
                 }
             }
@@ -4691,7 +4691,7 @@ static int gummel(Dev *d, const double *Va, int maxit, double gtol, int last, in
         if(iion && ii_rel<0.5*ii_best){ ii_best=ii_rel; it_mark=it; }   /* slow multiplication is progress */
         if(it-it_mark>20 && r<=1e3*gtol && (icv || (fdq && dIS<=fmax(3e-14,4.*r/VTq))) && iiok && pok){
             memcpy(d->phi,xk,N*sizeof(double)); conv=1;
-            if(d->verbose) fprintf(stderr,"semisim: accepted at noise floor (res %.2e)\n",r);
+            if(d->verbose) fprintf(stderr,"simulatoriusz: accepted at noise floor (res %.2e)\n",r);
             break;
         }
         if(it-it_mark>(CAREFUL ? 150 : 60)) break;
@@ -4805,14 +4805,14 @@ static int equilibrium(Dev *d){
     }
     for(int c=0;c<d->n_cons;c++) d->cons[c].Vprev=Va[c];
     d->have_solution=1;
-    if(d->verbose) fprintf(stderr,"semisim: equilibrium %s (newton its %ld)\n",ok?"ok":"NOT converged",d->newton_its);
+    if(d->verbose) fprintf(stderr,"simulatoriusz: equilibrium %s (newton its %ld)\n",ok?"ok":"NOT converged",d->newton_its);
     return ok;
 }
 
-static int PRED_ON = 1;            /* env SEMISIM_PRED=0: no sweep predictor */
+static int PRED_ON = 1;            /* env SIMULATORIUSZ_PRED=0: no sweep predictor */
 static double GROW_SLOW = 2.2;     /* step growth after a slow (>25 its) step - iterations are set by the
                                       Gummel contraction rate there, not by the step: fewer, longer steps
-                                      (2.2: -24 % iterations over the templates; env SEMISIM_GROW) */
+                                      (2.2: -24 % iterations over the templates; env SIMULATORIUSZ_GROW) */
 static double gummel_tol(const Dev *d){
     double g=d->tol_p; if(!(g>0.)) g=1e-9;
     if(g>1e-4) g=1e-4; if(g<1e-13) g=1e-13;
@@ -4822,7 +4822,7 @@ static double gummel_tol(const Dev *d){
 static int dc_step(Dev *d, const double *Va, int maxg, double gtol, int last, int retry, int *its, double *res);
 static int nw_dc_on(Dev *d);
 static int DG_MODE = 1;            /* the decoupled loop with direct continuity solves (gum_direct): 0 never, 1 where the other solvers fail or
-                                      cannot work (dc_step), 2 first in every step of any device (env SEMISIM_DIRECT) */
+                                      cannot work (dc_step), 2 first in every step of any device (env SIMULATORIUSZ_DIRECT) */
 static double state_gain(Dev *d);
 static int blocks(Dev *d);
 /* every semiconductor of the device has a wide gap: heat makes no carriers
@@ -4856,7 +4856,7 @@ static int leak_lost(Dev *d){
             double R,a,b; recombKc(d,k,0,0.,0.,&R,&a,&b); int i,j,l; unidx(d,k,&i,&j,&l);
             s_+=fabs(d->gii[k])+fabs(R)*volume(d,i,j,l);
         } );
-    if(d->verbose>1) fprintf(stderr,"semisim: the leakage is %.1e A at most, the terminals resolve %.1e A\n",Q*G,F);
+    if(d->verbose>1) fprintf(stderr,"simulatoriusz: the leakage is %.1e A at most, the terminals resolve %.1e A\n",Q*G,F);
     return Q*G<1e-3*F;
 }
 /* Adaptive continuation from the voltages of the last solution (Vprev) to
@@ -5011,7 +5011,7 @@ static int cont_path(Dev *d){
         int ok=dc_step(d,Va,maxg,gtol,fullstep,cfail>0||dt*span<=0.02||(d->models&(256|1024|8192)),&its,&res);
         d->conv_iter=its; d->conv_res=res;
         if(d->verbose)
-            fprintf(stderr,"semisim: step t=%.4f (V0=%.4f) %s its=%d res=%.2e\n",
+            fprintf(stderr,"simulatoriusz: step t=%.4f (V0=%.4f) %s its=%d res=%.2e\n",
                     tn,nc?Va[0]:0.,ok?"ok":"FAIL",its,res);
         if(ok){
             double *tmp[3]={d->h2[0],d->h2[1],d->h2[2]};
@@ -5083,7 +5083,7 @@ static int cont_path(Dev *d){
             int it2=0; double r2=0.;
             clamp_qf(d); apply_bc(d,Va); rebuild_np(d);
             full=dc_step(d,Va,maxg,gtol,1,!nw_dc_on(d),&it2,&r2);   /* (Newton alone where it fits: quick) */
-            if(d->verbose) fprintf(stderr,"semisim: the kept sub-step solved to the full tolerance: %s (%d its)\n",
+            if(d->verbose) fprintf(stderr,"simulatoriusz: the kept sub-step solved to the full tolerance: %s (%d its)\n",
                                    full?"ok":"FAIL",it2);
         }
         if(!full){
@@ -5091,7 +5091,7 @@ static int cont_path(Dev *d){
             for(int c=0;c<nc;c++){ Va[c]=Vv[c]; d->cons[c].Vprev=Vv[c]; }
             set_vrange(d,Va); apply_bc(d,Va); rebuild_np(d); upd_mob(d);
         }
-        if(d->verbose) fprintf(stderr,"semisim: continuation stopped at t=%.4f, kept V0=%.4f\n",t,nc?Va[0]:0.);
+        if(d->verbose) fprintf(stderr,"simulatoriusz: continuation stopped at t=%.4f, kept V0=%.4f\n",t,nc?Va[0]:0.);
     }
     return ok_all;
 }
@@ -5125,7 +5125,7 @@ static int run_continuation(Dev *d){
         const int gfirst=!CAREFUL;
         double Vt[NC_MAX];
         for(int c=0;c<nc;c++){ Vt[c]=d->cons[c].V; if((!gate[c])==gfirst) d->cons[c].V=d->cons[c].Vprev; }
-        if(d->verbose) fprintf(stderr,"semisim: %s ramp first\n",gfirst?"gate":"terminal");
+        if(d->verbose) fprintf(stderr,"simulatoriusz: %s ramp first\n",gfirst?"gate":"terminal");
         g_prog[4]=gfirst ? 2. : 3.;
         ok_all=cont_path(d);
         for(int c=0;c<nc;c++) d->cons[c].V=Vt[c];
@@ -5138,7 +5138,7 @@ static int run_continuation(Dev *d){
 /* the terminal currents of the present state (end of a solve, a set state) */
 static void tr_displacement(Dev *d, double *I, double *fd);
 static int weighted_currents(Dev *d, double *Iw, double *Sw);
-/* the weighted terminal currents are on unless SEMISIM_WCUR=0 (the contact fluxes, as before 0.2.9).
+/* the weighted terminal currents are on unless SIMULATORIUSZ_WCUR=0 (the contact fluxes, as before 0.2.9).
    With impact ionisation or band-to-band tunnelling on, the breakdown sweeps keep the contact fluxes
    they were checked on, but a floating terminal needs the weighted ones (0.4, api3_set_wcur(2)): its
    current has to vanish to a small part of the leakage, and the contact fluxes' floor is as large as a
@@ -5148,7 +5148,7 @@ static int weighted_currents(Dev *d, double *Iw, double *Sw);
 static int WCUR = 1;                 /* 0 never, 1 without generation, 2 always */
 static int wcur_enabled(const Dev *d){
     static int on=-1;
-    if(on<0){ const char *e=getenv("SEMISIM_WCUR"); on = !(e && e[0]=='0'); }
+    if(on<0){ const char *e=env_get("SIMULATORIUSZ_WCUR"); on = !(e && e[0]=='0'); }
     return on && (WCUR==2 || (WCUR && !(d->models&(256|1024|8192))));
 }
 int api3_set_wcur(int m){ const int o=WCUR; WCUR = m<0 ? 0 : m>2 ? 2 : m; return o; }
@@ -6189,9 +6189,9 @@ void api3_init(void){
     gdev.tol_p=1e-9; gdev.tol_c=1e-6; gdev.omega_p=gdev.omega_c=1.;
     gdev.pcg_its=gdev.bicg_its=gdev.newton_its=gdev.gummel_its=0;
     gdev.t_pois=gdev.t_cont=gdev.t_mob=gdev.t_cur=gdev.t_aa=gdev.t_mg=0.;
-    { const char *e=env_get("SEMISIM_PCGRTOL"); gdev.pcg_rtol = e? atof(e) : 1e-3;
-      const char *f=env_get("SEMISIM_NTOLF");   gdev.ntol_fac = f? atof(f) : 0.1;
-      const char *g=env_get("SEMISIM_BRTOL");   gdev.bicg_rtol = g? atof(g) : 1e-4; }
+    { const char *e=env_get("SIMULATORIUSZ_PCGRTOL"); gdev.pcg_rtol = e? atof(e) : 1e-3;
+      const char *f=env_get("SIMULATORIUSZ_NTOLF");   gdev.ntol_fac = f? atof(f) : 0.1;
+      const char *g=env_get("SIMULATORIUSZ_BRTOL");   gdev.bicg_rtol = g? atof(g) : 1e-4; }
     gdev.cont_atol_f=1.;
     int nt=1;
 #ifdef _OPENMP
@@ -6200,14 +6200,14 @@ void api3_init(void){
     gdev.nthreads=nt;
     gdev.models=7;                /* BGN + tau(N) + velocity saturation */
     gdev.caxis=1;
-    const char *v=env_get("SEMISIM_VERBOSE"); gdev.verbose = v ? atoi(v) : 0;
-    const char *a=env_get("SEMISIM_MGA"); if(a) MG_ALPHA=atof(a);
-    { const char *m=env_get("SEMISIM_AAM"); if(m){ int q=atoi(m); AA_DEPTH = q<0?0:(q>AA_MAX?AA_MAX:q); } }
-    { const char *m=env_get("SEMISIM_PRED"); if(m) PRED_ON = atoi(m)!=0; }
-    { const char *m=env_get("SEMISIM_GROW"); if(m){ double g=atof(m); if(g>=1. && g<=4.) GROW_SLOW=g; } }
-    { const char *m=env_get("SEMISIM_CATOL"); if(m) CONT_ATOL=atof(m); }
-    { const char *m=env_get("SEMISIM_QFM"); if(m) QF_MARGIN=atof(m); }
-    { const char *m=env_get("SEMISIM_TECOLVS"); if(m) TE_COLVS=atoi(m); }
+    const char *v=env_get("SIMULATORIUSZ_VERBOSE"); gdev.verbose = v ? atoi(v) : 0;
+    const char *a=env_get("SIMULATORIUSZ_MGA"); if(a) MG_ALPHA=atof(a);
+    { const char *m=env_get("SIMULATORIUSZ_AAM"); if(m){ int q=atoi(m); AA_DEPTH = q<0?0:(q>AA_MAX?AA_MAX:q); } }
+    { const char *m=env_get("SIMULATORIUSZ_PRED"); if(m) PRED_ON = atoi(m)!=0; }
+    { const char *m=env_get("SIMULATORIUSZ_GROW"); if(m){ double g=atof(m); if(g>=1. && g<=4.) GROW_SLOW=g; } }
+    { const char *m=env_get("SIMULATORIUSZ_CATOL"); if(m) CONT_ATOL=atof(m); }
+    { const char *m=env_get("SIMULATORIUSZ_QFM"); if(m) QF_MARGIN=atof(m); }
+    { const char *m=env_get("SIMULATORIUSZ_TECOLVS"); if(m) TE_COLVS=atoi(m); }
 }
 
 void api3_set_threads(int n){
@@ -6489,8 +6489,8 @@ int api3_set_mesh_graph(int N,int E,const int *rp,const int *cj,const double *h,
        components less than the tensor multigrid does for the same residual:
        continuity solves stopped at 1e-4 leave enough error to stall the
        Gummel map, 1e-6 converges it in fewer iterations than the tensor mesh
-       needs (SEMISIM_BRTOL still overrides). */
-    if(ok && !env_get("SEMISIM_BRTOL")) gdev.bicg_rtol=1e-6;
+       needs (SIMULATORIUSZ_BRTOL still overrides). */
+    if(ok && !env_get("SIMULATORIUSZ_BRTOL")) gdev.bicg_rtol=1e-6;
     return ok;
 }
 int api3_is_graph(void){ return gdev.unstr; }
@@ -6721,7 +6721,7 @@ long long api3_get_stat(int w){
                case 2: return gdev.newton_its; case 3: return gdev.gummel_its; case 4: return gdev.nw_its; }
     return 0;
 }
-/* sweep predictor on/off (default on; env SEMISIM_PRED) */
+/* sweep predictor on/off (default on; env SIMULATORIUSZ_PRED) */
 void api3_set_predictor(int on){ PRED_ON = on!=0; }
 /* The solver state of every node - psi, phi_n, phi_p (V): read it, or set
    it as the solution at the present contact voltages (a solution moved from
@@ -7158,7 +7158,7 @@ static void tr_push(Dev *d, double t){
    is 3 (psi, n, p) or, for a small-signal AC system in its real form, 6:
    the same unknowns' real and imaginary parts (S->bs; 7 B^2 entries per
    node). */
-static int SP_LEAF = 16;     /* nodes in a box that is not cut further (env SEMISIM_SP_LEAF) */
+static int SP_LEAF = 16;     /* nodes in a box that is not cut further (env SIMULATORIUSZ_SP_LEAF) */
 #define SP_NB 48             /* panel width of the dense LU */
 #define SP_CB 512            /* column chunk of the trailing update (cache) */
 #define SP_TINY 1e-11        /* relative size below which a pivot is perturbed */
@@ -7642,18 +7642,18 @@ static int band_lu(double *AB, size_t n, int kl, int ku, int ld, int *piv);
 static void band_solve(const double *AB, size_t n, int kl, int ku, int ld, const int *piv, double *b);
 /* the sparse path of the whole mesh: the largest factorisation (flops) and
    factor storage (bytes) it accepts; beyond them a mesh that is not the same
-   in every z-layer is left to the Gummel loop (env SEMISIM_NW_FLOPS, _MEM) */
+   in every z-layer is left to the Gummel loop (env SIMULATORIUSZ_NW_FLOPS, _MEM) */
 static double SP_FLOPS_MAX = 2e10, SP_MEM_MAX = 1.5e9;
 static int NW_SPARSE = 1;          /* 0: the sparse paths are off (only the banded one) */
-static int NW_DMU = 1;             /* 0: velocity saturation lagged in the Jacobian (env SEMISIM_NW_DMU) */
-static int NW_ZRED = 1;            /* 0: no one-layer reduction of z-invariant devices (env SEMISIM_NW_ZRED) */
-static double NW_DMU_TOL = 0.02;   /* (V) ... in it from an undamped update this small on (env SEMISIM_NW_DMUTOL) */
+static int NW_DMU = 1;             /* 0: velocity saturation lagged in the Jacobian (env SIMULATORIUSZ_NW_DMU) */
+static int NW_ZRED = 1;            /* 0: no one-layer reduction of z-invariant devices (env SIMULATORIUSZ_NW_ZRED) */
+static double NW_DMU_TOL = 0.02;   /* (V) ... in it from an undamped update this small on (env SIMULATORIUSZ_NW_DMUTOL) */
 static double NW_FTOL = 1e-12;     /* scaled residual at which the equations hold to round-off */
 static const int DG_FAST = 12;     /* rounds up to which the direct loop keeps going first: more, and the currents feed back on the potential */
 static int DG_NW = 0;              /* 1: Newton from a start with trace carriers (dg_step): pivots down to 1e-30 are their own, not
                                       perturbed, and terminal currents at their round-off count as settled; 2: in a time level
                                       from tr_thin, whose first iteration keeps the avalanche generation of the level before */
-static double NW_CHORD = 0.3;      /* reuse the factors while each update shrinks by this (0: never; env SEMISIM_NW_CHORD) */
+static double NW_CHORD = 0.3;      /* reuse the factors while each update shrinks by this (0: never; env SIMULATORIUSZ_NW_CHORD) */
 /* the solver of the whole mesh: 1 banded, 2 sparse, 0 none (one z-layer may still serve) */
 static int nw_full_kind(const Dev *d){
     if(d->unstr || TR_METHOD==1) return 0;
@@ -7665,15 +7665,15 @@ static int nw_full_kind(const Dev *d){
 static void nw_env(void){
     static int done=0; const char *e;
     if(done) return; done=1;
-    if((e=env_get("SEMISIM_NW_FLOPS"))) SP_FLOPS_MAX=atof(e);
-    if((e=env_get("SEMISIM_NW_MEM")))   SP_MEM_MAX=atof(e);
-    if((e=env_get("SEMISIM_NW_SPARSE"))) NW_SPARSE=atoi(e)!=0;
-    if((e=env_get("SEMISIM_NW_DMU")))   NW_DMU=atoi(e)!=0;
-    if((e=env_get("SEMISIM_NW_ZRED")))  NW_ZRED=atoi(e)!=0;
-    if((e=env_get("SEMISIM_NW_CHORD"))) NW_CHORD=atof(e);
-    if((e=env_get("SEMISIM_SP_LEAF")))  { int q=atoi(e); SP_LEAF = q<4 ? 4 : q; }
-    if((e=env_get("SEMISIM_NW_DMUTOL"))) NW_DMU_TOL=atof(e);
-    if((e=env_get("SEMISIM_DIRECT")))   DG_MODE=atoi(e);
+    if((e=env_get("SIMULATORIUSZ_NW_FLOPS"))) SP_FLOPS_MAX=atof(e);
+    if((e=env_get("SIMULATORIUSZ_NW_MEM")))   SP_MEM_MAX=atof(e);
+    if((e=env_get("SIMULATORIUSZ_NW_SPARSE"))) NW_SPARSE=atoi(e)!=0;
+    if((e=env_get("SIMULATORIUSZ_NW_DMU")))   NW_DMU=atoi(e)!=0;
+    if((e=env_get("SIMULATORIUSZ_NW_ZRED")))  NW_ZRED=atoi(e)!=0;
+    if((e=env_get("SIMULATORIUSZ_NW_CHORD"))) NW_CHORD=atof(e);
+    if((e=env_get("SIMULATORIUSZ_SP_LEAF")))  { int q=atoi(e); SP_LEAF = q<4 ? 4 : q; }
+    if((e=env_get("SIMULATORIUSZ_NW_DMUTOL"))) NW_DMU_TOL=atof(e);
+    if((e=env_get("SIMULATORIUSZ_DIRECT")))   DG_MODE=atoi(e);
 }
 static int nw_alloc(Dev *d){
     size_t N=NN(d);
@@ -7928,7 +7928,7 @@ static int nw_avail(Dev *d){
         nw_assemble(d,Va,0u,&dI); nw_scales(d);
         g_nw.dc=dc0;
         g_nw.zinv=nw_zcheck(d,0);
-        if(d->verbose) fprintf(stderr,"semisim: z-layers %s (state spread %.2e V)\n",
+        if(d->verbose) fprintf(stderr,"simulatoriusz: z-layers %s (state spread %.2e V)\n",
                                g_nw.zinv?"all the same: Newton on one layer":"differ",e);
         if(!g_nw.zinv){ nw_back(d,g_nw.bk); upd_mob(d); }
     }
@@ -8402,7 +8402,7 @@ static int nw_solve_p(Dev *d, double *Va, int np, const unsigned *pm, const doub
            breakdown: always a fresh factorisation) */
         const int fresh = refac || full!=fullp || NW_CHORD<=0. || !g_nw.dc || (d->models&(256|1024|8192));
         if(fresh){
-            if(!nw_factor(d,np)){ if(d->verbose) fprintf(stderr,"semisim: Newton: no direct solver for this mesh, or a singular Jacobian\n"); break; }
+            if(!nw_factor(d,np)){ if(d->verbose) fprintf(stderr,"simulatoriusz: Newton: no direct solver for this mesh, or a singular Jacobian\n"); break; }
             memcpy(g_nw.rsf,rs,nu*sizeof(double)); memcpy(g_nw.csf,cs,nu*sizeof(double)); nfac++; g_nwt[4]+=1.;
         }
         fullp=full;
@@ -8435,7 +8435,7 @@ static int nw_solve_p(Dev *d, double *Va, int np, const unsigned *pm, const doub
         if(fres<0.9*fbest){ fbest=fres; nb=1; }
         if(it>1 && err<0.9*ebest){ ebest=err; nb=1; }
         if(nb) stag=0; else if(++stag>=6 && it>8 && g_nw.dc){
-            if(d->verbose) fprintf(stderr,"semisim: Newton: residual stalled at %.2e, update at %.2e - stop\n",fbest,ebest);
+            if(d->verbose) fprintf(stderr,"simulatoriusz: Newton: residual stalled at %.2e, update at %.2e - stop\n",fbest,ebest);
             break;
         }
         nw_lsolve(d,y,rf);
@@ -8481,7 +8481,7 @@ static int nw_solve_p(Dev *d, double *Va, int np, const unsigned *pm, const doub
             double S=d->n[k]+d->p[k]+fabs(d->Nd[k]-d->Na[k])+d->tr_Sfl;
             mc=fmax(mc,fmax(fabs(dx[3*k+1]),fabs(dx[3*k+2]))/S);
         }
-        if(!(mp==mp) || !(mc==mc)){ if(d->verbose) fprintf(stderr,"semisim: Newton: NaN update\n"); break; }
+        if(!(mp==mp) || !(mc==mc)){ if(d->verbose) fprintf(stderr,"simulatoriusz: Newton: NaN update\n"); break; }
         if(d->verbose>3){                           /* where the update is largest */
             size_t kp_=0, kc_=0; double ap_=0., ac_=0.;
             for(size_t k=0;k<N;k++){
@@ -8505,7 +8505,7 @@ static int nw_solve_p(Dev *d, double *Va, int np, const unsigned *pm, const doub
                converged: the Gummel loop, or a shorter step, takes over.
                (A Schottky contact's stirring reaches ~750-fold.) */
             if(fres>1e5*fbest){
-                if(d->verbose) fprintf(stderr,"semisim: Newton: the residual grew %.1e-fold over the steps with reused factors - not a solution\n",fres/fbest);
+                if(d->verbose) fprintf(stderr,"simulatoriusz: Newton: the residual grew %.1e-fold over the steps with reused factors - not a solution\n",fres/fbest);
                 break;
             }
             if(d->verbose>1) fprintf(stderr,"  newton %2d: the polishing step (%.2e) is not taken\n",it,fmax(mp,mc*0.02585));
@@ -8579,7 +8579,7 @@ static int nw_solve_p(Dev *d, double *Va, int np, const unsigned *pm, const doub
         refac = !(lam>=1. && err<NW_DMU_TOL && (fresh || (errp<1e299 && err<=NW_CHORD*errp)));
         if(lam<0.05){ weak++; weakc++; } else weakc=0;
         if(g_nw.dc ? (weakc>=3 || weak>=6) : (weakc>=5 || weak>=10)){   /* (a time step: more patience) */
-            if(d->verbose) fprintf(stderr,"semisim: Newton: damped to %.3g (%d of %d its) - stop\n",lam,weak,it);
+            if(d->verbose) fprintf(stderr,"simulatoriusz: Newton: damped to %.3g (%d of %d its) - stop\n",lam,weak,it);
             break;
         }
         int icv=1;
@@ -8630,7 +8630,7 @@ static int nw_solve_p(Dev *d, double *Va, int np, const unsigned *pm, const doub
             if(fl && !fresh){ refac=1; flat=0; }
             else flat = fl ? flat+1 : 0;
         }
-        if(flat>=2){ conv=1; if(d->verbose) fprintf(stderr,"semisim: Newton accepted at the round-off floor (%.2e)\n",err); break; }
+        if(flat>=2){ conv=1; if(d->verbose) fprintf(stderr,"simulatoriusz: Newton accepted at the round-off floor (%.2e)\n",err); break; }
     }
     nw_qf(d);
     g_nw.dmu_on=0;
@@ -9299,7 +9299,7 @@ static int dg_step(Dev *d, const double *Va, double gtol, int last, int *its, do
     }
     if(ok){ *its=itg; *res=rg; d->ii_err=0.; d->nw_fails=0; }
     else nw_back(d,k0);
-    if(d->verbose) fprintf(stderr,"semisim: direct continuity solves: %s (%d rounds, %.2e V)\n",
+    if(d->verbose) fprintf(stderr,"simulatoriusz: direct continuity solves: %s (%d rounds, %.2e V)\n",
                            ok ? (d->dc_used==2 ? "solved" : "a start for Newton, solved") :
                            g<0 ? (d->ii_over==2 ? "the current runs away" : "beyond the avalanche breakdown") : "not this step",itg,rg);
     free(k0);
@@ -9372,7 +9372,7 @@ static int dc_step(Dev *d, const double *Va, int maxg, double gtol, int last, in
         nw_keep(d,g_nw.bk);
         int itn=0; double rn=0.;
         int nok=dc_newton(d,Va,last,&itn,&rn);
-        if(nok && !state_finite(d)){ nok=0; if(d->verbose) fprintf(stderr,"semisim: Newton: NaN in the state\n"); }
+        if(nok && !state_finite(d)){ nok=0; if(d->verbose) fprintf(stderr,"simulatoriusz: Newton: NaN in the state\n"); }
         /* 0.3.4: a state with a quasi-Fermi level outside the terminals'
            span holds round-off in a nearly singular block, where the
            update norm and the scaled residual cannot see it: the
@@ -9387,7 +9387,7 @@ static int dc_step(Dev *d, const double *Va, int maxg, double gtol, int last, in
                 double v=qf_excess(d);
                 if(!(v>QF_XTOL)) break;
                 if(!keep){ keep=(double*)malloc(3*NN(d)*sizeof(double)); if(!keep) break; nw_keep(d,keep); }
-                if(d->verbose) fprintf(stderr,"semisim: Newton: a quasi-Fermi level %.2e V outside the terminals' span - clamped, solved again\n",v);
+                if(d->verbose) fprintf(stderr,"simulatoriusz: Newton: a quasi-Fermi level %.2e V outside the terminals' span - clamped, solved again\n",v);
                 clamp_qf(d); rebuild_np(d);
                 poisson_newton(d,Va,newton_tol(d,Va),100);
                 rebuild_np(d); upd_mob(d);
@@ -9396,14 +9396,14 @@ static int dc_step(Dev *d, const double *Va, int maxg, double gtol, int last, in
                 if(ok2 && !state_finite(d)) ok2=0;
                 itn+=it2;
                 if(!ok2){ nw_back(d,keep); upd_mob(d);
-                          if(d->verbose) fprintf(stderr,"semisim: Newton: the clamped state did not solve - the first one kept\n");
+                          if(d->verbose) fprintf(stderr,"simulatoriusz: Newton: the clamped state did not solve - the first one kept\n");
                           break; }
                 rn=r2;
             }
             free(keep);
         }
         if(nok){ d->dc_used=1; d->nw_fails=0; d->dg_on=0; *its=itn; *res=rn; d->ii_err=0.; return 1; }
-        if(d->verbose) fprintf(stderr,"semisim: Newton step failed (%d its)%s\n",itn,retry&&NW_DC==0?" - the Gummel loop":"");
+        if(d->verbose) fprintf(stderr,"simulatoriusz: Newton step failed (%d its)%s\n",itn,retry&&NW_DC==0?" - the Gummel loop":"");
         nw_back(d,g_nw.bk);
         if(dg==1){
             const int g=dg_step(d,Va,gtol,last,its,res);
@@ -9417,7 +9417,7 @@ static int dc_step(Dev *d, const double *Va, int maxg, double gtol, int last, in
     double *k0 = dg==3 ? (double*)malloc(3*NN(d)*sizeof(double)) : NULL;
     if(k0) nw_keep(d,k0);
     int ok=gummel(d,Va,maxg,gtol,last,its,res);
-    if(ok && !state_finite(d)){ ok=0; if(d->verbose) fprintf(stderr,"semisim: the Gummel loop: NaN in the state\n"); }
+    if(ok && !state_finite(d)){ ok=0; if(d->verbose) fprintf(stderr,"simulatoriusz: the Gummel loop: NaN in the state\n"); }
     if(!ok && k0 && !g_stop){                          /* (a floating region between two blocking junctions: an IGBT or a thyristor that blocks) */
         nw_back(d,k0);
         if((d->wide || blocks(d)) && dg_step(d,Va,gtol,last,its,res)>0){ free(k0); d->dg_on=blocks(d); return 1; }
@@ -9549,7 +9549,7 @@ static double state_loop(Dev *d){
         if(v){
             for(size_t q=0;q<K.n;q++){ v[q]=0.; for(int a=0;a<6;a++) v[q]+=fabs(K.w[6*q+a]); }
             K.nw=1; g=av_krylov(d,&K,v,1e-4,NULL,v+K.n);
-            if(d->verbose) fprintf(stderr,"semisim: loop gain %.6g (its solves to %.1e)\n",g,K.err/K.top);
+            if(d->verbose) fprintf(stderr,"simulatoriusz: loop gain %.6g (its solves to %.1e)\n",g,K.err/K.top);
             if(!(K.err<0.02*K.top)) g=-1.;
         } else g=-1.;
         free(v); DG_NW=0; g_nw.dc=0;
@@ -9846,7 +9846,7 @@ static struct {
 } g_ac;
 static Sp g_sp6;
 static double ac_maxbytes(void);
-static int AC_CX = 1;            /* the complex factors as the preconditioner (SEMISIM_AC_CX=0: the real one alone) */
+static int AC_CX = 1;            /* the complex factors as the preconditioner (SIMULATORIUSZ_AC_CX=0: the real one alone) */
 static double AC_REW = 1e30;     /* the last factors are tried up to this frequency ratio away (any: a failing try costs AC_REIT iterations) */
 static int AC_REIT = 12;         /* ... and kept while a port needs at most this many iterations */
 static void ac_free(void){
@@ -9859,7 +9859,7 @@ static void ac_free(void){
 static int AC_LAGMASK = -1;
 static void ac_lagged(Dev *d, const double *Va){
     size_t N=NN(d);
-    if(AC_LAGMASK<0){ const char *e=env_get("SEMISIM_AC_LAGMASK"); AC_LAGMASK = e ? atoi(e) : 15; }
+    if(AC_LAGMASK<0){ const char *e=env_get("SIMULATORIUSZ_AC_LAGMASK"); AC_LAGMASK = e ? atoi(e) : 15; }
     const int fz=g_fd_frozen; g_fd_frozen=1;       /* (Fermi-Dirac: analytic in J, not a lagged term) */
     nw_qf(d); if(AC_LAGMASK&1) upd_mob(d); if(AC_LAGMASK&2) tun_update(d,Va); if(AC_LAGMASK&4) te_update(d,Va); if(AC_LAGMASK&8) ii_update(d);
     g_fd_frozen=fz;
@@ -9915,8 +9915,8 @@ static void ac_lag_eval(Dev *d, const double *v, const double *dV, double e, dou
         for(int j=0;j<g_ac.np;j++){ Io[j]=0.; for(int c=0;c<nc;c++) if((g_ac.pm[j]>>c)&1u) Io[j]+=Ic[c]; }
     }
 }
-static int AC_LAGB = 3;          /* decades per piece of a direction (SEMISIM_AC_LAGB; 0: one piece) */
-static double AC_LAGE = 1e-5;    /* the relative step (SEMISIM_AC_LAGE) */
+static int AC_LAGB = 3;          /* decades per piece of a direction (SIMULATORIUSZ_AC_LAGB; 0: one piece) */
+static double AC_LAGE = 1e-5;    /* the relative step (SIMULATORIUSZ_AC_LAGE) */
 static void ac_lag(Dev *d, const double *v, double *out, double *Io){
     size_t N=NN(d), nu=3*N; double Ip[NPM], Im[NPM];
     for(int j=0;j<g_ac.np;j++) Io[j]=0.;
@@ -10210,7 +10210,7 @@ static unsigned long long ac_sig(const Dev *d, int np, const int *pmask){
     return h;
 }
 int api3_ac(int np, const int *pmask, int nf, const double *f, double *Y, double *info){
-    { const char *e=env_get("SEMISIM_AC_CX"); if(e) AC_CX=atoi(e)!=0; e=env_get("SEMISIM_AC_LAGB"); if(e) AC_LAGB=atoi(e); e=env_get("SEMISIM_AC_STALL"); if(e) AC_STALL=atof(e); e=env_get("SEMISIM_AC_LAGE"); if(e) AC_LAGE=atof(e); e=env_get("SEMISIM_AC_LMAT"); if(e) AC_LMAT=atoi(e); e=env_get("SEMISIM_AC_LR"); if(e) AC_LR=atoi(e); }
+    { const char *e=env_get("SIMULATORIUSZ_AC_CX"); if(e) AC_CX=atoi(e)!=0; e=env_get("SIMULATORIUSZ_AC_LAGB"); if(e) AC_LAGB=atoi(e); e=env_get("SIMULATORIUSZ_AC_STALL"); if(e) AC_STALL=atof(e); e=env_get("SIMULATORIUSZ_AC_LAGE"); if(e) AC_LAGE=atof(e); e=env_get("SIMULATORIUSZ_AC_LMAT"); if(e) AC_LMAT=atoi(e); e=env_get("SIMULATORIUSZ_AC_LR"); if(e) AC_LR=atoi(e); }
     Dev *d=&gdev;
     if(np<1 || np>NPM || nf<1) return 0;
     if(!d->allocated || !d->have_solution || d->tr_on || d->unstr) return 0;
@@ -10223,7 +10223,7 @@ int api3_ac(int np, const int *pmask, int nf, const double *f, double *Y, double
        settings: a frequency sweep in chunks sets up once */
     const double t_ac0=wtime();
     unsigned long long sig=ac_sig(d,np,pmask);
-    const int cached = g_ac.J0 && g_ac.N==N && g_ac.np==np && g_ac.sig==sig && !env_get("SEMISIM_AC_NOCACHE");
+    const int cached = g_ac.J0 && g_ac.N==N && g_ac.np==np && g_ac.sig==sig && !env_get("SIMULATORIUSZ_AC_NOCACHE");
     double *Va=g_ac.Va; const unsigned *pm=g_ac.pm;
     dcx *bb=(dcx*)malloc(nu*sizeof(dcx));
     if(!bb) return 0;
@@ -10236,7 +10236,7 @@ int api3_ac(int np, const int *pmask, int nf, const double *f, double *Y, double
         d->tr_Sfl=1e-6*nm+1e6;
         mob0_init(d); upd_mob(d);
         ac_restore(d); ac_lagged(d,Va); nw_qf(d);
-        if(d->verbose>1) fprintf(stderr,"semisim: AC: the setup of the last call (same state)\n");
+        if(d->verbose>1) fprintf(stderr,"simulatoriusz: AC: the setup of the last call (same state)\n");
     } else {
         ac_free();
         for(int j=0;j<np;j++){ g_ac.pm[j]=(unsigned)pmask[j]; if(nc<32) g_ac.pm[j]&=(1u<<nc)-1u; }
@@ -10286,7 +10286,7 @@ int api3_ac(int np, const int *pmask, int nf, const double *f, double *Y, double
                     }
                 }
                 g_ac.lag = m>1e-9*ma || s>0.;
-                if(d->verbose) fprintf(stderr,"semisim: AC: lagged terms %s (test: rows %.2e of %.2e, currents %.2e)\n",g_ac.lag?"in":"none",m,ma,s);
+                if(d->verbose) fprintf(stderr,"simulatoriusz: AC: lagged terms %s (test: rows %.2e of %.2e, currents %.2e)\n",g_ac.lag?"in":"none",m,ma,s);
                 free(v);
             }
             if(g_ac.lag && g_nw.dmu){                   /* the preconditioner: velocity saturation's analytic derivatives */
@@ -10312,7 +10312,7 @@ int api3_ac(int np, const int *pmask, int nf, const double *f, double *Y, double
                     for(size_t q=0;q<nu;q++) bl[q]=(g_ac.Fl[q]-g_ac.Fp[q])/(2.*e);
                     for(int j=0;j<np;j++) g_ac.Gl[j*np+i]=(Ip[j]-Im[j])/(2.*e);
                 }
-                if(AC_LMAT && !ac_lag_matrix(d) && d->verbose) fprintf(stderr,"semisim: AC: the lagged terms' matrix does not fit: differenced along each direction\n");
+                if(AC_LMAT && !ac_lag_matrix(d) && d->verbose) fprintf(stderr,"simulatoriusz: AC: the lagged terms' matrix does not fit: differenced along each direction\n");
             }
             ac_lagged(d,Va); ac_restore(d);
         }
@@ -10361,7 +10361,7 @@ int api3_ac(int np, const int *pmask, int nf, const double *f, double *Y, double
         for(int i=0;i<np;i++){ memcpy(g_ac.bv+(size_t)i*nu,nw_bvp(i),nu*sizeof(double)); memcpy(g_ac.cv+(size_t)i*nu,nw_cvp(i),nu*sizeof(double)); }
         g_ac.sig=0;                                  /* (set at the end, on the state the setup leaves) */
     }
-    static double actol=0.; if(actol==0.){ const char *e=env_get("SEMISIM_AC_TOL"); actol = e ? atof(e) : 1e-13; }
+    static double actol=0.; if(actol==0.){ const char *e=env_get("SIMULATORIUSZ_AC_TOL"); actol = e ? atof(e) : 1e-13; }
     /* (the port currents are differences of the fluxes next to the
        contacts: their small-signal part needs the state to ~1e-13; a
        residual that stalls short of it is accepted up to 1e-10.  With the
@@ -10369,7 +10369,7 @@ int api3_ac(int np, const int *pmask, int nf, const double *f, double *Y, double
        up to 1e-8) */
     const double acc = g_ac.lag ? 1e-7 : 1e-10, tolq = g_ac.lag ? fmax(actol,1e-8) : actol;
     int ret=1;
-    if(d->verbose>1) fprintf(stderr,"semisim: AC setup %.2f s\n",wtime()-t_ac0);
+    if(d->verbose>1) fprintf(stderr,"simulatoriusz: AC setup %.2f s\n",wtime()-t_ac0);
     for(int q=0;q<nf;q++){
         double w=2.*M_PI*fmax(f[q],0.);
         /* the trap blocks at w */
@@ -10445,12 +10445,12 @@ int api3_ac(int np, const int *pmask, int nf, const double *f, double *Y, double
                             }
                         }
                     }
-                    { const char *e=env_get("SEMISIM_AC_TINY"); g_sp6.tiny = e ? atof(e) : 1e-30; }
+                    { const char *e=env_get("SIMULATORIUSZ_AC_TINY"); g_sp6.tiny = e ? atof(e) : 1e-30; }
                     if(sp_factor(&g_sp6,g_ac.J6,g_ac.cs6,g_ac.rs6)){
                         g_ac.cx=1; g_ac.cxw=w;
                         memcpy(g_ac.rs3,g_nw.rs,nu*sizeof(double)); memcpy(g_ac.cs3,g_nw.cs,nu*sizeof(double));
                     }
-                    else if(d->verbose) fprintf(stderr,"semisim: AC: complex factorisation failed at %.3g Hz, using the real preconditioner\n",f[q]);
+                    else if(d->verbose) fprintf(stderr,"simulatoriusz: AC: complex factorisation failed at %.3g Hz, using the real preconditioner\n",f[q]);
                 }
             }
                 if(!g_ac.cx && !nw_factor(d,np)){ ret=0; break; }
@@ -10463,7 +10463,7 @@ int api3_ac(int np, const int *pmask, int nf, const double *f, double *Y, double
                 dcx *x=g_ac.xs+(size_t)i*nu, li[NPM]; double rr=0.;
                 int its=ac_gmres(d,w,bb,x,tolq,400,&rr);
                 if(its<0 && rr<=acc) its=AC_M;
-                if(its<0){ itmax=-1; if(reuse) break; ret=-1; if(d->verbose) fprintf(stderr,"semisim: AC: GMRES at %.3g Hz, port %d: residual %.2e\n",f[q],i,rr); }
+                if(its<0){ itmax=-1; if(reuse) break; ret=-1; if(d->verbose) fprintf(stderr,"simulatoriusz: AC: GMRES at %.3g Hz, port %d: residual %.2e\n",f[q],i,rr); }
                 else if(itmax>=0 && its>itmax) itmax=its;
                 if(reuse && its>AC_REIT) break;                 /* (the older factors are too far off: new ones) */
                 if(d->verbose>1) fprintf(stderr,"  AC %.4g Hz port %d: %d GMRES iterations, residual %.2e\n",f[q],i,its,rr);
@@ -10705,7 +10705,7 @@ static int tr_solve(double dt, int order, int guess, double vscale, unsigned drv
             for(int a=0;a<3;a++) memcpy(a==0?d->phi:(a==1?d->phi_n:d->phi_p),d->tr_x[0][a],N*sizeof(double));
             for(int c=0;c<nc;c++){ d->cons[c].Vprev=d->tr_V[0][c]; d->cons[c].V=Va[c]; }
             set_vrange(d,d->tr_V[0]); apply_bc(d,d->tr_V[0]); rebuild_np(d);
-            if(d->verbose) fprintf(stderr,"semisim: transient step dt=%.3e - continuation from the held level\n",dt);
+            if(d->verbose) fprintf(stderr,"simulatoriusz: transient step dt=%.3e - continuation from the held level\n",dt);
             ok=cont_path(d); tot+=d->conv_iter; d->e_n=0;
             if(ok) res=d->conv_res;
         }

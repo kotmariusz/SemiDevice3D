@@ -34,7 +34,7 @@ def check(name, ok, detail=""):
 
 
 print("1. source hash and line endings")
-tmp = tempfile.mkdtemp(prefix="semisim_plat_")
+tmp = tempfile.mkdtemp(prefix="simulatoriusz_plat_")
 with open(B.SRC, "rb") as f:
     raw = f.read()
 lf, crlf = os.path.join(tmp, "lf.c"), os.path.join(tmp, "crlf.c")
@@ -60,8 +60,8 @@ for m, want in cases.items():
 check("any target is fine off Windows", B.target_ok("x86_64-linux-gnu", win=False) is None)
 old = os.environ.get("LOCALAPPDATA")
 os.environ["LOCALAPPDATA"] = os.path.join(tmp, "AppData", "Local")
-check("cache folder on Windows is %LOCALAPPDATA%\\SemiSim3D",
-      B.cache_dir(win=True) == os.path.join(tmp, "AppData", "Local", "SemiSim3D"))
+check("cache folder on Windows is %LOCALAPPDATA%\\Simulatoriusz",
+      B.cache_dir(win=True) == os.path.join(tmp, "AppData", "Local", "Simulatoriusz"))
 if old is None:
     del os.environ["LOCALAPPDATA"]
 else:
@@ -105,7 +105,7 @@ else:
             pass
 
 print("4. the core on this computer")
-os.environ["SEMISIM_AAM"] = "3"          # a knob read by api3_init: Anderson depth
+os.environ["SIMULATORIUSZ_AAM"] = "3"          # a knob read by api3_init: Anderson depth
 try:
     lib, path = B.load_core(verbose=False)
     check("the core loads", hasattr(lib, B.SENTINEL), os.path.basename(path))
@@ -114,12 +114,12 @@ try:
     lib.api3_set_grid(6, 6, 2, 1e-6, 1e-6, 1e-7)
     lib.api3_get_aa_depth.restype = ctypes.c_int
     d = lib.api3_get_aa_depth()
-    check("an environment knob set from Python reaches the core (SEMISIM_AAM=3)", d == 3, f"depth {d}")
+    check("an environment knob set from Python reaches the core (SIMULATORIUSZ_AAM=3)", d == 3, f"depth {d}")
     lib.api3_get_stat.restype = ctypes.c_longlong
     lib.api3_get_stat.argtypes = [ctypes.c_int]
     check("the iteration counter is a 64-bit integer", lib.api3_get_stat(3) >= 0)
 finally:
-    del os.environ["SEMISIM_AAM"]
+    del os.environ["SIMULATORIUSZ_AAM"]
 if B.IS_WIN:
     r = subprocess.run([sys.executable, os.path.join(HERE, "semibuild.py"), "--check"],
                        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)

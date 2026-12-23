@@ -29,9 +29,9 @@ import traceback
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-_TMP = tempfile.mkdtemp(prefix="semisim_shots_")
+_TMP = tempfile.mkdtemp(prefix="simulatoriusz_shots_")
 os.environ["HOME"] = _TMP                                   # a fresh settings file
-os.environ["SEMISIM_SETTINGS"] = os.path.join(_TMP, "settings.json")
+os.environ["SIMULATORIUSZ_SETTINGS"] = os.path.join(_TMP, "settings.json")
 os.environ["MATPLOTLIBRC"] = _TMP                           # matplotlib's own defaults (fonts, dpi), not
 os.environ["MPLCONFIGDIR"] = _TMP                           # a matplotlibrc of this computer
 

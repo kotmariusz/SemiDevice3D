@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SemiSim 3D — 3-D drift-diffusion semiconductor device simulator.
+"""Simulatoriusz — 3-D drift-diffusion semiconductor device simulator.
 Rectangular (graded tensor) or triangular-prism meshes (semimesh.py);
 dense nodes at junctions, interfaces and gates, coarse elsewhere."""
 
@@ -7,13 +7,13 @@ import sys,os,ctypes,threading,time,traceback,platform,subprocess,math,re
 IS_MAC=sys.platform=="darwin"
 IS_WIN=sys.platform=="win32"
 def _user_dir():
-    """SemiSim's own folder for logs (and the core cache): %LOCALAPPDATA%\\SemiSim3D
-    on Windows, ~/.cache/semisim3d elsewhere."""
+    """Simulatoriusz's own folder for logs (and the core cache): %LOCALAPPDATA%\\Simulatoriusz
+    on Windows, ~/.cache/simulatoriusz elsewhere."""
     if IS_WIN:
         return os.path.join(os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"),"AppData","Local"),
-                            "SemiSim3D")
-    return os.path.join(os.path.expanduser("~"),".cache","semisim3d")
-LOG_FILE=os.path.join(_user_dir(),"semisim.log")
+                            "Simulatoriusz")
+    return os.path.join(os.path.expanduser("~"),".cache","simulatoriusz")
+LOG_FILE=os.path.join(_user_dir(),"simulatoriusz.log")
 def _setup_streams():
     """Console text never fails (a Windows console may use cp1250/cp1252 and
     the program prints →, Ω, ⁻); a start without a console (pythonw, the
@@ -25,7 +25,7 @@ def _setup_streams():
             if os.path.isfile(LOG_FILE) and os.path.getsize(LOG_FILE)>1_000_000:
                 os.replace(LOG_FILE,LOG_FILE+".old")
             f=open(LOG_FILE,"a",encoding="utf-8",errors="replace",buffering=1)
-            f.write(f"\n--- SemiSim 3D started {time.strftime('%Y-%m-%d %H:%M:%S')} ---\n")
+            f.write(f"\n--- Simulatoriusz started {time.strftime('%Y-%m-%d %H:%M:%S')} ---\n")
             if sys.stdout is None: sys.stdout=f
             if sys.stderr is None: sys.stderr=f
         except Exception: pass
@@ -35,10 +35,10 @@ def _setup_streams():
 _setup_streams()
 if IS_WIN:
     # before any window: crisp text on high-DPI screens, and the taskbar shows
-    # SemiSim's own icon instead of Python's
+    # Simulatoriusz's own icon instead of Python's
     try: ctypes.windll.shcore.SetProcessDpiAwareness(1)
     except Exception: pass
-    try: ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("SemiSim3D.App")
+    try: ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Simulatoriusz.App")
     except Exception: pass
 def _is_wsl():
     """Windows Subsystem for Linux (its WSLg window system has quirks)."""
@@ -91,16 +91,16 @@ def _mac_no_app_nap():
         pinfo=msg0(objc.objc_getClass(b"NSProcessInfo"),objc.sel_registerName(b"processInfo"))
         opts=0x00FFFFFF & ~(1<<20)            # NSActivityUserInitiatedAllowingIdleSystemSleep
         _APP_NAP_TOKEN=msg2(pinfo,objc.sel_registerName(b"beginActivityWithOptions:reason:"),opts,
-                            cfstr(None,b"SemiSim 3D device simulation",0x08000100))
+                            cfstr(None,b"Simulatoriusz device simulation",0x08000100))
     except Exception:
         _APP_NAP_TOKEN=0
 
 def _fatal(msg):
     """Report a start-up problem in the terminal and, when possible, in a window."""
-    print("\nSemiSim 3D cannot start:\n"+msg+"\n",file=sys.stderr)
+    print("\nSimulatoriusz cannot start:\n"+msg+"\n",file=sys.stderr)
     try:
         import tkinter as _tk; from tkinter import messagebox as _mb
-        r=_tk.Tk(); r.withdraw(); _mb.showerror("SemiSim 3D cannot start",msg); r.destroy()
+        r=_tk.Tk(); r.withdraw(); _mb.showerror("Simulatoriusz cannot start",msg); r.destroy()
     except Exception: pass
     sys.exit(1)
 
@@ -119,7 +119,7 @@ try:
     import matplotlib
 except ImportError as e:
     _fatal(f"A Python package is missing ({e}).\n"
-           +("Install everything: double-click install.bat in the SemiSim folder,\n"
+           +("Install everything: double-click install.bat in the Simulatoriusz folder,\n"
              "or:  py -m pip install -r requirements.txt" if IS_WIN else
              "Install everything with:  bash install.sh\nor:  python3 -m pip install -r requirements.txt"))
 if tk.TkVersion<8.6:
@@ -159,7 +159,7 @@ def _build_note(msg):
     """A small window while the core is built on the first start - a start
     without a console would otherwise look like nothing happens for a minute."""
     try:
-        r=tk.Tk(); r.title("SemiSim 3D"); r.resizable(False,False)
+        r=tk.Tk(); r.title("Simulatoriusz"); r.resizable(False,False)
         tk.Label(r,text=msg,padx=26,pady=20,justify="left").pack()
         r.update(); _BUILD_NOTE.append(r)
     except Exception: pass
@@ -569,13 +569,13 @@ def cmap_for(key):
     try: matplotlib.colormaps[name]; return name
     except Exception: return CMAP_DEFAULT.get(key,"viridis")
 LINE_PALETTES={
-    "SemiSim bright":list(TCOLS),
+    "Simulatoriusz bright":list(TCOLS),
     "Colour-blind safe (Okabe-Ito)":["#56B4E9","#E69F00","#009E73","#F0E442","#0072B2","#D55E00","#CC79A7","#999999"],
     "Tableau 10":["#4E79A7","#F28E2B","#E15759","#76B7B2","#59A14F","#EDC948","#B07AA1","#FF9DA7","#9C755F","#BAB0AC"],
     "Classic (matplotlib)":["#1f77b4","#ff7f0e","#2ca02c","#d62728","#9467bd","#8c564b","#e377c2","#7f7f7f",
                             "#bcbd22","#17becf"],
 }
-THEME_LINES={"Dark":"SemiSim bright","Light":"Classic (matplotlib)"}
+THEME_LINES={"Dark":"Simulatoriusz bright","Light":"Classic (matplotlib)"}
 SCE_LINE={"lo":"#38bdf8","hi":"#f87171"}           # the short-channel grid's V_D = 0.05 V / 0.7 V curves
 PLOT_USER={}                                        # the user's choices (settings key 'plot_colors')
 def apply_plot_colors(user=None):
@@ -589,7 +589,7 @@ def apply_plot_colors(user=None):
     CMAPS.update({k:str(v) for k,v in (u.get("cmaps") or {}).items() if k in CMAP_DEFAULT and v})
     ln=u.get("lines")
     cols=[str(c) for c in ln] if isinstance(ln,list) and ln else LINE_PALETTES.get(ln if isinstance(ln,str) else "")
-    TCOLS[:]=list(cols or LINE_PALETTES[THEME_LINES.get(THEME_NOW[0],"SemiSim bright")])
+    TCOLS[:]=list(cols or LINE_PALETTES[THEME_LINES.get(THEME_NOW[0],"Simulatoriusz bright")])
     bd=u.get("bands") or {}
     for k in ("Ec","Ev","Efn","Efp"): C[k]=str(bd.get(k) or th[k])
     sc=u.get("sce") or {}
@@ -674,7 +674,7 @@ def check_device_json(d):
         if lo is not None and (v<=lo if strict_lo else v<lo): raise ValueError(f"{what} = {v!r} is too small")
         if hi is not None and v>hi: raise ValueError(f"{what} = {v!r} is too large")
         return v
-    if not isinstance(d,dict): raise ValueError("not a SemiSim 3D device file")
+    if not isinstance(d,dict): raise ValueError("not a Simulatoriusz device file")
     warn=[]
     ver=d.get("version",1)
     if isinstance(ver,(int,float)) and ver>DEVICE_FILE_VERSION:
@@ -9921,8 +9921,8 @@ TR_WAVES=[("sine","sine"),("square","square wave"),("pulse","pulse"),("step","st
 TR_CIRCUITS=[("RL","voltage source + series R, L"),("V","voltage source (no series R)"),("I","current source"),
              ("net","circuit netlist (several terminals)")]
 TR_MAX_SNAPS=60            # states kept for the time slider / GIF
-_TR_DEBUG=bool(os.environ.get("SEMISIM_TRDEBUG"))
-_TR_PI=os.environ.get("SEMISIM_STEPCTL","pi").lower()!="elementary"   # the PI step controller (else the elementary rule)
+_TR_DEBUG=bool(os.environ.get("SIMULATORIUSZ_TRDEBUG"))
+_TR_PI=os.environ.get("SIMULATORIUSZ_STEPCTL","pi").lower()!="elementary"   # the PI step controller (else the elementary rule)
 
 def wave_period(w):
     """Period (s) of a periodic waveform, None otherwise."""
@@ -12403,7 +12403,12 @@ def set_state(state):
 # run_sweep arrays) and tool data.  Opening one rebuilds the mesh from the
 # device and puts the state back into the core: every view works, and a run
 # continues from it, with nothing solved again.
-RESULTS_FORMAT="semisim3d-results"; RESULTS_VERSION=1
+RESULTS_FORMAT="simulatoriusz-results"; RESULTS_VERSION=1
+DEVICE_FORMAT="simulatoriusz-device"
+def format_ok(d,fmt):
+    """Is dict d a file of this format?  Files saved up to 0.3.4, when the program was called
+    SemiSim 3D, carry its name ("semisim3d-device") and are read the same way."""
+    return isinstance(d,dict) and d.get("format") in (fmt,fmt.replace("simulatoriusz","semisim3d"))
 DATA_DIR=os.path.join(os.path.dirname(os.path.abspath(__file__)),"data")    # results that come with the program
 
 def mesh_fingerprint():
@@ -12461,14 +12466,14 @@ def read_results(path):
     import json, zipfile
     try:
         with np.load(path,allow_pickle=False) as z:
-            if "results_json" not in z.files: raise ValueError("not a SemiSim 3D results file")
+            if "results_json" not in z.files: raise ValueError("not a Simulatoriusz results file")
             js=json.loads(bytes(z["results_json"]).decode("utf-8"))
             arr={k:z[k] for k in z.files if k!="results_json"}
     except (OSError,zipfile.BadZipFile,EOFError) as e:
         raise ValueError(f"not a readable results file ({e})")
-    if js.get("format")!=RESULTS_FORMAT: raise ValueError("not a SemiSim 3D results file")
+    if not format_ok(js,RESULTS_FORMAT): raise ValueError("not a Simulatoriusz results file")
     if int(js.get("version",0))>RESULTS_VERSION:
-        raise ValueError(f"made by a newer SemiSim 3D ({js.get('program')}): results file version "
+        raise ValueError(f"made by a newer Simulatoriusz ({js.get('program')}): results file version "
                          f"{js.get('version')} > {RESULTS_VERSION}")
     states=[]
     for i,st in enumerate(js.get("states",[])):
@@ -12493,7 +12498,7 @@ def results_light_copy(src,dst):
     fields take one solve (_load_results does it)."""
     import json
     with np.load(src,allow_pickle=False) as z:
-        if "results_json" not in z.files: raise ValueError(f"{src}: not a SemiSim 3D results file")
+        if "results_json" not in z.files: raise ValueError(f"{src}: not a Simulatoriusz results file")
         js=json.loads(bytes(z["results_json"]).decode("utf-8"))
         arr={k:z[k] for k in z.files if k!="results_json" and not k.startswith("st")}
     js["light"]=True
@@ -12524,7 +12529,7 @@ def restore_state(res,k=0):
     fp=mesh_fingerprint(); want=res.get("mesh") or {}
     if want and (fp["nodes"]!=want.get("nodes") or fp["hash"]!=want.get("hash")):
         raise ValueError(f"the mesh built from this device ({fp['nodes']:,} nodes) is not the one the results "
-                         f"were computed on ({want.get('nodes','?'):,} nodes, SemiSim 3D {res.get('program','?')}) - "
+                         f"were computed on ({want.get('nodes','?'):,} nodes, version {res.get('program','?')}) - "
                          f"the state cannot be placed on it")
     st=res["states"][k]
     if st.get("state") is None:
@@ -12551,7 +12556,7 @@ def template_device_json(name,t):
     if not tgt:
         ivc=t.get("ivc",0); tgt=next((k for k,idx in groups if ivc in idx),groups[0][0] if groups else "")
     tau=t.get("tau0"); pw=t.get("power") or {}
-    d=dict(format="semisim3d-device",version=2 if t.get("implants") else 1,name=name,
+    d=dict(format=DEVICE_FORMAT,version=2 if t.get("implants") else 1,name=name,
            Lx=float(t["Lx"]),Ly=float(t["Ly"]),Lz=float(t["Lz"]),Nx=int(t["Nx"]),Ny=int(t["Ny"]),Nz=int(t["Nz"]),
            graded=True,dense_x=list(t.get("dense_x",[])),dense_y=list(t.get("dense_y",[])),
            dense_z=list(t.get("dense_z",[])),meta=tmeta_of(t),
@@ -13005,7 +13010,7 @@ def bjt_cmp_panel(c):
 # state, the I-V curve, the numbers (BV, R_on, V_th, SS, peak field) and a cut
 # through the device at up to CMP_STORE points of the sweep (maps of the
 # field, potential, carriers, doping and avalanche generation).
-CMP_FORMAT="semisim3d-comparison"; CMP_VERSION=1
+CMP_FORMAT="simulatoriusz-comparison"; CMP_VERSION=1
 CMP_MAX=6                  # rows and columns at most
 CMP_STORE=9                # sweep points whose maps are kept (first ... last converged)
 CMP_QTY=[("E","electric field |E|","MV/cm"),("phi","potential φ","V"),("lgn","electron density log₁₀ n","cm⁻³"),
@@ -13027,13 +13032,15 @@ def cmp_key(r,c): return f"{int(r)},{int(c)}"
 def cmp_rc(key):
     r,c=str(key).split(","); return int(r),int(c)
 def cmp_device_hash(device):
-    """Fingerprint of a device file: results stay valid while it matches."""
+    """Fingerprint of a device file: results stay valid while it matches.  The
+    format's name counts as the one of 0.3.4 and before, so grids computed then stay valid."""
     import hashlib, json
+    if format_ok(device,DEVICE_FORMAT): device=dict(device,format="semisim3d-device")
     return hashlib.sha256(json.dumps(device,sort_keys=True,default=str).encode()).hexdigest()[:16]
 def cmp_put(cmp,r,c,device,name):
     """Put a device (device-file dict) into cell (r, c); returns the cell."""
     if not (0<=r<len(cmp["rows"]) and 0<=c<len(cmp["cols"])): raise ValueError("no such cell")
-    if not isinstance(device,dict) or device.get("format")!="semisim3d-device": raise ValueError("not a device file")
+    if not format_ok(device,DEVICE_FORMAT): raise ValueError("not a device file")
     old=cmp["cells"].get(cmp_key(r,c))
     cid=old["id"] if old else f"c{int(cmp.get('next_id',1)):03d}"
     if not old: cmp["next_id"]=int(cmp.get("next_id",1))+1
@@ -13042,9 +13049,9 @@ def cmp_put(cmp,r,c,device,name):
     return cell
 def cmp_check(cmp):
     """Check (and tidy) a comparison dict; raises ValueError."""
-    if not isinstance(cmp,dict) or cmp.get("format")!=CMP_FORMAT: raise ValueError("not a SemiSim 3D comparison")
+    if not format_ok(cmp,CMP_FORMAT): raise ValueError("not a Simulatoriusz comparison")
     if int(cmp.get("version",0))>CMP_VERSION:
-        raise ValueError(f"made by a newer SemiSim 3D ({cmp.get('program')}): comparison version {cmp.get('version')}")
+        raise ValueError(f"made by a newer Simulatoriusz ({cmp.get('program')}): comparison version {cmp.get('version')}")
     rows,cols=list(cmp.get("rows") or []),list(cmp.get("cols") or [])
     if not (1<=len(rows)<=CMP_MAX and 1<=len(cols)<=CMP_MAX): raise ValueError(f"1 to {CMP_MAX} rows and columns")
     cells={}; ids=set(); top=0
@@ -13782,7 +13789,7 @@ def ac_csv_text(R,cells=1.):
     P=R["ports"]; n=len(P); Y=R["Y"]; m=R["m"]
     hdr=["f (Hz)"]+[f"{a} {P[j]}<-{P[i]} (A/V)" for j in range(n) for i in range(n) for a in ("Re Y","Im Y")]
     if m["kind"]=="two": hdr+=["|h21|","U"]
-    lines=["# SemiSim 3D small-signal AC: Y[j,i] = dI_j/dV_i, total current into the device at port j for a "
+    lines=["# Simulatoriusz small-signal AC: Y[j,i] = dI_j/dV_i, total current into the device at port j for a "
            f"unit voltage on port i, per simulated cell (x {cells:.6g} for the die); '{P[-1]}' is every other terminal",
            ",".join(hdr)]
     for k in range(len(R["f"])):
@@ -15484,19 +15491,22 @@ import tkinter.font as tkfont
 from matplotlib.ticker import FuncFormatter
 
 VERSION="0.4.0"
-# the settings file: SEMISIM_SETTINGS (a file path) wins - the tests use it;
+SUBTITLE="3D semiconductor device simulator"
+# the settings file: SIMULATORIUSZ_SETTINGS (a file path) wins - the tests use it;
 # on Windows os.path.expanduser ignores HOME, so HOME cannot redirect it there
-SETTINGS_FILE=os.environ.get("SEMISIM_SETTINGS") or os.path.join(os.path.expanduser("~"),".semisim3d.json")
+SETTINGS_FILE=os.environ.get("SIMULATORIUSZ_SETTINGS") or os.path.join(os.path.expanduser("~"),".simulatoriusz.json")
+# up to 0.3.4 the program was SemiSim 3D: its settings are taken over on the first start
+OLD_SETTINGS=None if os.environ.get("SIMULATORIUSZ_SETTINGS") else os.path.join(os.path.expanduser("~"),".semisim3d.json")
 # label-based buttons (FlatButton) and themed check boxes: macOS draws the
-# classic Tk ones natively, without the app's colours; SEMISIM_FLAT_BUTTONS=1
+# classic Tk ones natively, without the app's colours; SIMULATORIUSZ_FLAT_BUTTONS=1
 # uses them elsewhere too (tests)
-FLAT_BUTTONS=IS_MAC or os.environ.get("SEMISIM_FLAT_BUTTONS")=="1"
+FLAT_BUTTONS=IS_MAC or os.environ.get("SIMULATORIUSZ_FLAT_BUTTONS")=="1"
 MOD="Cmd" if IS_MAC else "Ctrl"           # shortcut modifier shown in menus and help
 def _aqua(w):
-    """Is Tk drawing with macOS's native toolkit?  (SEMISIM_FAKE_AQUA=1 takes
+    """Is Tk drawing with macOS's native toolkit?  (SIMULATORIUSZ_FAKE_AQUA=1 takes
     the macOS code paths elsewhere, for tests; the Mac-only Tk commands then
     fail quietly.)"""
-    if os.environ.get("SEMISIM_FAKE_AQUA")=="1": return True
+    if os.environ.get("SIMULATORIUSZ_FAKE_AQUA")=="1": return True
     try: return w.tk.call("tk","windowingsystem")=="aqua"
     except Exception: return False
 def _x11(w):
@@ -15689,18 +15699,20 @@ Typical workflow for a new design: load the closest template, change regions and
 """),
 ("Status and terms", f"""
 # Status and terms
-SemiSim 3D {VERSION} is an early public version - a test version: it is still being tested, so read its results with care.
+Simulatoriusz {VERSION} is an early public version - a test version: it is still being tested, so read its results with care.
 - The physics is checked against textbook theory (`validate.py`, 583 checks), not yet against measurements of real devices. How the simulator works - the equations, the numerics, the checks - is explained with animations in `docs/PHYSICS.md`.
 - Results can be wrong, and some effects are not modelled at all (see Limitations). Check anything important against measurements, the literature or an established simulator.
 - The `RW:` templates are modelled on the device class and ratings of real parts, not on their real dies; currents are per simulated cell.
 - macOS support, native Windows support (new in 0.2.5), the WSL2 full-screen workaround and the light theme (new in 0.2.6) are new and have been tried on few computers so far.
 - The formats of saved device and results files may change between versions.
-- Problems and suggestions: https://github.com/kotmariusz/Semiconductor_devices_simulator/issues - say what you did, attach the saved device (File → Save device) and the output of `python3 semibuild.py --check` (Windows: `py semibuild.py --check`, and the log file %LOCALAPPDATA%\\SemiSim3D\\semisim.log).
+- Problems and suggestions: https://github.com/kotmariusz/Simulatoriusz/issues - say what you did, attach the saved device (File → Save device) and the output of `python3 semibuild.py --check` (Windows: `py semibuild.py --check`, and the log file %LOCALAPPDATA%\\Simulatoriusz\\simulatoriusz.log).
 ## Licence
-SemiSim 3D is released under the MIT License (the LICENSE file in the SemiSim 3D folder): free to use, copy, change and share, for any purpose, as long as the copyright and licence notice stay with it. There is no warranty of any kind: whoever uses it is responsible for how they use its results.
-Part numbers and company names in the `RW:` templates only identify the parts the templates are modelled on; they belong to their owners, who are not connected with this project. The ready-made Windows core (release zip) contains runtime libraries of the MinGW-w64 compiler under their own permissive licences: THIRD_PARTY_NOTICES.md in the SemiSim 3D folder.
+Simulatoriusz is released under the MIT License (the LICENSE file in the Simulatoriusz folder): free to use, copy, change and share, for any purpose, as long as the copyright and licence notice stay with it. There is no warranty of any kind: whoever uses it is responsible for how they use its results.
+Part numbers and company names in the `RW:` templates only identify the parts the templates are modelled on; they belong to their owners, who are not connected with this project. The ready-made Windows core (release zip) contains runtime libraries of the MinGW-w64 compiler under their own permissive licences: THIRD_PARTY_NOTICES.md in the Simulatoriusz folder.
 ## Sources
 The models, the material and defect parameters, the device structures and the test references come from the literature listed under Sources (also `docs/SOURCES.md`).
+## Is something of yours in here?
+Every source should be credited and everyone's work respected. If you find your work here without a proper citation, if you'd rather not have it used, or if the name Simulatoriusz gets in the way of yours, please open an issue on GitHub: https://github.com/kotmariusz/Simulatoriusz/issues - it will gladly be put right as soon as possible. Thank you!
 """),
 ("Window layout", """
 # Window layout
@@ -16293,12 +16305,12 @@ Limits: a metal's grains are a pattern of work functions on its nodes; grain bou
 - `bv DEVICE` - the breakdown voltage from the avalanche gain, without a sweep range to choose (`--terminal Drain`, `--open Base`: BV_CEO); `rugged uis|sc|tlp|hbm DEVICE` - avalanche energy, short circuit and ESD pulses with the heat in time, `--search` for the largest one it survives (Help → Breakdown and ruggedness).
 - `ac DEVICE --in Gate --out-terminal Drain --f0 1e6 --f1 1e11` - small-signal AC at the device's bias: Y(f), f_T, f_max, g_m, the capacitances (`--out-terminal none`: a one-port); `run DEVICE --cap --cap-f 1e6` - a high-frequency C-V; `run DEVICE --selfheat "Drain=0"` - the self-heated bias point; `transient DEVICE --heat "Drain=248um Si + 0.14"` - the heat in time; `zth DEVICE --sinks "Drain=..."` - the thermal impedance Z_th(t) with its Foster network; `mc DEVICE --seeds 16` - a Monte-Carlo over the seeds of its grains and variability.
 - `waveform DEVICE --terminal Anode --shape sine --amplitude 0.7 --freq 50` - the quasi-static response, I(t) = I_DC(V(t)) + dQ/dt, with the frequency up to which that picture holds (a quick sketch; `transient` is the real thing).
-The checks are estimates from closed-form theory (the depletion approximation, the 1-D ionisation integral, long-channel MOS formulas) computed with the same material parameters as the core - a guide for setting up a run and reading its results, not a replacement for either. `tests/test_agent.py` checks the toolkit against the core. For Claude, the repository has an agent (`.claude/agents/semisim-device-engineer.md`) and a skill (`.claude/skills/semisim-device-design`); see docs/AGENT.md.
+The checks are estimates from closed-form theory (the depletion approximation, the 1-D ionisation integral, long-channel MOS formulas) computed with the same material parameters as the core - a guide for setting up a run and reading its results, not a replacement for either. `tests/test_agent.py` checks the toolkit against the core. For Claude, the repository has an agent (`.claude/agents/simulatoriusz-device-engineer.md`) and a skill (`.claude/skills/simulatoriusz-device-design`); see docs/AGENT.md.
 """),
 ("Themes and plot colours", """
 # Themes and plot colours
-- Options → Theme: Dark (the default) or Light. The switch happens at once - every open window, all plots and the plot toolbars take the new colours - and is kept for the next start (the settings file `.semisim3d.json` in your home folder).
-- Options → Plot colours…: the colour map of every kind of map (potential, carrier densities, band edges, quasi-Fermi levels, current, mobility, doping and charge, avalanche and tunnelling, traps, recombination, the Current tab, the comparison grid's field and the grids' carrier maps; any matplotlib map name can be typed), the palette of the curves (I-V, pins, the comparison overlay: SemiSim bright, colour-blind safe (Okabe-Ito), Tableau 10, Classic (matplotlib) or your own - click a colour to change it, add or remove colours), the band-edge colours, the short-channel grid's two V_D curves and the colour of every material (n-type / p-type) in the structure views.
+- Options → Theme: Dark (the default) or Light. The switch happens at once - every open window, all plots and the plot toolbars take the new colours - and is kept for the next start (the settings file `.simulatoriusz.json` in your home folder).
+- Options → Plot colours…: the colour map of every kind of map (potential, carrier densities, band edges, quasi-Fermi levels, current, mobility, doping and charge, avalanche and tunnelling, traps, recombination, the Current tab, the comparison grid's field and the grids' carrier maps; any matplotlib map name can be typed), the palette of the curves (I-V, pins, the comparison overlay: Simulatoriusz bright, colour-blind safe (Okabe-Ito), Tableau 10, Classic (matplotlib) or your own - click a colour to change it, add or remove colours), the band-edge colours, the short-channel grid's two V_D curves and the colour of every material (n-type / p-type) in the structure views.
 - Every change is drawn at once and kept. The theme sets the defaults (the light theme uses darker curves and band edges); your choices override them in both themes. `Reset all to the theme's colours` goes back to the defaults.
 """),
 ("Keyboard shortcuts", "# Keyboard shortcuts\n"+"\n".join(
@@ -16320,12 +16332,12 @@ The checks are estimates from closed-form theory (the depletion approximation, t
 ]
 
 def _sources_text():
-    """docs/SOURCES.md - the literature and software SemiSim 3D is built on."""
+    """docs/SOURCES.md - the literature and software Simulatoriusz is built on."""
     p=os.path.join(os.path.dirname(os.path.abspath(__file__)),"docs","SOURCES.md")
     try:
         with open(p,encoding="utf-8") as f: return f.read()
     except Exception:
-        return ("# Sources\nThe list of sources is in docs/SOURCES.md in the SemiSim 3D folder "
+        return ("# Sources\nThe list of sources is in docs/SOURCES.md in the Simulatoriusz folder "
                 "(and on the project's GitHub page).")
 
 def _clip_poly(P,u0,u1,v0,v1):
@@ -16835,7 +16847,7 @@ class App(tk.Tk):
         self.cfg=self._load_settings()
         apply_theme(self.cfg.get("theme","Dark"))                 # palette before any widget takes a colour
         apply_plot_colors(self.cfg.get("plot_colors") or {}); self._pin_palette()
-        self.title(f"SemiSim 3D {VERSION} — drift-diffusion device simulator")
+        self.title(f"Simulatoriusz {VERSION} — {SUBTITLE}")
         self.configure(bg=C["bg"])
         try:                                    # window / taskbar / Dock icon
             ic=os.path.join(os.path.dirname(os.path.abspath(__file__)),"docs","icon.png")
@@ -17091,10 +17103,15 @@ class App(tk.Tk):
 
     # ─── settings file ─────────────────────────────────────────
     def _load_settings(self):
+        p=SETTINGS_FILE
+        if OLD_SETTINGS and not os.path.isfile(p) and os.path.isfile(OLD_SETTINGS): p=OLD_SETTINGS
         try:
-            with open(SETTINGS_FILE,encoding="utf-8") as f: d=json.load(f)
-            return d if isinstance(d,dict) else {}
+            with open(p,encoding="utf-8") as f: d=json.load(f)
+            if not isinstance(d,dict): return {}
         except Exception: return {}
+        pc=d.get("plot_colors")
+        if isinstance(pc,dict) and pc.get("lines")=="SemiSim bright": pc["lines"]="Simulatoriusz bright"
+        return d
     def _save_settings(self):
         try:
             w=None
@@ -17733,9 +17750,9 @@ class App(tk.Tk):
                  activeforeground="white",font=self.F["ui"])
         mb=tk.Menu(self,**mkw); self.config(menu=mb)
         aqua=_aqua(self)
-        if aqua:            # macOS application menu (SemiSim 3D ▸ About, Quit)
+        if aqua:            # macOS application menu (Simulatoriusz ▸ About, Quit)
             am=tk.Menu(mb,name="apple",tearoff=0)
-            am.add_command(label="About SemiSim 3D",command=self._about); am.add_separator()
+            am.add_command(label="About Simulatoriusz",command=self._about); am.add_separator()
             mb.add_cascade(menu=am)
             try: self.createcommand("tk::mac::Quit",self._quit)
             except Exception: pass
@@ -17813,7 +17830,7 @@ class App(tk.Tk):
         hm.add_command(label="Template library…",command=self._browse_templates)
         hm.add_command(label="Status (test version) and terms",command=lambda:self._help("Status and terms"))
         hm.add_command(label="Sources",command=lambda:self._help("Sources"))
-        hm.add_separator(); hm.add_command(label="About SemiSim 3D",command=self._about)
+        hm.add_separator(); hm.add_command(label="About Simulatoriusz",command=self._about)
         mb.add_cascade(label="Help",menu=hm)
 
     def _fill_template_menu(self,m,mkw):
@@ -26060,7 +26077,7 @@ class App(tk.Tk):
         self.sv.set(f"Plot → {p}")
 
     def _save_device(self):
-        p=filedialog.asksaveasfilename(defaultextension=".json",filetypes=[("SemiSim device","*.json")],
+        p=filedialog.asksaveasfilename(defaultextension=".json",filetypes=[("Simulatoriusz device","*.json")],
                                        initialfile=f"{self.tname or 'device'}.json".replace(" ","_").replace(":",""))
         if not p: return
         try:
@@ -26071,7 +26088,7 @@ class App(tk.Tk):
             messagebox.showerror("Save device",traceback.format_exc())
     def _device_json(self):
         """The editor's device as the device-file dict (what Save writes)."""
-        return dict(format="semisim3d-device",version=2 if self.implants else 1,name=self.tname,
+        return dict(format=DEVICE_FORMAT,version=2 if self.implants else 1,name=self.tname,
                    **({"desc":self.tdesc} if self.tdesc else {}),
                    Lx=self.Lx.get(),Ly=self.Ly.get(),Lz=self.Lz.get(),Nx=self.Nx.get(),Ny=self.Ny.get(),Nz=self.Nz.get(),
                    graded=self.use_graded.get(),dense_x=self.dense_x,dense_y=self.dense_y,dense_z=self.dense_z,
@@ -26105,11 +26122,11 @@ class App(tk.Tk):
                                **({"ii_nonlocal":self._iinl()} if self.m_iinl.get() else {})))
     def _open_device(self):
         if self.busy: return
-        p=filedialog.askopenfilename(filetypes=[("SemiSim device","*.json"),("All files","*")])
+        p=filedialog.askopenfilename(filetypes=[("Simulatoriusz device","*.json"),("All files","*")])
         if not p: return
         try:
             with open(p,encoding="utf-8") as f: d=json.load(f)
-            if not isinstance(d,dict) or d.get("format")!="semisim3d-device": raise ValueError("not a SemiSim 3D device file")
+            if not format_ok(d,DEVICE_FORMAT): raise ValueError("not a Simulatoriusz device file")
             warn=check_device_json(d)
             regs=[Reg(**r) for r in d["regs"]]; cons=[Con(**c) for c in d["cons"]]
             sheets=[Sheet(**s) for s in d.get("sheets",[])]
@@ -26155,7 +26172,7 @@ class App(tk.Tk):
                                 "Run it again (or undo the change) before saving its results."); return
         trd=self.trd if (self.trd is not None and self.trd.get("sig")==self._c_sig and self.trd["R"].get("snaps")) else None
         if trd is not None and self.run_mode.get()!="transient": trd=None    # (DC mode: the solution and sweeps)
-        p=filedialog.asksaveasfilename(defaultextension=".npz",filetypes=[("SemiSim results","*.npz")],
+        p=filedialog.asksaveasfilename(defaultextension=".npz",filetypes=[("Simulatoriusz results","*.npz")],
                                        initialfile=f"{self.tname or 'device'}_{'transient' if trd else 'results'}.npz".replace(" ","_").replace(":",""))
         if not p: return
         if trd is not None:
@@ -26186,7 +26203,7 @@ class App(tk.Tk):
             messagebox.showerror("Save results",traceback.format_exc())
     def _open_results(self):
         if self.busy: return
-        p=filedialog.askopenfilename(filetypes=[("SemiSim results","*.npz"),("All files","*")])
+        p=filedialog.askopenfilename(filetypes=[("Simulatoriusz results","*.npz"),("All files","*")])
         if p: self._load_results(p)
     def _load_results(self,p,k=None,on_done=None):
         """Open a results file: the device into the editor, its mesh into the
@@ -26196,7 +26213,7 @@ class App(tk.Tk):
         if self.busy: return
         try:
             res=read_results(p); d=res["device"]
-            if not isinstance(d,dict) or d.get("format")!="semisim3d-device": raise ValueError("it holds no device")
+            if not format_ok(d,DEVICE_FORMAT): raise ValueError("it holds no device")
             if not res["states"]: raise ValueError("it holds no solution")
             warn=check_device_json(d); regs,cons,sheets,defects=self._device_parts(d)
         except Exception as e:
@@ -26263,7 +26280,7 @@ class App(tk.Tk):
             self.run_mode.set("transient"); self._run_mode_changed()
             self._tr_slider_range(); self.tr_scale.set(r["k"]); self.trd["k"]=r["k"]; self._tr_label(r["k"]); self._plot_tr()
         msg=(f"Results opened: {os.path.basename(r['p'])} - {st.get('label') or 'solution'}, computed "
-             f"{res.get('created') or '?'} with SemiSim 3D {res.get('program','?')}; "
+             f"{res.get('created') or '?'} with version {res.get('program','?')}; "
              +("the file holds no fields (a light copy), so this state was solved now"
                if r.get("solved") else "nothing solved")+f" ({time.time()-r['t0']:.1f} s)")
         self.sv.set(msg); self._log(msg)
@@ -26643,7 +26660,7 @@ class App(tk.Tk):
                     if bund: nb+=1; prog.add(c.get("program","?"))
                     break
         n=len(self._cmp_bjt)
-        msg=(f"{n} of 12 cells"+(f"; {nb} come with the program (SemiSim {', '.join(sorted(prog))})" if nb else "")
+        msg=(f"{n} of 12 cells"+(f"; {nb} come with the program (version {', '.join(sorted(prog))})" if nb else "")
              +("" if n==12 else " - ▶ Run missing computes the rest (all twelve take ~8 min)")
              +"   ·   click a panel: open that device in the main window")
         if bad: msg+="\nUnreadable: "+", ".join(bad)
@@ -26693,7 +26710,10 @@ class App(tk.Tk):
               ("Vth","V_th (V)",70),("SS","SS (mV/dec)",95),("eta","η",60),("IRM","I_RM (A)",75),("trr","t_rr",80),
               ("Qrr","Q_rr (µC)",80),("Emax","E_max (MV/cm)",110),("dt","Time (s)",70),("state","Results",260)]
     def _cmp_default_dir(self):
-        return self._load_settings().get("cmp_dir") or os.path.join(os.path.expanduser("~"),"SemiSim3D","comparisons")
+        d=self._load_settings().get("cmp_dir")
+        if d: return d
+        new,old=(os.path.join(os.path.expanduser("~"),n,"comparisons") for n in ("Simulatoriusz","SemiSim3D"))
+        return old if os.path.isdir(old) and not os.path.isdir(new) else new
     def _cmp_win(self):
         top=getattr(self,"_cmp_top",None)
         if top is not None and top.winfo_exists():
@@ -26853,7 +26873,7 @@ class App(tk.Tk):
         if self.busy or not self._cmp_keep_going(): return
         d=self._cmp_default_dir()
         p=filedialog.askopenfilename(parent=self._cmp_top,initialdir=d if os.path.isdir(d) else os.path.expanduser("~"),
-                                     filetypes=[("SemiSim comparison","*.json"),("All files","*")],
+                                     filetypes=[("Simulatoriusz comparison","*.json"),("All files","*")],
                                      title="Open a comparison")
         if not p: return
         try: cmp=cmp_load(p)
@@ -26879,7 +26899,7 @@ class App(tk.Tk):
         except OSError: d=os.path.expanduser("~")
         nm="".join(ch if ch.isalnum() or ch in "-_ " else "_" for ch in self._cmp["title"]).strip().replace(" ","_") or "comparison"
         p=filedialog.asksaveasfilename(parent=self._cmp_top,initialdir=d,initialfile=nm+".json",defaultextension=".json",
-                                       filetypes=[("SemiSim comparison","*.json")],title="Save the comparison as")
+                                       filetypes=[("Simulatoriusz comparison","*.json")],title="Save the comparison as")
         if not p: return False
         old=self._cmp.get("_path"); self._cmp["_path"]=p
         if not self._cmp_save(): self._cmp["_path"]=old; return False
@@ -27148,7 +27168,7 @@ class App(tk.Tk):
                     if bund: nb+=1; prog.add(c.get("program","?"))
                     break
         n=len(self._cmp_sce); mesh="fine" if fine else "normal"
-        msg=(f"{n} of 9 cells ({mesh} mesh)"+(f"; {nb} come with the program (SemiSim {', '.join(sorted(prog))})" if nb else "")
+        msg=(f"{n} of 9 cells ({mesh} mesh)"+(f"; {nb} come with the program (version {', '.join(sorted(prog))})" if nb else "")
              +("" if n==9 else " - ▶ Run missing computes the rest (all nine take minutes on the normal mesh, about "
                                "four times as long on the fine one)")+"   ·   click a panel: open that device in the main window")
         if bad: msg+="\nUnreadable: "+", ".join(bad)
@@ -27316,7 +27336,7 @@ class App(tk.Tk):
                     if d is None: out.append((k,[cell["name"],sw.get(row,"")]+["–"]*13+["not computed"])); continue
                     cc=d.get("bjt_c") or {}; m=d["metrics"]
                     st=(self._bjt_title(cc)+" · "+("comes with the program" if d["bundled"] else f"computed {d.get('created','?')}")
-                        +f" (SemiSim {d.get('program','?')})")
+                        +f" (version {d.get('program','?')})")
                     out.append((k,[cell["name"],sw.get(row,""),"–",f(m.get("BV"),".3g"),"–","–","–","–","–","–","–","–","–",
                                    "–",f(m.get("dt"),".0f"),st]))
             return out
@@ -27330,7 +27350,7 @@ class App(tk.Tk):
                     m=d["metrics"]
                     st=(f"{m.get('verdict','?')}, DIBL {f(m.get('DIBL'),'.0f')} mV/V, I_off {f(m.get('Ioff'),'.1e')} A/µm · "
                         +("comes with the program" if d["bundled"] else f"computed {d.get('created','?')}")
-                        +f" (SemiSim {d.get('program','?')})")
+                        +f" (version {d.get('program','?')})")
                     out.append((k,[cell["name"],swt,"2 sweeps","–","–","–","–",f(m.get("Vth"),".3g"),f(m.get("SS"),".1f"),
                                    "–","–","–","–","–",f(m.get("dt"),".0f"),st]))
             return out
@@ -27347,7 +27367,7 @@ class App(tk.Tk):
                     else (("> "+f(m["BV_above"],".4g")) if "BV_above" in m else "–"))
                 st=("changed since computed - run again" if d["stale"] else
                     ("comes with the program" if d["bundled"] else f"computed {d.get('created','?')}")
-                    +f" (SemiSim {d.get('program','?')})")
+                    +f" (version {d.get('program','?')})")
                 pts=f"{m.get('conv','?')}/{m.get('npts','?')}" if m.get("kind")!="transient" else f"{m.get('npts','?')} steps"
                 out.append((k,[cell["name"],swt,pts,bv,f(m.get("Vlast"),".4g"),
                                f(m.get("Jlast"),".3g"),f(m.get("Ronsp"),".4g"),f(m.get("Vth"),".3g"),f(m.get("SS"),".1f"),
@@ -27792,7 +27812,7 @@ class App(tk.Tk):
             self._helpwin.deiconify(); self._helpwin.lift()
             if topic: self._help_goto(topic)
             return
-        top=self._text_window(f"SemiSim 3D {VERSION} - Help",980,700); self._helpwin=top
+        top=self._text_window(f"Simulatoriusz {VERSION} - Help",980,700); self._helpwin=top
         bar=tk.Frame(top,bg=C["panel"]); bar.pack(fill=tk.X,padx=6,pady=4)
         tk.Label(bar,text="Find",bg=C["panel"],fg=C["sub"],font=self.F["ui"]).pack(side=tk.LEFT,padx=4)
         q=tk.StringVar(); e=tk.Entry(bar,textvariable=q,bg=C["field"],fg=C["text"],insertbackground=C["text"],
@@ -27835,22 +27855,23 @@ class App(tk.Tk):
     @staticmethod
     def _core_info():
         st=semibuild.read_stamp()
-        if not st or os.environ.get("SEMISIM_SO"): return ""
+        if not st or os.environ.get("SIMULATORIUSZ_SO"): return ""
         return (f" (built with {os.path.basename(st.get('cc','?'))}, "
                 f"{'OpenMP' if st.get('openmp') else 'single-threaded: no OpenMP'}"
                 f"{', tuned for this CPU' if st.get('native') else ''})")
 
     def _about(self):
-        top=self._text_window(f"About SemiSim 3D {VERSION}",720,560)
+        top=self._text_window(f"About Simulatoriusz {VERSION}",720,560)
         fr,t=self._styled_text(top); fr.pack(fill=tk.BOTH,expand=True,padx=6,pady=6)
         body=f"""
-# SemiSim 3D {VERSION}
+# Simulatoriusz {VERSION}
 3-D drift-diffusion semiconductor device simulator: a C core (OpenMP) with a Python/Tk interface.
 ## Status: test version
 - first public version, still being tested: the physics is checked against textbook theory (validate.py), not yet against measurements - check important results independently
-- project page: https://github.com/kotmariusz/Semiconductor_devices_simulator
+- project page: https://github.com/kotmariusz/Simulatoriusz
 - MIT License: free to use, copy, change and share for any purpose; keep the copyright notice; no warranty
 - sources of the models and parameters: Help → Sources (docs/SOURCES.md)
+- is something of yours in here without a citation, would you rather not have it used, or does the name get in the way of yours? Please write at https://github.com/kotmariusz/Simulatoriusz/issues - it will gladly be put right
 ## This session
 - core library: `{_SO}`{self._core_info()}
 - Python {platform.python_version()}, Tcl/Tk {self.tk.call("info","patchlevel")} ({self.tk.call("tk","windowingsystem")}), NumPy {np.__version__}, Matplotlib {matplotlib.__version__}

@@ -63,7 +63,7 @@ def stage_env():
         import main as M
         core = getattr(M, "_SO", "?")
         h = hashlib.sha256(open(core, "rb").read()).hexdigest()[:12] if os.path.isfile(str(core)) else "?"
-        say(f"SemiSim {M.VERSION}, core {os.path.basename(str(core))} sha256 {h}, {len(M.TEMPLATES)} templates")
+        say(f"Simulatoriusz {M.VERSION}, core {os.path.basename(str(core))} sha256 {h}, {len(M.TEMPLATES)} templates")
     except Exception as e:
         say(f"!! main.py does not load: {e}")
     try:
@@ -111,7 +111,7 @@ def stage_agent():
 def stage_gui(full):
     for flat in ((False, True) if full else (False,)):
         args = [os.path.join("tests", "gui_smoke.py")] + (["--flat"] if flat else [])
-        env = None if full else {"SEMISIM_SMOKE_ONLY": "0.3.1|0.3.2|0.3.3|0.3.4|0.4 |PN diode solves|every plot tab draws|panel toggles|"
+        env = None if full else {"SIMULATORIUSZ_SMOKE_ONLY": "0.3.1|0.3.2|0.3.3|0.3.4|0.4 |PN diode solves|every plot tab draws|panel toggles|"
                                                        "pinned sweeps|doping profiles|failed run"}
         out, code, dt = run("gui" + ("_flat" if flat else ""), args, 3 * 3600 if full else 3600, env)
         ok = len(tail_lines(out, r"^\s+ok\s", 500))
@@ -186,7 +186,7 @@ def main():
     st = [s.strip() for s in a.only.split(",") if s.strip()] or ["env", "platform", "validate", "agent", "gui", "cycle",
                                                                   "numbers"]
     t0 = time.time()
-    say(f"SemiSim 3D release check ({'full' if a.full else 'standard'}), {time.strftime('%Y-%m-%d %H:%M')}")
+    say(f"Simulatoriusz release check ({'full' if a.full else 'standard'}), {time.strftime('%Y-%m-%d %H:%M')}")
     for s in st:
         try:
             {"env": stage_env, "platform": stage_platform, "validate": lambda: stage_validate(a.full),

@@ -1,6 +1,6 @@
-# SemiSim 3D — semiconductor device simulator (v0.3.4)
+# Simulatoriusz — 3D semiconductor device simulator (v0.4)
 
-[![CI](https://github.com/kotmariusz/Semiconductor_devices_simulator/actions/workflows/ci.yml/badge.svg)](https://github.com/kotmariusz/Semiconductor_devices_simulator/actions/workflows/ci.yml)
+[![CI](https://github.com/kotmariusz/Simulatoriusz/actions/workflows/ci.yml/badge.svg)](https://github.com/kotmariusz/Simulatoriusz/actions/workflows/ci.yml)
 
 A 3-D drift-diffusion simulator for semiconductor devices with a desktop
 interface: build a device from blocks of material and doping, solve it, and
@@ -143,7 +143,7 @@ and grabs its window), so they show the current version.
 
 ## How it works
 
-SemiSim 3D solves the drift-diffusion equations - Poisson's equation for the
+Simulatoriusz solves the drift-diffusion equations - Poisson's equation for the
 potential and the continuity equations of electrons and holes - on a 3-D
 mesh by the box method, with Scharfetter-Gummel fluxes along the mesh edges,
 a coupled Newton method with the program's own sparse direct solver (nested
@@ -166,12 +166,12 @@ worked example to redo by hand, and the check that tests it.
 
 1. Install Python 3.9+ (64-bit) from [python.org](https://www.python.org/downloads/windows/)
    with "Add python.exe to PATH" ticked.
-2. Download `SemiSim3D-<version>-windows-x64.zip` from the
-   [Releases](https://github.com/kotmariusz/Semiconductor_devices_simulator/releases)
+2. Download `Simulatoriusz-<version>-windows-x64.zip` from the
+   [Releases](https://github.com/kotmariusz/Simulatoriusz/releases)
    page (it contains a ready-made solver core, so no C compiler is needed) and
    unzip it.
 3. Double-click `install.bat` (no administrator rights needed).
-4. Start SemiSim 3D from the Start menu or the Desktop shortcut.
+4. Start Simulatoriusz from the Start menu or the Desktop shortcut.
 
 From a source checkout (`git clone`, or Code → Download ZIP) `install.bat`
 builds the core itself and needs a C compiler first:
@@ -182,8 +182,8 @@ Details and troubleshooting: [docs/MANUAL.md](docs/MANUAL.md#windows-native).
 
 ```bash
 sudo apt update && sudo apt install -y git
-git clone https://github.com/kotmariusz/Semiconductor_devices_simulator.git
-cd Semiconductor_devices_simulator
+git clone https://github.com/kotmariusz/Simulatoriusz.git
+cd Simulatoriusz
 bash install.sh
 ```
 
@@ -192,14 +192,14 @@ bash install.sh
 Terminal:
 
 ```bash
-git clone https://github.com/kotmariusz/Semiconductor_devices_simulator.git
-cd Semiconductor_devices_simulator
+git clone https://github.com/kotmariusz/Simulatoriusz.git
+cd Simulatoriusz
 bash install.sh
 ```
 
 `install.sh` installs what is missing, builds the solver and runs a short
-self-test. Start the program with `semisim3d` (in a new terminal) or
-`python3 main.py`; on macOS also by double-clicking `SemiSim3D.command`.
+self-test. Start the program with `simulatoriusz` (in a new terminal) or
+`python3 main.py`; on macOS also by double-clicking `Simulatoriusz.command`.
 Update with `git pull`. Details: [docs/MANUAL.md](docs/MANUAL.md#install).
 
 ## First steps
@@ -282,7 +282,7 @@ maximise button). On a Mac, ⌘R runs and ⌘. stops.
   IGBT on-state and MOSFET blocking sweeps work.
 
 Problems and ideas:
-[Issues](https://github.com/kotmariusz/Semiconductor_devices_simulator/issues)
+[Issues](https://github.com/kotmariusz/Simulatoriusz/issues)
 (attach the saved device and the output of `python3 semibuild.py --check`).
 
 ## Documentation
@@ -293,7 +293,7 @@ Problems and ideas:
 - [docs/SOURCES.md](docs/SOURCES.md) - all sources: models, parameters, devices, tests, software
 - [docs/AGENT.md](docs/AGENT.md) - the agent toolkit (`semiagent.py`) and the Claude agent and skill
 - [CHANGELOG.md](CHANGELOG.md) - versions
-- [CITATION.cff](CITATION.cff) - how to cite SemiSim 3D
+- [CITATION.cff](CITATION.cff) - how to cite Simulatoriusz
 - [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) - the licences of the runtime libraries in the Windows core and of the packages the program uses
 
 ## Licence
@@ -307,6 +307,14 @@ connected with this project. The ready-made Windows core in the release zip
 contains runtime libraries of the MinGW-w64 compiler under their own
 permissive licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
+## Is something of yours in here?
+
+I've tried to credit every source and to respect everyone's work. If you find
+your work here without a proper citation, if you'd rather not have it used,
+or if the name Simulatoriusz gets in the way of yours, please
+[open an issue](https://github.com/kotmariusz/Simulatoriusz/issues)
+here on GitHub. I'll gladly put it right as soon as I can. Thank you!
+
 ## How it was made
 
 Much of the code and documentation was written with the help of an AI
@@ -316,5 +324,5 @@ measurements of real devices (see [Status](#status)).
 
 ## Citing
 
-If you use SemiSim 3D in your work, please cite it: see [CITATION.cff](CITATION.cff)
+If you use Simulatoriusz in your work, please cite it: see [CITATION.cff](CITATION.cff)
 or "Cite this repository" on the GitHub page.

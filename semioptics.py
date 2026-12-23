@@ -1,4 +1,4 @@
-"""Light for SemiSim 3D: the absorption of the semiconductors, the AM1.5G
+"""Light for Simulatoriusz: the absorption of the semiconductors, the AM1.5G
 spectrum and the optical generation of a device lit through one face.
 
 The generation is Beer-Lambert absorption along the light's axis: the light

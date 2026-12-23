@@ -7,7 +7,7 @@ ready-made portable solver core, so Windows users need no C compiler.
 CORE_DIR holds semiconductor_core.dll and its .core_build.json, made by
     python semibuild.py --portable -o CORE_DIR/semiconductor_core.dll      (on Windows)
     python3 semibuild.py --cross x86_64-w64-mingw32-gcc-posix -o CORE_DIR/semiconductor_core.dll   (Linux/WSL)
-The zip is OUT_DIR/SemiSim3D-<version>-windows-x64.zip (OUT_DIR: dist).  In
+The zip is OUT_DIR/Simulatoriusz-<version>-windows-x64.zip (OUT_DIR: dist).  In
 GitHub Actions its path is also written to $GITHUB_ENV as ZIP.
 """
 import os, re, sys, json, zipfile, subprocess
@@ -34,7 +34,7 @@ def main(argv):
     st["prebuilt"] = True
     with open(os.path.join(HERE, "main.py"), encoding="utf-8") as f:
         ver = re.search(r'^VERSION="([^"]+)"', f.read(), re.M).group(1)
-    name = f"SemiSim3D-{ver}-windows-x64"
+    name = f"Simulatoriusz-{ver}-windows-x64"
     os.makedirs(out_dir, exist_ok=True)
     zp = os.path.join(out_dir, name + ".zip")
     subprocess.run(["git", "archive", "--format=zip", f"--prefix={name}/", "-o", zp, "HEAD"], cwd=HERE, check=True)

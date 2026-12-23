@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and load the SemiSim 3D solver core (semiconductor_3d.c) on Linux,
+"""Build and load the Simulatoriusz solver core (semiconductor_3d.c) on Linux,
 WSL2, macOS and Windows.
 
     python3 semibuild.py              build for this computer (fastest code)
@@ -59,8 +59,8 @@ def cache_dir(win=None):
     """The user folder used when the program folder is read-only."""
     if IS_WIN if win is None else win:
         base = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
-        return os.path.join(base, "SemiSim3D")
-    return os.path.join(os.path.expanduser("~"), ".cache", "semisim3d")
+        return os.path.join(base, "Simulatoriusz")
+    return os.path.join(os.path.expanduser("~"), ".cache", "simulatoriusz")
 
 
 def out_dir():
@@ -262,7 +262,7 @@ def _omp_sets(cc):
 def python_arch_problem():
     """None, or why no core can be built/loaded for this Python."""
     if struct.calcsize("P") != 8:
-        return "this is a 32-bit Python; SemiSim 3D needs a 64-bit Python (python.org: 'Windows installer (64-bit)')"
+        return "this is a 32-bit Python; Simulatoriusz needs a 64-bit Python (python.org: 'Windows installer (64-bit)')"
     if IS_WIN and platform.machine().lower() in ("arm64", "aarch64"):
         return ("this Python is built for ARM64 Windows; install the x64 Python from python.org "
                 "(it runs on ARM Windows too)")
@@ -287,7 +287,7 @@ PROBE = r"""
 #ifdef _OPENMP
 #include <omp.h>
 #endif
-int semisim_probe(void){
+int core_probe(void){
 #ifdef _OPENMP
     int n=0;
     #pragma omp parallel
@@ -340,7 +340,7 @@ def _probe(cc, arch, omp, tmp, log):
         return None
     try:
         r = subprocess.run([_python_console(), "-c",
-                            "import ctypes,sys; print(ctypes.CDLL(sys.argv[1]).semisim_probe())", so],
+                            "import ctypes,sys; print(ctypes.CDLL(sys.argv[1]).core_probe())", so],
                            capture_output=True, text=True, timeout=120, **_run_kw())
     except Exception as e:
         log.write(f"   {e}\n")
@@ -379,7 +379,7 @@ def _replace(src, dst):
                     os.remove(dst + ".new")
                 except OSError:
                     pass
-                raise CoreError(f"{dst} is in use - close the other SemiSim 3D windows and start again")
+                raise CoreError(f"{dst} is in use - close the other Simulatoriusz windows and start again")
             time.sleep(0.3)
 
 
@@ -395,7 +395,7 @@ def build(native=True, out=None, verbose=True):
         raise CoreError(f"No solver core can be built: {why}.")
     logp = os.path.join(out_dir(), "build.log")
     say = (lambda *a: print(*a, flush=True)) if verbose else (lambda *a: None)
-    tmp = tempfile.mkdtemp(prefix="semisim_build_")
+    tmp = tempfile.mkdtemp(prefix="simulatoriusz_build_")
     try:
         with open(logp, "w", encoding="utf-8", errors="replace") as log:
             REJECTED.clear()
@@ -513,16 +513,16 @@ def load_core(verbose=True, progress=None):
     """The loaded core (ctypes.CDLL) and its path; builds it when needed.
     progress: optional callable(message) told when a build starts (a window
     without a console shows it - the build takes 10-60 s)."""
-    env = os.environ.get("SEMISIM_SO")
+    env = os.environ.get("SIMULATORIUSZ_SO")
     if env:
         lib = ctypes.CDLL(env)
         if not hasattr(lib, SENTINEL):
-            raise CoreError(f"SEMISIM_SO points to a solver core of another version of SemiSim 3D:\n"
+            raise CoreError(f"SIMULATORIUSZ_SO points to a solver core of another version of Simulatoriusz:\n"
                             f"    {env}\nRemove the variable (or point it to a core built from this version).")
         return lib, env
     why = python_arch_problem()
     if why:
-        raise CoreError(f"SemiSim 3D cannot run on this Python: {why}.")
+        raise CoreError(f"Simulatoriusz cannot run on this Python: {why}.")
     path = lib_path()
     st = read_stamp()
     have_src = os.path.isfile(SRC)
@@ -544,7 +544,7 @@ def load_core(verbose=True, progress=None):
             reason = f"the core cannot be loaded on this computer ({e})"
     if have_src and compilers():
         if verbose:
-            print(f"SemiSim 3D: building the solver core - {reason}.\n"
+            print(f"Simulatoriusz: building the solver core - {reason}.\n"
                   f"   This takes 10-60 s and happens once.", flush=True)
         if progress is not None:
             try:
@@ -559,7 +559,7 @@ def load_core(verbose=True, progress=None):
                                                             if IS_MAC else "no OpenMP in this compiler") + ")"),
                       flush=True)
             if loaded:             # the old file may still be mapped: load a private copy
-                fd, cp = tempfile.mkstemp(suffix=os.path.splitext(NAME)[1], prefix="semisim_core_"); os.close(fd)
+                fd, cp = tempfile.mkstemp(suffix=os.path.splitext(NAME)[1], prefix="simulatoriusz_core_"); os.close(fd)
                 shutil.copyfile(path, cp)
                 return ctypes.CDLL(cp), cp
             return ctypes.CDLL(path), path
@@ -623,7 +623,7 @@ def main(argv):
         except CoreError as e:
             print(f"!! {e}"); return 1
         return 0
-    print(f"Building the SemiSim 3D core ({'portable' if a.portable else 'tuned for this CPU'}) ...", flush=True)
+    print(f"Building the Simulatoriusz core ({'portable' if a.portable else 'tuned for this CPU'}) ...", flush=True)
     try:
         st = build(native=not a.portable, out=a.output)
     except CoreError as e:

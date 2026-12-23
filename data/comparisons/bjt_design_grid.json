@@ -1,5 +1,5 @@
 {
- "format": "semisim3d-comparison",
+ "format": "simulatoriusz-comparison",
  "version": 1,
  "title": "BJT design: emitter crowding, Kirk effect, Early effect, breakdown vs speed",
  "program": "0.2.8",
@@ -20,7 +20,7 @@
    "id": "c001",
    "name": "BJT design: one wide emitter (20 um)",
    "device": {
-    "format": "semisim3d-device",
+    "format": "simulatoriusz-device",
     "version": 1,
     "name": "BJT design: one wide emitter (20 um)",
     "Lx": 43000.0,
@@ -298,7 +298,7 @@
    "id": "c002",
    "name": "BJT design: four 5 um emitter fingers",
    "device": {
-    "format": "semisim3d-device",
+    "format": "simulatoriusz-device",
     "version": 1,
     "name": "BJT design: four 5 um emitter fingers",
     "Lx": 43000.0,
@@ -780,7 +780,7 @@
    "id": "c003",
    "name": "BJT design: fingers with emitter ballast",
    "device": {
-    "format": "semisim3d-device",
+    "format": "simulatoriusz-device",
     "version": 1,
     "name": "BJT design: fingers with emitter ballast",
     "Lx": 43000.0,
@@ -1401,7 +1401,7 @@
    "id": "c004",
    "name": "BJT design: light collector (1e16)",
    "device": {
-    "format": "semisim3d-device",
+    "format": "simulatoriusz-device",
     "version": 1,
     "name": "BJT design: light collector (1e16)",
     "Lx": 2000.0,
@@ -1644,7 +1644,7 @@
    "id": "c005",
    "name": "BJT design: heavier collector (1e17)",
    "device": {
-    "format": "semisim3d-device",
+    "format": "simulatoriusz-device",
     "version": 1,
     "name": "BJT design: heavier collector (1e17)",
     "Lx": 2000.0,
@@ -1887,7 +1887,7 @@
    "id": "c006",
    "name": "BJT design: selectively implanted collector",
    "device": {
-    "format": "semisim3d-device",
+    "format": "simulatoriusz-device",
     "version": 1,
     "name": "BJT design: selectively implanted collector",
     "Lx": 2000.0,
@@ -2144,7 +2144,7 @@
    "id": "c007",
    "name": "BJT design: light base (5e16)",
    "device": {
-    "format": "semisim3d-device",
+    "format": "simulatoriusz-device",
     "version": 1,
     "name": "BJT design: light base (5e16)",
     "Lx": 2000.0,
@@ -2387,7 +2387,7 @@
    "id": "c008",
    "name": "BJT design: heavy base (2e17)",
    "device": {
-    "format": "semisim3d-device",
+    "format": "simulatoriusz-device",
     "version": 1,
     "name": "BJT design: heavy base (2e17)",
     "Lx": 2000.0,
@@ -2630,7 +2630,7 @@
    "id": "c009",
    "name": "BJT design: light collector (1e15)",
    "device": {
-    "format": "semisim3d-device",
+    "format": "simulatoriusz-device",
     "version": 1,
     "name": "BJT design: light collector (1e15)",
     "Lx": 2000.0,
@@ -2873,7 +2873,7 @@
    "id": "c010",
    "name": "BJT design: thin heavy collector",
    "device": {
-    "format": "semisim3d-device",
+    "format": "simulatoriusz-device",
     "version": 1,
     "name": "BJT design: thin heavy collector",
     "Lx": 2000.0,
@@ -3116,7 +3116,7 @@
    "id": "c011",
    "name": "BJT design: thick light collector",
    "device": {
-    "format": "semisim3d-device",
+    "format": "simulatoriusz-device",
     "version": 1,
     "name": "BJT design: thick light collector",
     "Lx": 2000.0,
@@ -3359,7 +3359,7 @@
    "id": "c012",
    "name": "BJT design: stepped collector",
    "device": {
-    "format": "semisim3d-device",
+    "format": "simulatoriusz-device",
     "version": 1,
     "name": "BJT design: stepped collector",
     "Lx": 2000.0,

@@ -1,4 +1,4 @@
-# SemiSim 3D device file (`format: semisim3d-device`)
+# Simulatoriusz device file (`format: simulatoriusz-device`)
 
 What File → Save device writes and File → Open device / `semiagent.py` read. JSON; lengths
 in **nm**, doping in **cm⁻³**, voltages in **V**. `main.check_device_json()` validates a file
@@ -9,7 +9,7 @@ in **nm**, doping in **cm⁻³**, voltages in **V**. `main.check_device_json()` 
 
 | Key | Meaning |
 |---|---|
-| `format`, `version` | `"semisim3d-device"`; version 2 only when there are `implants` |
+| `format`, `version` | `"simulatoriusz-device"`; version 2 only when there are `implants` |
 | `name` | shown as the device name |
 | `desc` | optional description text, shown on the Device page (semiagent writes the design numbers here) |
 | `Lx, Ly, Lz` | domain size (nm). **y is depth: the top surface is y = 0** in every template |
@@ -113,7 +113,7 @@ ambient), optional `Tamb` (K, default `T`) and `feedback` (default true).
 arrays: `V`, `I` [points × contacts, A per cell, into the device], `F` resolution floors,
 `conv`, `Qn`, `Qp`, `K` capacitance matrices). Open with File → Open results.
 
-## Comparison file (`format: semisim3d-comparison`)
+## Comparison file (`format: simulatoriusz-comparison`)
 
 Rows × columns (≤ 6 × 6) of whole device files (`cells["r,c"].device`), results in
 `<name>_results/cell_<id>.npz`. `semiagent.py grid` writes one; `grid-run` solves it.

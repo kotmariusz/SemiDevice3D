@@ -1,5 +1,5 @@
 {
- "format": "semisim3d-comparison",
+ "format": "simulatoriusz-comparison",
  "version": 1,
  "title": "Short-channel effects: planar, FinFET and gate-all-around",
  "program": "0.2.7",
@@ -19,7 +19,7 @@
    "id": "c001",
    "name": "SCE planar, L = 100 nm",
    "device": {
-    "format": "semisim3d-device",
+    "format": "simulatoriusz-device",
     "version": 1,
     "name": "SCE planar, L = 100 nm",
     "Lx": 180.0,
@@ -257,7 +257,7 @@
    "id": "c002",
    "name": "SCE FinFET, L = 100 nm",
    "device": {
-    "format": "semisim3d-device",
+    "format": "simulatoriusz-device",
     "version": 1,
     "name": "SCE FinFET, L = 100 nm",
     "Lx": 160.0,
@@ -702,7 +702,7 @@
    "id": "c003",
    "name": "SCE GAA, L = 100 nm",
    "device": {
-    "format": "semisim3d-device",
+    "format": "simulatoriusz-device",
     "version": 1,
     "name": "SCE GAA, L = 100 nm",
     "Lx": 160.0,
@@ -1272,7 +1272,7 @@
    "id": "c004",
    "name": "SCE planar, L = 30 nm",
    "device": {
-    "format": "semisim3d-device",
+    "format": "simulatoriusz-device",
     "version": 1,
     "name": "SCE planar, L = 30 nm",
     "Lx": 110.0,
@@ -1510,7 +1510,7 @@
    "id": "c005",
    "name": "SCE FinFET, L = 30 nm",
    "device": {
-    "format": "semisim3d-device",
+    "format": "simulatoriusz-device",
     "version": 1,
     "name": "SCE FinFET, L = 30 nm",
     "Lx": 90.0,
@@ -1955,7 +1955,7 @@
    "id": "c006",
    "name": "SCE GAA, L = 30 nm",
    "device": {
-    "format": "semisim3d-device",
+    "format": "simulatoriusz-device",
     "version": 1,
     "name": "SCE GAA, L = 30 nm",
     "Lx": 90.0,
@@ -2525,7 +2525,7 @@
    "id": "c007",
    "name": "SCE planar, L = 12 nm",
    "device": {
-    "format": "semisim3d-device",
+    "format": "simulatoriusz-device",
     "version": 1,
     "name": "SCE planar, L = 12 nm",
     "Lx": 92.0,
@@ -2763,7 +2763,7 @@
    "id": "c008",
    "name": "SCE FinFET, L = 12 nm",
    "device": {
-    "format": "semisim3d-device",
+    "format": "simulatoriusz-device",
     "version": 1,
     "name": "SCE FinFET, L = 12 nm",
     "Lx": 72.0,
@@ -3208,7 +3208,7 @@
    "id": "c009",
    "name": "SCE GAA, L = 12 nm",
    "device": {
-    "format": "semisim3d-device",
+    "format": "simulatoriusz-device",
     "version": 1,
     "name": "SCE GAA, L = 12 nm",
     "Lx": 72.0,

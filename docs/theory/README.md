@@ -1,6 +1,6 @@
-# SemiSim 3D theory guide
+# Simulatoriusz theory guide
 
-This guide explains, model by model, what SemiSim 3D computes and how: the
+This guide explains, model by model, what Simulatoriusz computes and how: the
 physics behind each equation, the parameter values the program uses, the
 numerical method that solves it, where it lives in the code, a worked
 example to check by hand against the simulator, and the check in

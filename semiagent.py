@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SemiSim 3D agent toolkit - the tools an AI assistant (or you) uses to
+"""Simulatoriusz agent toolkit - the tools an AI assistant (or you) uses to
 design, check, run and judge devices without the window.
 
     python3 semiagent.py info                      # program, core, CPU threads
@@ -557,7 +557,7 @@ def load_device(spec):
         with open(spec, encoding="utf-8") as f:
             d = json.load(f)
         src = spec
-        if isinstance(d, dict) and d.get("format") == M.CMP_FORMAT:
+        if M.format_ok(d, M.CMP_FORMAT):
             raise AgentError(f"{spec} is a comparison grid, not a device (use: semiagent.py grid-run {spec})")
     elif isinstance(spec, str) and os.path.isdir(spec) and os.path.isfile(os.path.join(spec, "device.json")):
         with open(os.path.join(spec, "device.json"), encoding="utf-8") as f:
@@ -567,8 +567,8 @@ def load_device(spec):
         name = find_template(str(spec))
         d = M.template_device_json(name, M.TEMPLATES[name]()); src = f"template '{name}'"
         d["source_template"] = name
-    if not isinstance(d, dict) or d.get("format") != "semisim3d-device":
-        raise AgentError(f"{src}: not a SemiSim 3D device file")
+    if not M.format_ok(d, M.DEVICE_FORMAT):
+        raise AgentError(f"{src}: not a Simulatoriusz device file")
     try:
         M.check_device_json(d)
     except ValueError as e:
@@ -2957,7 +2957,7 @@ def _plot_panels(path, t, R, info, groups, met, title, panels, V, I, F, cv, okey
 
 
 def run_text(P):
-    out = [f"Run of {P['device']} ({P.get('source')}) - SemiSim 3D {P['program']}, toolkit {P['toolkit']}",
+    out = [f"Run of {P['device']} ({P.get('source')}) - Simulatoriusz {P['program']}, toolkit {P['toolkit']}",
            f"models: {P['models']}, T = {P['temperature_K']:g} K, solver {P.get('solver', 'auto')}, folder {P['out']}"]
     out += [f"random: {x}" for x in (P.get("random") or [])]
     bp = P.get("bias_point")
@@ -6241,7 +6241,7 @@ def describe_text(D):
 def info():
     import platform
     import matplotlib
-    return dict(semisim=M.VERSION, toolkit=AGENT_VERSION, core=M._SO, python=platform.python_version(),
+    return dict(simulatoriusz=M.VERSION, toolkit=AGENT_VERSION, core=M._SO, python=platform.python_version(),
                 numpy=np.__version__, matplotlib=matplotlib.__version__,
                 omp_threads=os.environ.get("OMP_NUM_THREADS"), cpus=os.cpu_count(), templates=len(M.TEMPLATES),
                 families=list(FAMILIES), free_memory=_si(M._ram_bytes(), "B"))
@@ -6357,7 +6357,7 @@ def memory_device(spec, what=None, program=None, erase=None, ispp=None, bake=Non
         hdr = "phase,t_s,Vth_V,electrons_cm2"
     if out:
         with open(out, "w", encoding="utf-8", newline="") as f:
-            f.write(f"# SemiSim 3D memory cell ({what}): {d.get('name') or 'device'}\n{hdr}\n")
+            f.write(f"# Simulatoriusz memory cell ({what}): {d.get('name') or 'device'}\n{hdr}\n")
             for r in rows_out:
                 f.write(",".join(str(x) if isinstance(x, str) else f"{x:.6g}" for x in r) + "\n")
         res["csv"] = os.path.abspath(out)
@@ -6443,7 +6443,7 @@ def hot_device(spec, gate=None, drain=None, bias=None, age=None, monitor=None, K
     rows = [dict(t_s=q["t"], Nit_max_cm2=q["Nit_max"], dVth_V=q["dVth"], dgm_rel=q["dgm"]) for q in A["rows"]]
     if out:
         with open(out, "w", encoding="utf-8", newline="") as f:
-            f.write(f"# SemiSim 3D hot-carrier ageing: {d.get('name') or 'device'}, stress V_G={VG:g} V V_D={VD:g} V, "
+            f.write(f"# Simulatoriusz hot-carrier ageing: {d.get('name') or 'device'}, stress V_G={VG:g} V V_D={VD:g} V, "
                     f"monitor {mon}, K={A['K']:g} n={A['n']:g}\n")
             f.write("t_s,Nit_max_cm2,dVth_V,dgm_rel\n")
             for q in rows:
@@ -6564,7 +6564,7 @@ def cut_device(spec, path=None, name=None, straight=False, bias=None, out=None, 
     reg = [regs[k].label if (own is not None and 0 <= k < len(regs)) else "" for k in (own if own is not None else [-1] * len(pc["s"]))]
     out = out or (_safe(d.get("name") or "device") + "_cut.csv")
     with open(out, "w", encoding="utf-8", newline="") as f:
-        f.write("# SemiSim 3D path cut: " + (d.get("name") or "device") + f", path '{pname}' "
+        f.write("# Simulatoriusz path cut: " + (d.get("name") or "device") + f", path '{pname}' "
                 + ("smooth" if smooth else "straight") + ", points (nm) "
                 + "; ".join(",".join(f"{c:g}" for c in pt) for pt in pts) + "\n")
         f.write("# bias " + ", ".join(f"{c.label}={c.V:g} V" for c in cons) + f", {'converged' if ok else 'NOT converged'}\n")

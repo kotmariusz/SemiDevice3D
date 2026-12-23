@@ -13,6 +13,8 @@ __pycache__/
 venv/
 
 # launchers made by install.sh / install_win.py, Windows build output
+Simulatoriusz.command
+Simulatoriusz*.bat
 SemiSim3D.command
 SemiSim3D*.bat
 dist/

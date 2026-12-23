@@ -991,12 +991,33 @@ def t_040():
     check("run: a diode's sweep through its breakdown (33.7 V) ends where the I-V folds back (-50.5 V), every point converged", ok, info)
 
 
+def t_old_name():
+    section("Files saved under the old name (SemiSim 3D, up to 0.3.4)")
+    d = json.loads(json.dumps(M.template_device_json("PN Diode", M.TEMPLATES["PN Diode"]())))
+    old = dict(d, format="semisim3d-device"); p = os.path.join(TMP, "old_name.json")
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump(old, f)
+    try:
+        got = SA.load_device(p); got = got[0] if isinstance(got, tuple) else got
+        ok = got["regs"] == d["regs"]; info = f"{len(got['regs'])} regions"
+    except Exception as e:
+        ok = False; info = str(e)[:100]
+    check("a device file of 0.3.4 opens", ok, info)
+    try:
+        SA.load_device(dict(d, format="another-device")); ok = False
+    except SA.AgentError:
+        ok = True
+    check("another program's file does not", ok)
+    check("new files carry the new name", d["format"] == "simulatoriusz-device" and M.cmp_new()["format"] == "simulatoriusz-comparison")
+    check("a device keeps its fingerprint (grids computed before stay valid)", M.cmp_device_hash(d) == M.cmp_device_hash(old))
+
+
 if __name__ == "__main__":
     t0 = time.time()
     try:
         for fn in (t_materials, t_mobility, t_breakdown, t_templates, t_families, t_pn_physics, t_derive, t_grid,
                    t_waveform, t_transient, t_cli, t_029, t_0210, t_ac, t_fd, t_selfheat, t_031, t_032, t_032b, t_032c, t_033,
-                   t_034, t_034b, t_040):
+                   t_034, t_034b, t_040, t_old_name):
             fn()
     finally:
         shutil.rmtree(TMP, ignore_errors=True)

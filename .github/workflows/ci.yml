@@ -157,7 +157,7 @@ jobs:
           .venv\Scripts\python.exe tools\win_release_zip.py dist\core dist
       - uses: actions/upload-artifact@v6
         with:
-          name: SemiSim3D-windows-x64
+          name: Simulatoriusz-windows-x64
           path: ${{ env.ZIP }}
           if-no-files-found: error
 
@@ -171,7 +171,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v6
         with:
-          name: SemiSim3D-windows-x64
+          name: Simulatoriusz-windows-x64
           path: dist
       # a tag pushed again (moved) finds its release: the zip is replaced
       - name: Create the release (or update its zip)
@@ -181,5 +181,5 @@ jobs:
           if gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" > /dev/null 2>&1; then
             gh release upload "${GITHUB_REF_NAME}" dist/*.zip --clobber --repo "${GITHUB_REPOSITORY}"
           else
-            gh release create "${GITHUB_REF_NAME}" dist/*.zip --repo "${GITHUB_REPOSITORY}" --generate-notes --title "SemiSim 3D ${GITHUB_REF_NAME}"
+            gh release create "${GITHUB_REF_NAME}" dist/*.zip --repo "${GITHUB_REPOSITORY}" --generate-notes --title "Simulatoriusz ${GITHUB_REF_NAME}"
           fi

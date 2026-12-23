@@ -1,5 +1,5 @@
 """
-SemiSim 3D - defects.
+Simulatoriusz - defects.
 
 A defect is a physical effect (a preset from the library below, its
 parameters editable) placed in a shape:

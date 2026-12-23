@@ -32,7 +32,7 @@ nodes is 600,000. Two things make the system hard:
 * **It is badly scaled.** Densities run from 10⁻²⁰ to 10²⁰ cm⁻³ in one
   device, potentials from millivolts to kilovolts.
 
-SemiSim has two solvers. The **coupled Newton method** solves all three
+Simulatoriusz has two solvers. The **coupled Newton method** solves all three
 equations at once; it is the default (`auto`) wherever a direct linear
 solver fits the mesh. The **Gummel map** solves one equation at a time; it
 takes large 3-D meshes and prism meshes, and it finishes any step the
@@ -139,7 +139,7 @@ factorises in ~2·10⁸ operations, 14 MB and 30 ms. In a 3-D mesh of
 46 × 46 × 46 nodes (97,000) the first cutting plane alone has 2,116 nodes,
 6,348 unknowns, and its dense front costs $`\tfrac23\,6348^3 \approx 1.7\cdot10^{11}`$
 operations. The core accepts a factorisation up to 2·10¹⁰
-operations and 1.5 GB (`SEMISIM_NW_FLOPS`, `SEMISIM_NW_MEM`); beyond that
+operations and 1.5 GB (`SIMULATORIUSZ_NW_FLOPS`, `SIMULATORIUSZ_NW_MEM`); beyond that
 the Gummel map takes the mesh.
 
 ## 6.4 The Gummel map

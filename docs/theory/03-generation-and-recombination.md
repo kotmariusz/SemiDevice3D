@@ -304,7 +304,7 @@ other semiconductors. $`P`$ = 2 for direct gaps and 2.5 for indirect ones.
 
 The occupation factor $`D`$ says whether a valence electron at one end of
 the path finds an empty conduction state at the other. The tunnelling path
-through a node is $`l = E_g/qF`$ long, along the field. SemiSim evaluates the
+through a node is $`l = E_g/qF`$ long, along the field. Simulatoriusz evaluates the
 occupations at its two ends, $`x_{1,2} = x \mp (l/2)\,\mathbf u`$, at the
 energy of the node's mid-gap:
 

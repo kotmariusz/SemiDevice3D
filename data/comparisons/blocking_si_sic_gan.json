@@ -1,5 +1,5 @@
 {
- "format": "semisim3d-comparison",
+ "format": "simulatoriusz-comparison",
  "version": 1,
  "title": "Blocking voltage: one p+n diode in Si, 4H-SiC and GaN",
  "program": "0.2.6",
@@ -18,7 +18,7 @@
    "id": "c001",
    "name": "p+n diode, Si, N_D = 1e16",
    "device": {
-    "format": "semisim3d-device",
+    "format": "simulatoriusz-device",
     "version": 1,
     "name": "p+n diode, Si, N_D = 1e+16 cm-3",
     "Lx": 200.0,
@@ -174,7 +174,7 @@
    "id": "c002",
    "name": "p+n diode, 4H-SiC, N_D = 1e16",
    "device": {
-    "format": "semisim3d-device",
+    "format": "simulatoriusz-device",
     "version": 1,
     "name": "p+n diode, 4H-SiC, N_D = 1e+16 cm-3",
     "Lx": 200.0,
@@ -330,7 +330,7 @@
    "id": "c003",
    "name": "p+n diode, GaN, N_D = 1e16",
    "device": {
-    "format": "semisim3d-device",
+    "format": "simulatoriusz-device",
     "version": 1,
     "name": "p+n diode, GaN, N_D = 1e+16 cm-3",
     "Lx": 200.0,
@@ -486,7 +486,7 @@
    "id": "c004",
    "name": "p+n diode, Si, N_D = 1e17",
    "device": {
-    "format": "semisim3d-device",
+    "format": "simulatoriusz-device",
     "version": 1,
     "name": "p+n diode, Si, N_D = 1e+17 cm-3",
     "Lx": 200.0,
@@ -642,7 +642,7 @@
    "id": "c005",
    "name": "p+n diode, 4H-SiC, N_D = 1e17",
    "device": {
-    "format": "semisim3d-device",
+    "format": "simulatoriusz-device",
     "version": 1,
     "name": "p+n diode, 4H-SiC, N_D = 1e+17 cm-3",
     "Lx": 200.0,
@@ -798,7 +798,7 @@
    "id": "c006",
    "name": "p+n diode, GaN, N_D = 1e17",
    "device": {
-    "format": "semisim3d-device",
+    "format": "simulatoriusz-device",
     "version": 1,
     "name": "p+n diode, GaN, N_D = 1e+17 cm-3",
     "Lx": 200.0,

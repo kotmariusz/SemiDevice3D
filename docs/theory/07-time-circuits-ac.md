@@ -31,7 +31,7 @@ accuracy of the slow parts set the step.
 
 ## 7.2 BDF formulas
 
-SemiSim uses backward differentiation formulas: the derivative at the new
+Simulatoriusz uses backward differentiation formulas: the derivative at the new
 time is the slope of the polynomial through the new and the held levels.
 On a variable step $`h`$, with $`\omega = h/h_\text{prev}`$:
 

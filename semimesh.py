@@ -1,4 +1,4 @@
-"""SemiSim 3D - triangular-prism meshes for the box-method core.
+"""Simulatoriusz - triangular-prism meshes for the box-method core.
 
 The device cross-section (the plane normal to the prism axis) is covered by a
 Delaunay triangulation and the triangles are extruded along the axis over the

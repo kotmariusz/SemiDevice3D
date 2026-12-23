@@ -1,5 +1,5 @@
 {
- "format": "semisim3d-comparison",
+ "format": "simulatoriusz-comparison",
  "version": 1,
  "title": "PiN rectifier: frequency \u00d7 lifetime (reverse recovery)",
  "program": "0.2.7",
@@ -19,7 +19,7 @@
    "id": "c001",
    "name": "Si PiN rectifier \u00b7 f = 1 kHz",
    "device": {
-    "format": "semisim3d-device",
+    "format": "simulatoriusz-device",
     "version": 1,
     "name": "Si PiN rectifier",
     "Lx": 1000.0,
@@ -208,7 +208,7 @@
    "id": "c002",
    "name": "Si PiN rectifier \u00b7 f = 1 kHz",
    "device": {
-    "format": "semisim3d-device",
+    "format": "simulatoriusz-device",
     "version": 1,
     "name": "Si PiN rectifier",
     "Lx": 1000.0,
@@ -397,7 +397,7 @@
    "id": "c003",
    "name": "Si PiN rectifier \u00b7 f = 1 kHz",
    "device": {
-    "format": "semisim3d-device",
+    "format": "simulatoriusz-device",
     "version": 1,
     "name": "Si PiN rectifier",
     "Lx": 1000.0,
@@ -586,7 +586,7 @@
    "id": "c004",
    "name": "Si PiN rectifier \u00b7 f = 100 kHz",
    "device": {
-    "format": "semisim3d-device",
+    "format": "simulatoriusz-device",
     "version": 1,
     "name": "Si PiN rectifier",
     "Lx": 1000.0,
@@ -775,7 +775,7 @@
    "id": "c005",
    "name": "Si PiN rectifier \u00b7 f = 1 MHz",
    "device": {
-    "format": "semisim3d-device",
+    "format": "simulatoriusz-device",
     "version": 1,
     "name": "Si PiN rectifier",
     "Lx": 1000.0,
@@ -964,7 +964,7 @@
    "id": "c006",
    "name": "Si PiN rectifier \u00b7 f = 100 kHz",
    "device": {
-    "format": "semisim3d-device",
+    "format": "simulatoriusz-device",
     "version": 1,
     "name": "Si PiN rectifier",
     "Lx": 1000.0,
@@ -1153,7 +1153,7 @@
    "id": "c007",
    "name": "Si PiN rectifier \u00b7 f = 1 MHz",
    "device": {
-    "format": "semisim3d-device",
+    "format": "simulatoriusz-device",
     "version": 1,
     "name": "Si PiN rectifier",
     "Lx": 1000.0,
@@ -1342,7 +1342,7 @@
    "id": "c008",
    "name": "Si PiN rectifier \u00b7 f = 100 kHz",
    "device": {
-    "format": "semisim3d-device",
+    "format": "simulatoriusz-device",
     "version": 1,
     "name": "Si PiN rectifier",
     "Lx": 1000.0,
@@ -1531,7 +1531,7 @@
    "id": "c009",
    "name": "Si PiN rectifier \u00b7 f = 1 MHz",
    "device": {
-    "format": "semisim3d-device",
+    "format": "simulatoriusz-device",
     "version": 1,
     "name": "Si PiN rectifier",
     "Lx": 1000.0,

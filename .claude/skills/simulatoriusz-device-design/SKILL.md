@@ -1,11 +1,11 @@
 ---
-name: semisim-device-design
-description: Design, simulate, check and debug semiconductor devices with SemiSim 3D (the kotmariusz/Semiconductor_devices_simulator repo, semiagent.py). Use when asked to create a device or template (diode, Zener, MOSFET, BJT, power device, Schottky, MOS capacitor, solar cell, photodiode...), check a device's physics before a run, run devices without the GUI, judge results against theory and real devices, find out why a device does not converge, build comparison grids, tune parameters for a target or fit them to measured data, simulate in time (reverse recovery, switching, gate charge, a rectifier against frequency, a circuit netlist, a light pulse), or find a device's small-signal AC response (f_T, f_max, a high-frequency C-V) or how hot its bias point runs (self-heating).
+name: simulatoriusz-device-design
+description: Design, simulate, check and debug semiconductor devices with Simulatoriusz (the kotmariusz/Simulatoriusz repo, semiagent.py). Use when asked to create a device or template (diode, Zener, MOSFET, BJT, power device, Schottky, MOS capacitor, solar cell, photodiode...), check a device's physics before a run, run devices without the GUI, judge results against theory and real devices, find out why a device does not converge, build comparison grids, tune parameters for a target or fit them to measured data, simulate in time (reverse recovery, switching, gate charge, a rectifier against frequency, a circuit netlist, a light pulse), or find a device's small-signal AC response (f_T, f_max, a high-frequency C-V) or how hot its bias point runs (self-heating).
 ---
 
-# SemiSim 3D device engineering
+# Simulatoriusz device engineering
 
-SemiSim 3D is a 3-D drift-diffusion simulator (C core + Python/Tk GUI). `semiagent.py`
+Simulatoriusz is a 3-D drift-diffusion simulator (C core + Python/Tk GUI). `semiagent.py`
 in the repository root is your toolbox: it builds device files, checks their physics
 before anything is solved, runs them without a window, judges the results, diagnoses
 convergence problems, makes comparison grids and runs devices in time (`transient`). Use it
@@ -20,7 +20,7 @@ python3 semiagent.py info       # version, core, CPU threads (builds the core on
 ```
 - Needs Python 3.8+ with tkinter, numpy, matplotlib (`bash install.sh`; Windows: `install.bat`,
   then `py` instead of `python3`). No display is needed.
-- If the repo is missing: `git clone https://github.com/kotmariusz/Semiconductor_devices_simulator`.
+- If the repo is missing: `git clone https://github.com/kotmariusz/Simulatoriusz`.
 - Every command takes `--json`; read that output rather than scraping text.
 - One solver process at a time: two at once on a 2-core laptop oversubscribe OpenMP and
   stall. Long runs: `--threads N`, and run them in the background.

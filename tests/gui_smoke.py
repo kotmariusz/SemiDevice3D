@@ -19,10 +19,10 @@ for _s in (sys.stdout, sys.stderr):        # a Windows console may not be UTF-8
     except Exception:
         pass
 if "--flat" in sys.argv:
-    os.environ["SEMISIM_FLAT_BUTTONS"] = "1"
-TMP = tempfile.mkdtemp(prefix="semisim_smoke_")                  # every file the test writes
+    os.environ["SIMULATORIUSZ_FLAT_BUTTONS"] = "1"
+TMP = tempfile.mkdtemp(prefix="simulatoriusz_smoke_")                  # every file the test writes
 os.environ["HOME"] = TMP                                         # fresh settings file (Linux, macOS)
-os.environ["SEMISIM_SETTINGS"] = os.path.join(TMP, "settings.json")   # ... and on Windows
+os.environ["SIMULATORIUSZ_SETTINGS"] = os.path.join(TMP, "settings.json")   # ... and on Windows
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
 import main as M  # noqa: E402
@@ -57,7 +57,7 @@ def wait(tmax=300):
     pump(0.8)
 
 
-ONLY = os.environ.get("SEMISIM_SMOKE_ONLY", "")             # run only the steps whose name contains this
+ONLY = os.environ.get("SIMULATORIUSZ_SMOKE_ONLY", "")             # run only the steps whose name contains this
 
 
 def step(name, fn):
@@ -667,16 +667,32 @@ try:
         app._pc_cm["phi"].set("viridis"); app._pc_set_cmap("phi")
         app._pc_pal.set("Tableau 10"); app._pc_set_palette(); pump(0.6)
         assert M.cmap_for("phi") == "viridis" and M.TCOLS[0] == M.LINE_PALETTES["Tableau 10"][0]
-        st = json.load(open(os.environ["SEMISIM_SETTINGS"], encoding="utf-8"))
+        st = json.load(open(os.environ["SIMULATORIUSZ_SETTINGS"], encoding="utf-8"))
         assert st.get("theme") == "Light" and st["plot_colors"]["cmaps"]["phi"] == "viridis", st
         app._set_theme("Dark"); pump(0.8)
         bad = []; stale(app, light - dark, bad)
         assert not bad, bad[:5]
         app._pc_reset(); pump(0.6)
-        assert M.cmap_for("phi") == "RdBu_r" and M.TCOLS[0] == M.LINE_PALETTES["SemiSim bright"][0]
+        assert M.cmap_for("phi") == "RdBu_r" and M.TCOLS[0] == M.LINE_PALETTES["Simulatoriusz bright"][0]
         for w in (app._pc_top, app._cmp_top, app._helpwin): w.destroy()
         pump(0.3)
     step("themes (dark ↔ light, live) and plot colours", themes)
+
+    def oldname():                       # the settings of SemiSim 3D (up to 0.3.4) on the first start under the new name
+        keep = M.SETTINGS_FILE, M.OLD_SETTINGS
+        M.SETTINGS_FILE, M.OLD_SETTINGS = os.path.join(TMP, "new.json"), os.path.join(TMP, "old.json")
+        try:
+            with open(M.OLD_SETTINGS, "w", encoding="utf-8") as f:
+                json.dump(dict(theme="Light", plot_colors=dict(lines="SemiSim bright")), f)
+            st = app._load_settings()
+            assert st["theme"] == "Light" and st["plot_colors"]["lines"] in M.LINE_PALETTES, st
+            app._settings_put(theme="Dark")            # written under the new name; the old file stays as it was
+            assert app._load_settings()["theme"] == "Dark" and os.path.isfile(M.SETTINGS_FILE)
+            assert json.load(open(M.OLD_SETTINGS, encoding="utf-8"))["theme"] == "Light"
+        finally:
+            M.SETTINGS_FILE, M.OLD_SETTINGS = keep
+        assert app.title().startswith("Simulatoriusz "), app.title()
+    step("0.4 the new name: the window title, the settings of SemiSim 3D taken over", oldname)
 
     def window():
         app._toggle_drawer(); pump(0.4); app._toggle_drawer(); pump(0.4)

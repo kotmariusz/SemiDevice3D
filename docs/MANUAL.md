@@ -1,4 +1,4 @@
-# SemiSim 3D 0.3.4 — user manual
+# Simulatoriusz 0.3.4 — user manual
 
 The long form of the program's Help (F1). Short version: [README](../README.md);
 the physics and the numerics, illustrated: [PHYSICS](PHYSICS.md); every
@@ -10,7 +10,7 @@ measurements of real devices; the effects under Limitations are not modelled.
 Check important results independently. Free to use, copy, change and share
 under the MIT License ([LICENSE](../LICENSE)); no warranty.
 
-SemiSim 3D solves Poisson's equation and the electron and hole continuity
+Simulatoriusz solves Poisson's equation and the electron and hole continuity
 equations (drift-diffusion, box method, Scharfetter-Gummel fluxes) in 3-D. A
 device is built from blocks of material and doping - boxes, or boxes cut to a
 round or sloped outline - on one of two meshes: a graded rectangular grid
@@ -34,20 +34,20 @@ New in 0.2.5 and tried on few computers so far (WSL2, below, is the tried way).
    tick "Add python.exe to PATH" and keep "tcl/tk and IDLE" ticked. Python
    from the Microsoft Store works too.
 2. The program: from the GitHub Releases page the zip
-   `SemiSim3D-<version>-windows-x64.zip`, which contains a ready-made solver
+   `Simulatoriusz-<version>-windows-x64.zip`, which contains a ready-made solver
    core (`semiconductor_core.dll`), so no C compiler is needed. Unzip it
    anywhere you can write (spaces and Polish letters in the path are fine).
 3. Double-click `install.bat`. It runs `install_win.py`: a private Python
    environment `.venv` with NumPy and Matplotlib, the core (kept from the
-   zip, or built), a self-test of a few seconds, the launchers `SemiSim3D.bat`
-   and `SemiSim3D (console).bat` in the folder, and shortcuts in the Start
+   zip, or built), a self-test of a few seconds, the launchers `Simulatoriusz.bat`
+   and `Simulatoriusz (console).bat` in the folder, and shortcuts in the Start
    menu and on the Desktop. No administrator rights. Options (from a
    terminal): `py install_win.py --no-shortcuts`, `--portable`. Started with
    another Python (Spyder's or Anaconda's, from its console), `install_win.py`
    works too, but `.venv` then depends on that Python and an update of it can
-   break SemiSim 3D. Run later with a different Python, it makes `.venv` anew
+   break Simulatoriusz. Run later with a different Python, it makes `.venv` anew
    from that one.
-4. Start: Start menu → SemiSim 3D.
+4. Start: Start menu → Simulatoriusz.
 
 From a source checkout (git clone, or Code → Download ZIP on GitHub) there is
 no ready-made core: `install.bat` builds it, which needs a MinGW-w64 C
@@ -67,16 +67,16 @@ Troubleshooting:
   zip: More info → Run anyway (the files are not signed).
 * The first start after an update can take a few seconds longer while the
   antivirus checks the new core.
-* If the window does not open, start `SemiSim3D (console).bat` to see the
-  message; without a console SemiSim writes its messages to
-  `%LOCALAPPDATA%\SemiSim3D\semisim.log`.
-* "the core ... is in use": close the other SemiSim 3D windows (a running
+* If the window does not open, start `Simulatoriusz (console).bat` to see the
+  message; without a console Simulatoriusz writes its messages to
+  `%LOCALAPPDATA%\Simulatoriusz\simulatoriusz.log`.
+* "the core ... is in use": close the other Simulatoriusz windows (a running
   core cannot be replaced) and start again.
-* "SEMISIM_SO points to a solver core of another version": the variable
-  `SEMISIM_SO` (a core to load instead of the built one, for testing) is still
+* "SIMULATORIUSZ_SO points to a solver core of another version": the variable
+  `SIMULATORIUSZ_SO` (a core to load instead of the built one, for testing) is still
   set; remove it.
-* Remove it: delete the folder and the two `SemiSim 3D` shortcuts; settings
-  are in `%USERPROFILE%\.semisim3d.json`.
+* Remove it: delete the folder and the two `Simulatoriusz` shortcuts; settings
+  are in `%USERPROFILE%\.simulatoriusz.json`.
 * Threads: `py tests\bench_threads.py` times a sweep with 1, 2, 4, …
   threads (a few minutes); please send its table if "all" is clearly slower
   than the best.
@@ -86,8 +86,8 @@ Troubleshooting:
 In a terminal:
 
 ```bash
-git clone https://github.com/kotmariusz/Semiconductor_devices_simulator.git
-cd Semiconductor_devices_simulator
+git clone https://github.com/kotmariusz/Simulatoriusz.git
+cd Simulatoriusz
 bash install.sh
 ```
 
@@ -99,12 +99,12 @@ same three commands in Terminal.
 Matplotlib, a C compiler - on Linux from the distribution, with sudo; on macOS
 in a virtual environment `.venv`, plus Homebrew's `libomp` for multi-core
 solving), builds the solver core (`semibuild.py`), runs a short self-test and
-adds the command `semisim3d` - on Linux also a menu entry (on WSL2 in the
-Windows Start menu), on macOS `SemiSim3D.command` to double-click. Options:
-`PYTHON=/path/to/python3`, `SEMISIM_VENV=1` (Linux: pip instead of system
+adds the command `simulatoriusz` - on Linux also a menu entry (on WSL2 in the
+Windows Start menu), on macOS `Simulatoriusz.command` to double-click. Options:
+`PYTHON=/path/to/python3`, `SIMULATORIUSZ_VENV=1` (Linux: pip instead of system
 packages), `NO_OPENMP=1` (macOS: no libomp).
 
-Start: `semisim3d`, or `python3 main.py` in the folder. Update: `git pull` -
+Start: `simulatoriusz`, or `python3 main.py` in the folder. Update: `git pull` -
 the core rebuilds itself on the next start.
 
 By hand: `python3 -m pip install -r requirements.txt`, `python3 semibuild.py`
@@ -120,7 +120,7 @@ should not be copied to another computer (`main.py` rebuilds it when needed).
 ## Using the GUI
 
 The window adapts to the screen: 1280×720 and larger work, and the layout is
-remembered between sessions (in `~/.semisim3d.json`). F11 (View → Fill the
+remembered between sessions (in `~/.simulatoriusz.json`). F11 (View → Fill the
 screen / restore) makes the window as large as the screen and back; View →
 Reset window size brings back the default.
 
@@ -128,7 +128,7 @@ Reset window size brings back the default.
 maximised Linux window to the wrong place: after the maximise button the
 buttons stop responding, while a drag on a plot still turns the 3-D view.
 A normal window as large as the screen does not have the problem, so on WSL
-SemiSim turns a maximise (the button, a double click on the title bar,
+Simulatoriusz turns a maximise (the button, a double click on the title bar,
 Win+↑) into F11: the window is un-maximised and given the same rectangle.
 View → `WSL: turn maximise into fill screen` switches this off.
 
@@ -1989,8 +1989,8 @@ The checks are estimates from closed-form theory with the core's own material
 parameters - a guide for setting up a run and reading its results, not a
 replacement for either. `python3 tests/test_agent.py` (about a minute and a
 half) checks the toolkit against the core. For Claude, the repository includes an agent
-(`.claude/agents/semisim-device-engineer.md`) and a skill
-(`.claude/skills/semisim-device-design`).
+(`.claude/agents/simulatoriusz-device-engineer.md`) and a skill
+(`.claude/skills/simulatoriusz-device-design`).
 
 ## Themes and plot colours
 
@@ -2000,11 +2000,11 @@ start. **Options → Plot colours…**: the colour map of every kind of map
 (potential, carriers, band edges, quasi-Fermi levels, current, mobility,
 doping and charge, avalanche and tunnelling, traps, recombination, the
 Current tab, the comparison grid's field and the grids' carrier maps - any
-matplotlib map name can be typed), the curve palette (SemiSim bright,
+matplotlib map name can be typed), the curve palette (Simulatoriusz bright,
 colour-blind safe Okabe-Ito, Tableau 10, Classic matplotlib or your own:
 click a colour to change it), the band edges, the short-channel grid's two
 V_D curves and the material colours of the structure views. Everything is
-drawn at once and kept in the settings file (`~/.semisim3d.json`); the theme
+drawn at once and kept in the settings file (`~/.simulatoriusz.json`); the theme
 sets the defaults and your choices override them.
 
 ## Validation
@@ -2282,7 +2282,7 @@ In short:
   where the gain reaches 1; one whose leakage is resolved goes on through
   the knee with a current drive, and a state that conducts goes back to
   Newton. Equations and pictures: [PHYSICS.md](PHYSICS.md).
-  `SEMISIM_DIRECT=0` switches it off, `2` takes it first in every solve.
+  `SIMULATORIUSZ_DIRECT=0` switches it off, `2` takes it first in every solve.
 * **Stored charge.** `api3_carrier_sums` returns Σn dV and Σp dV; every sweep
   point records them (the quasi-static f_T).
 * **Transient.** The time derivatives of the carrier densities by BDF1/BDF2
@@ -2339,7 +2339,7 @@ In short:
   contact region's round-off. With impact ionisation or band-to-band
   tunnelling on, the contact fluxes stay, except where a floating terminal is
   solved (0.4): the balance of an open base is a matter of its leakage, far
-  below the contact fluxes' floor. `SEMISIM_WCUR=0` switches it off.
+  below the contact fluxes' floor. `SIMULATORIUSZ_WCUR=0` switches it off.
 
 ## Limitations
 

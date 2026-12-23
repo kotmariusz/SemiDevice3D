@@ -5,7 +5,7 @@
 # peaks), the waveforms (transient.csv, transient.png), the results file
 # (File -> Open results), the run's log and timing.
 #
-# Usage, in the SemiSim folder (WSL or Linux):
+# Usage, in the Simulatoriusz folder (WSL or Linux):
 #     bash tools/run_dpt_mosfet.sh            # all cores
 #     bash tools/run_dpt_mosfet.sh 4          # 4 threads
 #     PYTHON=python3.12 bash tools/run_dpt_mosfet.sh
