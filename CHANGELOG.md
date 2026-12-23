@@ -44,6 +44,8 @@ names of their time.
   narrower, then wider again without end, which kept a processor core busy
   and could hold up the window. A width is also found in fewer tries now, so
   a page opens faster in a narrow drawer.
+- **The comparison window's maps** did not adapt to a new window size with
+  Matplotlib 3.6 (Ubuntu 24.04's own version) and older.
 - **Analysis → Breakdown and ruggedness** (agent `bv` and `rugged`): how much
   voltage a device blocks, and what it takes. Settings are kept with the
   device (`transient.test`), each run can go to the Sweep page, results show

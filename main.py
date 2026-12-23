@@ -631,7 +631,7 @@ def regrid(fig,gs,**kw):
     """New margins for a grid whose panels are drawn already (GridSpec.update moves pyplot's figures only)."""
     gs.update(**kw)
     for ax in fig.axes:
-        sp=ax.get_subplotspec()
+        sp=getattr(ax,"get_subplotspec",lambda:None)()             # (a colour bar's axes have none before Matplotlib 3.7)
         if sp is not None and sp.get_gridspec() is gs: ax.set_position(sp.get_position(fig))
 
 def row_axes(fig,items,wspace=0.35,gap=0.):

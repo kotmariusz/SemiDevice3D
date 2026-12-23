@@ -581,6 +581,7 @@ try:
         assert len(tr) == 9, app._cmp_status.cget("text")
         for v, ov in (("maps", False), ("curves", False), ("curves", True)):
             app.cmp_view.set(v); app.cmp_overlay.set(ov); app._cmp_view_changed(); pump(0.4)
+            if app._cmp_fit: app._cmp_fit()       # (what a new window size calls)
         app.cmp_overlay.set(False); app.cmp_view.set("maps")
         app._cmp_top.destroy(); pump(0.3)
     step("comparison: the PiN rectifier example (time-domain cells that come with the program)", transient_cmp)
@@ -605,6 +606,7 @@ try:
             [d["metrics"] for d in app._cmp_data.values()]
         for v, ov in (("maps", False), ("curves", False), ("curves", True)):
             app.cmp_view.set(v); app.cmp_overlay.set(ov); app._cmp_draw(); pump(0.3)
+            if app._cmp_fit: app._cmp_fit()       # (what a new window size calls)
         app.cmp_overlay.set(False); app.cmp_view.set("maps")
         for q in M.CMP_QTY:
             app.cmp_qty.set(q[1]); app._cmp_draw(); pump(0.2)
