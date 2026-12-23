@@ -897,6 +897,9 @@ try:
         assert app.cv2.get().endswith("· from equilibrium"), app.cv2.get()
         app.dc_method.set("gummel")
         for mg, solves in ((1, False), (2, True)):     # 1 (careful: 2) Gummel iterations never do; 2 (careful: 4) do
+            # (0.4: computed on one z-layer the diode solves with 2 as well, without the careful path; the whole
+            #  mesh still needs it)
+            M.api_nwset(6, 0. if solves else 1.)
             app.max_g.set(mg); app._run(); wait()
             txt = app.ban_lbl.cget("text")
             assert app._st_kind == "fail" and app.banner.winfo_ismapped() and app.ban_act.winfo_ismapped(), txt
@@ -910,7 +913,7 @@ try:
             else:
                 assert app._st_kind == "fail" and app.banner.winfo_ismapped() and "small steps too" in txt, txt
                 assert not app.ban_act.winfo_ismapped(), app.ban_act.cget("text")
-        app.dc_method.set("auto"); app.max_g.set(500)
+        M.api_nwset(6, 1.); app.dc_method.set("auto"); app.max_g.set(500)
     step("0.3.3 a new device starts from equilibrium (the blue strip); Run again from equilibrium on the red bar",
          fresh033)
 

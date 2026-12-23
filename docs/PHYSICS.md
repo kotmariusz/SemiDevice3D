@@ -196,13 +196,20 @@ correction (the same factors, the new residual) has shrunk.
   updates of its children, is factorised with partial pivoting among its own
   rows, and passes its Schur complement to its parent. Fill stays in the
   fronts: for a 2-D layer of 4,000 nodes one factorisation is ~2·10⁸
-  operations and 14 MB, ~30 ms.
+  operations and 14 MB, ~10 ms. The fronts are worked through in blocks that
+  fit the processor's caches (Goto and van de Geijn 2008), separate branches
+  of the tree and the blocks of a large front on several cores; every number
+  comes from the same operations in the same order on any number of cores,
+  so the result does not depend on it.
 * **2-D devices.** A device built as a 2-D cross-section extruded along z
-  has the same equations in every z-layer once its state is the same in
-  every layer. The core checks this on the assembled system (every row,
-  scaled, against the middle layer's - with the z-couplings, which cancel,
-  folded in), solves the middle layer's 2-D system and gives every layer the
-  same update. A 3-D factorisation of the same mesh would cost ~50× more.
+  has the same solution in every z-layer. Before a solve the core compares
+  the layers of the device itself - materials, doping, charge, traps, light,
+  strain, contacts, node by node, to 10⁻¹⁰ (0.4) - and when all are the same
+  it computes one of them, as wide as the whole device: the equations, the
+  mobilities, the currents, every part of the work and not the linear system
+  alone. The solution is handed out for every layer, and one node that
+  differs brings the whole mesh back. (Up to 0.3.4 the whole mesh was
+  assembled and only its linear system reduced to one layer.)
 * **Lagged terms.** Mobility, avalanche generation, tunnelling and the
   metal-contact exchange are re-evaluated at every iteration from the
   current state. The velocity-saturation mobility of each edge depends on
@@ -284,7 +291,10 @@ flowchart LR
   for every node. Solver: BiCGSTAB, preconditioned with an algebraic
   multigrid built by aggregation (its prolongation weighted with the
   Slotboom factors, so that the coarse levels see the exponential
-  densities).
+  densities). A small terminal current can go on creeping when the potentials
+  have long settled, since these solves stop a little short of it (the
+  substrate current of a lateral PNP, 1 nA beside 300 nA in the collector);
+  from then on they are carried to 10⁻¹⁰ (0.4).
 * **Poisson** at fixed quasi-Fermi potentials is nonlinear (the densities
   depend exponentially on $`\psi`$): Newton's method with a backtracking line
   search; each Newton step is a symmetric positive definite system, solved
@@ -1093,7 +1103,7 @@ parameter table and the Transient tab.
 ## 7. How it is checked
 
 `python3 validate.py` runs the core against closed-form theory and exact
-solutions: 583 checks in 52 sections (about 60 minutes on two cores);
+solutions: 587 checks in 52 sections (about 25 minutes);
 `--templates` adds section 9, every one of the 132 templates at its default
 bias: 704 checks. Each check prints its value, the reference and the
 tolerance. Some of them:
@@ -1136,7 +1146,8 @@ largest open point (see [Status](../README.md#status)).
 | Box method, Scharfetter-Gummel flux | `face_flux`, `cont_assemble`, `poisson_eval` in `semiconductor_3d.c` |
 | Newton for Poisson, CG, BiCGSTAB, multigrid | `poisson_newton`, `pcg`, `bicgstab_core` |
 | Coupled Newton: Jacobian, damping, factor reuse | `nw_assemble`, `nw_solve`, `dc_step` in `semiconductor_3d.c` |
-| Sparse direct solver: nested dissection, multifrontal LU, z-layer reduction | `sp_analyse`, `sp_factor`, `sp_solve`, `nw_zcheck` |
+| Sparse direct solver: nested dissection, multifrontal LU, its dense kernels | `sp_analyse`, `sp_factor`, `sp_solve`, `dg_*`, `kern` |
+| One z-layer for a device that is the same in all | `zlay_same`, `zlay_one`, `zlay_full` |
 | Gummel map with Anderson acceleration | `gummel` |
 | Continuation, terminal currents | `cont_path`, `report_currents` |
 | Blocking devices: the direct continuity solves; the avalanche gain, the loop gain, the growth in time | `gum_direct`, `sp_factor_cons`; `av_gain`, `avk_loop`, `api3_tr_growth` in `semiconductor_3d.c` |

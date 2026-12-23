@@ -36,7 +36,7 @@ abstract: >-
   textbook diodes to FinFETs, 45 nm high-k/metal-gate CMOS, stacked GAA
   nanosheets, SiC and GaN power devices, field-plate terminations and memory
   cells; a command-line agent toolkit designs, checks,
-  runs and judges devices; a validation suite of 583 checks compares the
+  runs and judges devices; a validation suite of 587 checks compares the
   core with closed-form theory.
 keywords:
   - semiconductor device simulation

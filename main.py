@@ -11283,7 +11283,7 @@ def run_netlist(cons,net,t_end,m=1.,job=None,on_step=None,rtol=1e-3,dt_max=None,
     if not api_trbegin():
         api_resolve()
         if not api_trbegin(): raise RuntimeError("the transient cannot start: the DC solution at t = 0 did not converge")
-    h=1e-12; old=None; calm=0; tt=0.; nh=1; hcap=1e3; nfail={}; nok=0
+    h=1e-12; old=None; calm=0; tt=0.; nh=1; hcap=1e3; nfail={}; nok=0; vlast=[]
     for k in range(0 if okset else 400):
         if job is not None:
             if job.stop: break
@@ -11314,6 +11314,15 @@ def run_netlist(cons,net,t_end,m=1.,job=None,on_step=None,rtol=1e-3,dt_max=None,
             # settled: three calm steps of a millisecond - or of the largest size that converges (> 0.1 us)
             if calm>=3 and (h>=1e-3 or (h>=1e-7 and h>=0.999*hcap)): okset=True; break
         else: calm=0
+        # ... or a node whose voltage only the device's leakage fixes (the drain of an ESD clamp before the pulse:
+        # 1e-5 V are a current below the resolution): its voltage wanders without end.  Steps this long are steady
+        # states one after the other; twelve of them within 0.1 mV and with no trend are as settled as it gets
+        nv=len(S.nodes); quiet=old is not None and lam>=1. and bool(np.all(np.abs(sig-old)[nv:]<=np.maximum(tol_[nv:],1e-30)))
+        vlast=vlast+[np.array(x[:nv],float)] if quiet and h>=0.999*hcap and h>=1e-7 else []
+        if len(vlast)>=12:
+            w=np.array(vlast[-12:]); span=np.ptp(w,axis=0)
+            if np.all(span<=1e-4*np.maximum(np.abs(w[-1]),1.)) and np.all(np.abs(w[6:].mean(0)-w[:6].mean(0))<=0.5*span+1e-12):
+                okset=True; break
         old=sig; h=min(h*(2. if k>3 else 1.5),hcap)
     stats["settled"]=okset
     if okset:                                              # (the history: the DC point's states)
@@ -15776,7 +15785,7 @@ Typical workflow for a new design: load the closest template, change regions and
 ("Status and terms", f"""
 # Status and terms
 Simulatoriusz {VERSION} is an early public version - a test version: it is still being tested, so read its results with care.
-- The physics is checked against textbook theory (`validate.py`, 583 checks), not yet against measurements of real devices. How the simulator works - the equations, the numerics, the checks - is explained with animations in `docs/PHYSICS.md`.
+- The physics is checked against textbook theory (`validate.py`, 587 checks), not yet against measurements of real devices. How the simulator works - the equations, the numerics, the checks - is explained with animations in `docs/PHYSICS.md`.
 - Results can be wrong, and some effects are not modelled at all (see Limitations). Check anything important against measurements, the literature or an established simulator.
 - The `RW:` templates are modelled on the device class and ratings of real parts, not on their real dies; currents are per simulated cell.
 - Whole releases (0.4, 0.5, ...) are checked on Windows, macOS and Linux; the patches between them (0.3.4, ...) on Linux and WSL2 only. Native Windows and macOS have been used on few computers so far: please report what looks or behaves wrong there.
@@ -16073,7 +16082,7 @@ Drift-diffusion: Poisson's equation plus electron and hole continuity with Schar
 ## Solver
 - Newton-Poisson with multigrid-preconditioned CG.
 - Continuity with BiCGSTAB and aggregation multigrid (on a prism mesh: strength-based pairwise aggregation of the mesh graph, aggregates of up to 8 nodes along the strongest couplings).
-- Solver `auto` (Solver page, the default since v0.2.8): the three equations solved together by Newton's method on (ψ, n, p) wherever a direct solver fits the mesh: a quasi-1-D device (banded LU), a device that is the same along z - the 2-D templates, extruded along z: one layer's 2-D system is solved and its update applies to every layer (the check is made on the assembled equations) - and a small 3-D mesh (the whole mesh). The direct solver is the program's own: nested dissection of the grid and a multifrontal LU (George 1973; Duff & Reid 1983). Near the solution the iteration converges quadratically: the velocity-saturation mobility's dependence on the fields is in the Jacobian there; the other field-dependent terms (avalanche, tunnelling, the metal contacts) are re-evaluated every iteration. While an update shrinks fast the factorisation is reused. A step where Newton fails is retried shorter, and then by the Gummel loop. Large 3-D meshes and prism meshes always use the Gummel loop. On the 2-D power templates sweeps run 5-25x faster than with the Gummel loop, and transients ~15x; the Newton result is the more accurate one (its error falls quadratically, the Gummel loop stops on small updates of a linear iteration).
+- Solver `auto` (Solver page, the default since v0.2.8): the three equations solved together by Newton's method on (ψ, n, p) wherever a direct solver fits the mesh: a quasi-1-D device (banded LU), a device that is the same along z - the 2-D templates, extruded along z: one layer is computed for all (the layers are compared node by node first; since 0.4 for every solver and for transients, AC and heat as well) - and a small 3-D mesh (the whole mesh). The direct solver is the program's own: nested dissection of the grid and a multifrontal LU (George 1973; Duff & Reid 1983). Near the solution the iteration converges quadratically: the velocity-saturation mobility's dependence on the fields is in the Jacobian there; the other field-dependent terms (avalanche, tunnelling, the metal contacts) are re-evaluated every iteration. While an update shrinks fast the factorisation is reused. A step where Newton fails is retried shorter, and then by the Gummel loop. Large 3-D meshes and prism meshes always use the Gummel loop. On the 2-D power templates sweeps run 5-25x faster than with the Gummel loop, and transients ~15x; the Newton result is the more accurate one (its error falls quadratically, the Gummel loop stops on small updates of a linear iteration).
 - `gummel`: a Gummel map on (ψ, φn, φp) accelerated by Anderson mixing (as up to v0.2.7); `newton`: Newton alone (a failure stops).
 - A floating-region balance step for regions tied to no contact.
 - Adaptive bias continuation: voltage steps grow while they converge easily and shrink when they fail; inside a ramp each step starts from the extrapolation of the last two.

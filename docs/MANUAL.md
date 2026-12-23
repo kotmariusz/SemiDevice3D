@@ -2013,8 +2013,8 @@ sets the defaults and your choices override them.
 
 ## Validation
 
-`python3 validate.py` runs 583 checks against closed-form theory (about 60 min
-on two cores); `--templates` adds section 9: all 715 checks in about 65 min.
+`python3 validate.py` runs 587 checks against closed-form theory (about 25
+min); `--templates` adds section 9: all 719 checks in about 30 min.
 `python tests/check_release.py` runs the release checks on your computer
 (sections 27 and 40-53, every section's first checks, the agent and platform
 tests, the GUI smoke test's 0.3.1 to 0.4 steps, every template's Run one
@@ -2055,7 +2055,7 @@ example of driving the core without the interface. The references are in
 | 24 | Results files and the short-channel grid: a template's device file builds the same mesh (tensor and prism), save → open → the solution (potential, current, sweep bit for bit), a differing mesh refused; five grid cells (planar 100/30, FinFET 30/12, GAA 12 nm) | resolve moves ψ by 7e-12 V in 2 Gummel iterations; verdicts as expected; DIBL planar/FinFET at 30 nm ×15, FinFET/GAA at 12 nm ×3.3 |
 | 25 | Comparison grid and the bundled results: the 18 bundled short-channel cells (verdicts, light copies, fine vs normal mesh), Fill (doping along a row, Si → GaN), comparison files, a Si p⁺n diode's BV vs Baliga, the same diode in GaN, saved cells, stale results, light copies, theme colours | all 18 verdicts; SS fine/normal +0.1 %; BV 52.7 V vs 53.4 V (−1.4 %), E_max 0.40 MV/cm; GaN/Si BV ×19 |
 | 26 | Transient: a constant source keeps the DC state; Kirchhoff on each contact's own flux with the displacement current; the charge through the anode during a reverse ramp against the hole charge the junction gives up; observed order of accuracy with fixed steps; Kingston's storage time of a long-base p⁺n diode (τ = 100 µs, I_R/I_F = 0.3, 1, 3); the PiN rectifier's η against frequency; the reverse-recovery template; stabilized cycles with a load capacitor: R_s + C ∥ R_p on a resistor (a Si bar, v_sat off) against the exact phasor solution, a slow mode (τ = 5 periods) found by the extrapolated search against plain cycling and the exact mean, the load on the Gummel path against the Newton path, the PiN rectifier into 1 µF ∥ 200 Ω by both searches; six moments of the reverse recovery put back into the core (the time slider) against their stored hole charge | DC 2e-8; Kirchhoff ≤ 1.1e-6 of the peak (median 3e-9); charge 1e-4; order 0.99 (backward Euler), 2.01 (BDF2); Kingston +1.1 / +1.1 / +3.1 %; η 1.000 / 0.895 / 0.270 at 1 kHz / 100 kHz / 1 MHz; phasor amplitude 2e-5, phase 5e-4°; mean V_C 1e-6 (7 cycles against 46), plain cycling's distance 8.6e-5 (tolerance 1e-4); Gummel = Newton to 6e-8; rectifier V_load 4e-5, ripple 3e-4 (12 cycles against 22); time slider 6e-14 |
-| 27 | Coupled Newton (ψ, n, p) with the own sparse direct solver: the banded, sparse and one-z-layer paths agree, Newton = the Gummel loop at tight tolerances, the Jacobian (mobility derivatives) against the residual change, an open-base transistor, a 2-D transient | currents within 1e-9 between paths, 1e-6 against Gummel |
+| 27 | Coupled Newton (ψ, n, p) with the own sparse direct solver: the banded, sparse and one-z-layer paths agree, Newton = the Gummel loop at tight tolerances, the Jacobian (mobility derivatives) against the residual change, an open-base transistor, a 2-D transient, one z-layer against the whole mesh in time and node by node, a device with one layer that differs | currents within 1e-9 between paths, 1e-6 against Gummel |
 | 28 | BJT design grid: emitter crowding (one emitter / fingers / ballast), the Kirk effect against q·v_sat·N_C, V_A against the base doping and its price in β, f_T·BV_CEO against silicon's Johnson limit, the bundled results reproduced | centre/edge 0.014 < 0.17 < 0.69; f_T peak 6.3 < 11.5 < 13.6 GHz, light collector at 0.42 J_K; V_A ×7.5 for ×4 doping; 44 / 118 / 115 GHz·V (limit ~480); bundled cells exact |
 | 29 | Circuit netlists: the netlist = the built-in series-R circuit, two ports (R split) and coupled ports (R across the device) = their one-port equivalents, an inductor against the built-in L, energy balance (Tellegen), a PWM motor drive's mean current and ripple, a motor's steady speed (mechanical model), a double-pulse test | 1e-9; 2e-7; 7e-7; I_RM, Q_rr 0.1 %; balance 1e-10; mean −1…+2 %, ripple 0.2 %; speed 1e-11; di/dt exact, Q_rr 91 % of the stored plasma |
 | 30 | Switching with a gate driver (gate and drain both in the circuit): a MOSFET's gate charge and a double pulse against its DC characteristics, energy balance | Q_G = the DC states' difference (1e-6); Miller plateau −1.0 % (gate charge), −2.6 % (double pulse); E_on, E_off > 0; balance 1e-10 |
@@ -2191,8 +2191,8 @@ In short:
   Newton's method on all three equations at once, on (ψ, n, p) of every
   node, wherever a direct solver fits the mesh - a quasi-1-D device (banded
   LU), a device that is the same along z, as the 2-D templates are (one
-  z-layer's 2-D system is solved and its update applies to every layer; the
-  check is made on the assembled equations, every iteration), or a small 3-D
+  z-layer is computed for all, whichever solver is chosen, once the layers
+  have been compared node by node), or a small 3-D
   mesh. The sparse solver is the program's own: nested dissection of the
   grid (George 1973) and a multifrontal LU with partial pivoting in the
   fronts (Duff & Reid 1983). Steps are damped by Deuflhard's natural

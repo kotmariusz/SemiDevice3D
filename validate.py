@@ -2183,6 +2183,34 @@ def s27_newton():
         check(27, "NMOS gate step (2-D transient on one z-layer): the coupled Newton solves it",
               float(bool(R["stats"].get("newton"))), 1., 0., "abs", f"({R['stats'].get('steps')} steps)")
         check(27, "... the drain current at 300 ps = the DC current at the end bias", Itr, I3, 1e-4, "rel")
+        # f) one layer for all (0.4): a device that is the same in every z-layer is computed on one of them.
+        #    The state that the one layer hands out is the whole mesh's in every node (the NMOS), the current
+        #    in time is the whole mesh's (a PiN's reverse recovery); a first layer with traps of its own brings
+        #    the whole mesh back (path 2), and with traps of no weight the same current
+        nmos(1); sa = M.get_state(); nmos(1, 0.); sb = M.get_state(); M.api_nwset(6, 1.)
+        check(27, "NMOS, one z-layer and the whole mesh: the same potentials in every node of every layer (V)",
+              max(float(np.abs(p - q).max()) for p, q in zip(sa, sb)), 0., 1e-6, "abs", f"({len(sa[0])} nodes)")
+        nmt = "Transient: Si PiN reverse recovery (t_rr)"; dvt = M.template_device_json(nmt, M.TEMPLATES[nmt]())
+        tt, st_, mt, Tt, gt = M.device_from_json(dvt); runs = []
+        for zred in (1., 0.):
+            M.api_nwset(6, zred); M.setup_device(tt, solver=st_, models=mt, T=Tt, graded=gt); M.api_resolve()
+            Rz = M.run_transient_dev(tt["cons"], M.tr_settings(dvt["transient"]), (tt["Lx"], tt["Ly"], tt["Lz"]), dvt.get("power"), nsnap=0)
+            runs.append((np.asarray(Rz["t"]), np.asarray(Rz["I"])[:, 0]))
+        M.api_nwset(6, 1.); (ta, a), (tb, b) = runs; b = np.interp(ta, tb, b)
+        check(27, "PiN reverse recovery, one z-layer and the whole mesh: the same current at every step (largest "
+              "difference / largest current)", float(np.abs(a - b).max() / np.abs(b).max()), 0., 1e-4, "abs",
+              f"({len(ta)} and {len(tb)} points)")
+
+        def odd(dens):                                     # traps (m^-3) in the first layer alone
+            M.setup_device(t, solver=tuple(solver[:7]) + (M.DC_METHODS[1],), models=mdl, T=T, graded=graded)
+            n1 = M.api_Nx() * M.api_Ny()                   # (nodes outside the semiconductor are passed over)
+            M.api_trapadd(M.api_trapsp(-1, 0, 0.5, 1e-19, 1e-19), n1, (M.I * n1)(*range(n1)), (M.D * n1)(*([dens] * n1)))
+            ok, _ = M.run_point(cons, None, None, vapp)
+            return bool(ok), M.api_conI(iD), path()
+        okh, Ih, ph = odd(1e23); okl, Il, _ = odd(1.)
+        check(27, "NMOS with acceptor traps (1e17 cm^-3) in its first layer alone: solved on its whole mesh, less current",
+              float(okh and ph == 2 and abs(Ih) < abs(I3)), 1., 0., "abs", f"(path {ph}; {Ih / I3:.3f} of the current without)")
+        check(27, "... with traps of no weight: the current of the one layer", Il, I3, 1e-6, "rel")
     finally:
         M.api_trmethod(0, M.TR_NEWTON_FLOPS); M.api_nwset(6, 1.); M.api_nwset(0, 1.); M.api_method(0)
 
@@ -2793,10 +2821,12 @@ def s36_trap_dynamics():
     f = k300["f"]; ok = np.isfinite(f)
     check(36, "the slow limit: 22 emission times after the step the occupancy is the steady state of the final n, p "
           "(worst node)", float(np.max(np.abs(f[ok] - fss[ok]))), 0., 1e-8, "abs", f"({ok.sum()} nodes)")
-    # the Gummel loop (prism meshes, large 3-D meshes) integrates the occupancy the same way
+    # the Gummel loop (prism meshes, large 3-D meshes) integrates the occupancy the same way (the limit was 2e-3
+    # up to 0.4: round-off alone moves the current tail's rate by that much, 2.6e-4 to 2.0e-3 with one source
+    # and six sets of compiler options)
     rf, rI, n, _, _ = dlts(300., mdl, gummel=True)
     check(36, "... the Gummel path: the same rates (the occupancy's; the current tail's)", max(abs(rf / rf300 - 1),
-          abs(rI / rI300 - 1)), 0., 2e-3, "range", f"({n} steps)")
+          abs(rI / rI300 - 1)), 0., 5e-3, "range", f"({n} steps)")
     # off: the traps follow the carriers at once - no emission tail
     _, _, _, a0, _ = dlts(300., plain)
     check(36, "trap dynamics off: no emission tail (the current one time constant after the step, relative to the "

@@ -66,6 +66,30 @@ names of their time.
 - **Field plate: 650 V GaN HEMT (off-state)** (template): gate and source
   field plates over a compensated buffer, 882 V; without the plates 237 V.
   The off-state of GaN HEMTs used to stall above ~20 V.
+- **Faster, with the same results.** Sweeps and transients of the 132 templates
+  take 3270 s instead of 7900 s on one core; a template is typically 3 times
+  faster (112 of them at least 2 times, 3-D FinFETs and nanowires 1 to 1.6
+  times). Bias points take 311 s instead of 546 s. The currents of 2329 sweep
+  points above 1 pA agree: half of them within 1e-12, 99 % within 2e-5, the
+  largest difference 4e-4 where the old value was the less converged one.
+  Nothing in the models or the tolerances changed; the program was in C
+  before, and the time was in the methods:
+  - A device that is the same in every z-layer (the 2-D templates) is
+    computed on one layer for all of them, whichever solver is chosen, in
+    transients, AC and heat too. The layers are compared node by node first.
+  - The sparse direct solver works in blocks that fit the processor's caches
+    and shares its tree between cores: 2-4x faster, the same numbers on any
+    number of cores.
+  - The multigrid sweeps of 3-D and triangular meshes take one pass where
+    they took two.
+  - A small terminal current that went on creeping after the potentials had
+    settled cost tens of iterations, or a voltage step called failed. The
+    continuity equations are now solved further there, which also brings the
+    currents closer to their converged values (the 12 nm gate-all-around
+    transistor at 0.65 V was 0.04 % off).
+  - The mesh of a cell with halo and LDD implants is laid out in 0.3 s
+    instead of 16 s, and an ESD test no longer spends 400 steps on a voltage
+    that only round-off moves before its pulse starts.
 - **Blocking devices are solved directly.** Where the leakage is lost
   (10^-36 to 10^-96 carriers per cm³ in a SiC or GaN depletion layer) the
   coupled Newton crept along with the depletion edge. Such a device now
