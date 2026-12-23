@@ -49,8 +49,11 @@ def pump(t=0.3):
         app.update(); time.sleep(0.02)
 
 
+SLOW = float(os.environ.get("SIMULATORIUSZ_SMOKE_SLOW") or 1)     # a slow computer: the solver may take this many times longer
+
+
 def wait(tmax=300):
-    t0 = time.time()
+    t0 = time.time(); tmax *= SLOW
     while app.busy and time.time() - t0 < tmax:
         pump(0.3)
     assert not app.busy, "solver did not finish"
