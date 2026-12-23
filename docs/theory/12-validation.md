@@ -3,7 +3,7 @@
 [Theory guide](README.md) · previous: [11. Extracting numbers](11-extracting-numbers.md)
 
 A simulator is only as good as the evidence that it solves the equations
-it claims to solve. Simulatoriusz's evidence is `validate.py`: 552 checks in 50
+it claims to solve. Simulatoriusz's evidence is `validate.py`: 583 checks in 52
 sections that build a device on the core, solve it and compare the result
 with a closed-form solution of the same physics. This chapter explains
 the method, derives the main closed forms, and lists every section with
@@ -42,11 +42,11 @@ The tolerance is set by the reference, not by the solver:
 
 | command | what | time (2-4 cores) |
 |---|---|---|
-| `python3 validate.py` | sections 1-8 and 10-51 | about 60 min |
+| `python3 validate.py` | sections 1-8 and 10-53 | about 60 min |
 | `python3 validate.py --quick` | the first two checks of every section (what GitHub's CI runs on every push) | a few min |
 | `python3 validate.py --only 3,33` | chosen sections | |
-| `python3 validate.py --templates` | + section 9: every template solves at its default bias (678 checks, 126 templates) | about 65 min |
-| `python3 tests/check_release.py` | the release checks: sections 27, 40-51, the quick battery, agent and GUI tests, every template in one session | 60-70 min |
+| `python3 validate.py --templates` | + section 9: every template solves at its default bias (715 checks, 132 templates) | about 65 min |
+| `python3 tests/check_release.py` | the release checks: sections 27, 40-53, the quick battery, agent and GUI tests, every template in one session | about 80 min |
 
 **What it does not do.** The checks compare the program with theory, not
 with measurements of real devices. A few checks touch measured values
@@ -187,6 +187,8 @@ the floating gate's coupling (10.1, 10.2).
 | 49 | SiGe relaxation (a 40 %-relaxed film, Matthews-Blakeslee), 3-D stress of a finite-width device against plane strain, the ageing fit's round trip, the thyristor's arc-length gate sweep | $`M\varepsilon_0`$; $`\varepsilon_\text{MB}(h_c) = f`$; plane strain; the $`K`$ and $`n`$ the data were made with; every point converged | exact; 13.4 nm; 0.07 %; $`K`$ −2.2 %, $`n`$ 0.497; $`V_{GT}`$ 0.62 V, 69 points | 6, 9 |
 | 50 | electro-thermal in time: a uniform 350 K map against the device built at 350 K, no current at equilibrium across 300 → 400 K, Kirchhoff, $`Z_\text{th}`$ of a bar and of a layered bar, the energy balance, a heated start, a PiN in time to its steady state, runaway against a stable sink, the Foster fit | the device at 350 K; detailed balance; the exact series; $`\sum C\Delta T`$ + the heat out; the steady map | 3e-12; under the resolution floor; 2.2e-3; 1e-10; 0.006 K; 1 % | 8 |
 | 51 | grains and variability: a work-function shift on every gate node against the gate voltage, the barrier of trapping grain boundaries, their area and states, a tilted boundary on a staircase mesh, random dopants (Poisson draw, the dopants kept, the counts' variance), seeds, the TiN share, rough edges and surfaces, a rough gate's area and oxide | $`V_G - \Delta\phi`$; $`u - 1 + e^{-u} = qN_t^2/8\varepsilon NV_T`$; the plane's area; Poisson; 60 %; $`\Delta`$, $`e^{-1}`$ | 6e-14 V; −0.16 %; −0.08 %; 0.8 σ, exact; 60.1 %; 0.1 %, 0.369 | 9 |
+| 52 | breakdown from the avalanche gain: a Si and a 4H-SiC junction below breakdown, $`BV`$ of Si, 4H-SiC and GaN junctions, a thousand times the leakage, a sweep's runaway; an NPN's $`BV_\text{CEO} < BV_\text{CES} < BV_\text{CBO}`$; a GaN HEMT with and without field plates; voltage sweeps through the knee and to a fold | the ionisation integral; the same $`BV`$; $`(M_n-1)\beta = 1`$; a dense current drive | −0.5 %; +0.06 %, +0.01 %, +0.01 %; 0.001 %; 12.7 / 35.0 / 55.5 V, 0.84; 882 against 237 V; −0.001 %, every point converged | 3, 6, 11 |
+| 53 | ruggedness: an unclamped inductor's energy, a junction's heating, delayed breakdown at 50 V/ns, an HBM discharge, a TLP pulse's load line, a short circuit's energy balance | $`\tfrac12LI^2V_{AV}/(V_{AV}-V_{DD})`$; the half-space; 20 ps steps; the R-L-C circuit; $`V + RI`$ | +0.07 %; −2.0 %; −0.3 %; +0.05 %; exact; −0.01 % | 7, 8 |
 
 ## 12.4 Reading a failure
 
@@ -222,7 +224,7 @@ kinds of failure have happened:
 
 ## Where it is
 
-`validate.py` (one function per section, `s1_...` to `s51_...`, the
+`validate.py` (one function per section, `s1_...` to `s53_...`, the
 helper `check`), `tests/check_release.py`, `tests/template_cycle.py`, and
 the CI workflow `.github/workflows/ci.yml` (the quick battery on every
-push, on Ubuntu and Windows).
+push, on Ubuntu, Windows and macOS).

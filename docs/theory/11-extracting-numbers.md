@@ -132,6 +132,49 @@ reaches one. Section 42: 19.7 V from a single solution of a junction
 whose swept breakdown is 20.8 V. It is an estimate for exploring designs,
 not a replacement for the sweep.
 
+**From the avalanche gain (0.4).** The breakdown voltage can be found without
+a sweep, and without resolving any current. At a given potential the
+avalanche is linear: the pairs generated at some rate $`g(\mathbf r)`$ drift
+apart and on their way out make others, $`g' = Kg`$. The steady state
+$`g = g_\text{leak} + Kg`$ exists as long as the largest eigenvalue of $`K`$
+is below 1. That eigenvalue is the **gain**, the number of pairs that one pair
+makes before it has left; the leakage is multiplied by
+$`1/(1 - \text{gain})`$. In one dimension gain = 1 is the ionisation integral
+reaching 1; $`K`$ is the same thing in three. The tool (Analysis → *Breakdown
+and ruggedness*, agent `bv`) solves the device with the avalanche off, where a
+state exists at every voltage, and looks for gain = 1. Three abrupt junctions
+at 1e16 agree with the integral over the depletion approximation's field:
+
+| junction, 1e16 cm⁻³ | BV from the gain | against the integral |
+|---|---|---|
+| Si | 51.7 V | +0.06 % |
+| 4H-SiC | 1951 V | +0.01 % |
+| GaN | 2129 V | +0.01 % |
+
+A thousand times the leakage changes the Si value by 0.001 %, since the
+leakage does not enter the condition.
+
+**The loop gain and an open base.** The potential does not stand still when
+the avalanche's carriers collect where they cannot leave. Holes that collect in
+an open p base open the emitter junction, and the electrons it injects ionise
+again. Each electron that enters the collector junction makes $`M - 1`$
+pairs; their holes flow into the base and bring back $`\beta`$ electrons each.
+The loop runs away when
+
+```math
+(M - 1)\,\beta = 1,
+```
+
+long before the junction's own breakdown, where $`M \to \infty`$. The tool
+therefore computes the eigenvalue a second time through the coupled system,
+with the potential free to answer, and takes the lower voltage.
+The NPN template: 12.7 V with the base open, 35.0 V with it shorted to the
+emitter and 55.5 V for the collector junction alone. A sweep runs away a
+little earlier (12.2 V), as the gain is taken at the leakage without
+avalanche and $`\beta`$ grows with the current. Section 52 computes $`M`$ and
+$`\beta`$ in separate solves and finds $`(M_n - 1)\,\beta`$ = 0.84 at
+12.7 V (4 % in voltage for each 20 %).
+
 **Edge terminations: field plates and RESURF (0.3.3).** A real junction
 ends somewhere, and its end usually breaks first. A planar junction
 diffused through an oxide window curves at its edge, with a radius about
@@ -174,11 +217,22 @@ run on 3 µm over the oxide. At the RESURF dose (7e15, about 1.05e12 cm⁻²),
 its own, and the plate only adds a field peak at its own end. A plate pays
 where the drift's dose is above RESURF; at or below it, it costs voltage.
 
-These BVs come from the templates' traced sweeps (15-30 min for the
+These BVs come from the templates' traced sweeps (about 4 min for the
 LDMOS), not from `validate.py`: a plate's effect shows only near
-breakdown, and only a full traced sweep reaches it (section 9 solves the
-templates at their default bias). Plates on GaN HEMTs are not supported
-yet: the off-state does not converge above about 20 V.
+breakdown (section 9 solves the templates at their default bias).
+
+**Field plates on a GaN HEMT (0.4).** A GaN HEMT that is switched off
+depletes its electron gas from the gate's drain-side edge. With nothing
+to spread it, the field piles up in the few tens of nanometres beside the gate:
+*Field plate: 650 V GaN HEMT (off-state)* breaks down at 237 V without
+plates. A plate over the nitride works as a second gate with a thicker
+insulator: the gas below it empties at its own, higher pinch-off voltage, and
+the field gets a second peak at the plate's end. With a gate plate alone the
+template reaches 887 V, with a second plate on the source's net 882 V: the
+source plate does not add voltage here, it shields the gate from the drain (a
+smaller $`C_{GD}`$). The buffer below holds because carbon
+compensates it; in the template that is a typed number, not a trap that charges
+with time. Section 52 computes both voltages from the gain.
 
 **Critical field of each node.** A semiconductor node's critical field is
 the peak field of a one-sided abrupt junction on its doping at breakdown
@@ -276,7 +330,7 @@ coupling ratio, the ISPP slope, retention and the SRAM margins in
 |---|---|
 | threshold, swing | `threshold_voltage`, `subthreshold_swing`, `vth_constant_current` (`main.py`) |
 | sweep numbers | `cmp_metrics` |
-| breakdown | `avalanche_bv`; the field-line estimate in the Results tab |
+| breakdown | `avalanche_bv`; the field-line estimate in the Results tab; from the gain: `api3_calc_ii_gain`, `api3_calc_ii_loop`, agent `bv` |
 | field plates | `con_box(..., net=...)` (a metal on a contact's net), the templates `_fp_diode`, `_fp_ldmos` |
 | capacitances | `cap_matrix`, `cap_matrix_ac` |
 | transients: recovery, energy, rectification, light pulse | `tr_metrics`, `tr_rectifier`, `tr_light_pulse` |
@@ -288,5 +342,6 @@ coupling ratio, the ISPP slope, retention and the SRAM margins in
 Sections 17 (BV, $`V_A`$, $`f_T`$, $`\beta`$), 18 (ideality factor, $`n_i`$,
 $`V_\text{bi}`$), 19 (junction and MOS capacitance, oxide field,
 $`R_\text{DS(on)}`$), 26 (rectification), 28 (the BJT grid), 34 (solar cell),
-38 (AC), 42 (fields and the one-solution breakdown estimate) and 44
-(recovery and the Lauritzen-Ma fit).
+38 (AC), 42 (fields and the one-solution breakdown estimate), 44
+(recovery and the Lauritzen-Ma fit) and 52 (breakdown from the gain, the
+open base, the GaN HEMT's plates).

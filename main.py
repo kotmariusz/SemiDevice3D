@@ -15703,7 +15703,7 @@ Simulatoriusz {VERSION} is an early public version - a test version: it is still
 - The physics is checked against textbook theory (`validate.py`, 583 checks), not yet against measurements of real devices. How the simulator works - the equations, the numerics, the checks - is explained with animations in `docs/PHYSICS.md`.
 - Results can be wrong, and some effects are not modelled at all (see Limitations). Check anything important against measurements, the literature or an established simulator.
 - The `RW:` templates are modelled on the device class and ratings of real parts, not on their real dies; currents are per simulated cell.
-- macOS support, native Windows support (new in 0.2.5), the WSL2 full-screen workaround and the light theme (new in 0.2.6) are new and have been tried on few computers so far.
+- Whole releases (0.4, 0.5, ...) are checked on Windows, macOS and Linux; the patches between them (0.3.4, ...) on Linux and WSL2 only. Native Windows and macOS have been used on few computers so far: please report what looks or behaves wrong there.
 - The formats of saved device and results files may change between versions.
 - Problems and suggestions: https://github.com/kotmariusz/Simulatoriusz/issues - say what you did, attach the saved device (File → Save device) and the output of `python3 semibuild.py --check` (Windows: `py semibuild.py --check`, and the log file %LOCALAPPDATA%\\Simulatoriusz\\simulatoriusz.log).
 ## Licence
@@ -16022,7 +16022,7 @@ Drift-diffusion: Poisson's equation plus electron and hole continuity with Schar
 - quantisation beyond MLDA: no subband energies, and MLDA underestimates the dark space at very high fields; no quantum confinement in heterostructure 2DEGs;
 - gate tunnelling: no image-force barrier lowering, no trap-assisted tunnelling, no valence-electron (EVB) tunnelling;
 - thermionic emission at heterointerfaces;
-- ballistic transport, strain and remote-phonon scattering in high-k stacks: nanoscale on-currents are drift-diffusion estimates;
+- ballistic transport and remote-phonon scattering in high-k stacks: nanoscale on-currents are drift-diffusion estimates;
 - self-heating: Joule and recombination heat without the Peltier and Thomson terms, rectangular mesh only; the simulated cell is a slice of the die, every cell as hot as it, so lateral spreading and the package belong in the heat sink; sweeps and snapback traces stay isothermal (the bias point can take the temperature map, transients the heat in time, 0.3.4);
 - small-signal AC (since 0.3.0): rectangular mesh only (the coupled Newton's); no parasitics outside the simulated cell (pad capacitances, lead inductances); the quasi-static capacitances (C-V sweep without a frequency) split a channel's charge between source and drain approximately;
 - transients: isothermal unless `Heat in time` is on; a circuit netlist needs the coupled Newton (quasi-1-D and 2-D devices) and holds at most four device nodes; hard switching of a 2-D device takes minutes, and hours if the circuit rings undamped (give the stray inductance a snubber); a large 3-D mesh runs on the Gummel loop - minutes where a quasi-1-D or 2-D device takes seconds;
@@ -27867,7 +27867,7 @@ class App(tk.Tk):
 # Simulatoriusz {VERSION}
 3-D drift-diffusion semiconductor device simulator: a C core (OpenMP) with a Python/Tk interface.
 ## Status: test version
-- first public version, still being tested: the physics is checked against textbook theory (validate.py), not yet against measurements - check important results independently
+- an early public version, still being tested: the physics is checked against textbook theory (validate.py), not yet against measurements - check important results independently
 - project page: https://github.com/kotmariusz/Simulatoriusz
 - MIT License: free to use, copy, change and share for any purpose; keep the copyright notice; no warranty
 - sources of the models and parameters: Help → Sources (docs/SOURCES.md)
@@ -27880,9 +27880,9 @@ class App(tk.Tk):
 - settings file: `{SETTINGS_FILE}`
 ## Transport core
 - box method on rectangular (tensor) meshes or triangular-prism meshes (Delaunay cross-section x 1-D grid)
-- Newton-Poisson (multigrid CG) + Scharfetter-Gummel continuity (multigrid BiCGSTAB)
-- Gummel map on (ψ, φn, φp) with Anderson mixing, floating-region balance
-- adaptive bias continuation with a sweep predictor, adaptive mesh refinement (rectangular mesh)
+- coupled Newton for (ψ, n, p) on the rectangular mesh; the Gummel map with Anderson mixing (multigrid CG and BiCGSTAB) on prism and large 3-D meshes and where Newton does not get there; a direct loop without subtractions for blocking devices
+- adaptive bias continuation with a sweep predictor, voltage, current or arc-length drive, adaptive mesh refinement (rectangular mesh)
+- transients (BDF2) with an external circuit, traps and heat in time; small-signal AC of the coupled system
 - cooperative stop, Kirchhoff-exact terminal currents with resolution floor
 ## Physics
 - heterojunctions, oxide gates (tox, Nox, layer stacks), SiO2/Al2O3/HfO2/Si3N4, buried electrodes, interface sheet charge
@@ -27890,9 +27890,10 @@ class App(tk.Tk):
 - Masetti (Si) / Caughey-Thomas (other materials) mobility with material temperature exponents, velocity saturation with Canali's temperature laws (Si), Lombardi surface mobility, SRH τ(N) + Auger + radiative, Klaassen band-gap narrowing, impact ionisation
 - defects: deep levels (SRH + trapped charge), interface traps, fixed charge, voids and particles, dislocations, radiation damage
 - quantum confinement (MLDA), gate tunnelling (Tsu-Esaki/WKB: direct + Fowler-Nordheim)
+- band-to-band tunnelling (local or along paths), Fermi-Dirac statistics, incomplete ionisation (4H-SiC), light (Beer-Lambert), strain in Si and SiGe, hot carriers
+- self-heating: the lattice heat equation at a bias point and in time, with the layers of a heat sink
 ## Not modelled
-- band-to-band tunnelling, optical generation, subband quantisation, incomplete ionisation, Fermi-Dirac statistics
-- negative differential mobility (GaAs, InP, GaN), thermionic heterointerfaces, ballistic transport, self-heating, transient trapping
+- subband quantisation, ballistic transport, energy balance, negative differential mobility (GaAs, InP, GaN), thermionic emission at heterointerfaces, phonon- and trap-assisted tunnelling, interference of light; the full list with what each means: Help → Limitations
 ## Build
 - the core is built from `semiconductor_3d.c` on the first start (and after an update of it) by `semibuild.py`: gcc or clang, -O3 -ffast-math, OpenMP (on macOS through Homebrew's libomp); `python3 semibuild.py` rebuilds it by hand
 - `semimesh.py` (the triangular-prism mesher), `semidefects.py` (defects), `semioptics.py` (light) and `semibuild.py` must sit next to main.py

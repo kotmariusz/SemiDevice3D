@@ -265,6 +265,57 @@ matches the lumped estimate $`C\,\dot T = P_0 e^{a\Delta T} - \Delta T/R`$
 (29.5 ms) to the time the die takes to spread its heat.
 
 
+## 8.4 Ruggedness: what ends a power device (0.4)
+
+A power device in a fault takes its full voltage and its full current at the
+same time. The question is how hot it gets before the fault ends. The tests
+under Analysis → *Breakdown and ruggedness* run it in time, with the heat of
+8.3 and a small netlist.
+
+**Avalanche energy (UIS).** A MOSFET turns off an inductor $`L`$ that carries
+$`I`$ and has no freewheel diode. The current must go on, so the drain rises to
+the breakdown voltage $`V_{AV}`$ and stays there while the current falls at
+$`(V_{AV} - V_{DD})/L`$. The time in avalanche and the energy in the device are
+
+```math
+t_{AV} = \frac{L I}{V_{AV} - V_{DD}}, \qquad
+E_{AS} = \tfrac12 V_{AV} I\,t_{AV} = \tfrac12 L I^2\,\frac{V_{AV}}{V_{AV} - V_{DD}},
+```
+
+more than the inductor held, since the supply delivers current during the fall.
+
+*By hand.* `Ruggedness: Si power MOSFET, avalanche energy (UIS)`: 25 A,
+470 µH, 25 V. The inductor holds $`\tfrac12\cdot470\cdot10^{-6}\cdot25^2`$ =
+147 mJ. The run's average $`V_{AV}`$ is 91 V (63.7 V is the cold junction's
+breakdown; it rises with the temperature, and the current's voltage drop adds
+to it). $`E_{AS}`$ = 147 · 91/(91 − 25) = 203 mJ, and the simulation gives
+203 mJ in 167 µs with the hottest node at 565 K. (The formula, which takes
+$`V_{AV}`$ as constant, gives 470 µH · 25 A / 66 V = 178 µs.)
+
+**How hot.** At constant power per area $`P_0`$, a thick slab heated at its surface
+warms there by
+
+```math
+\Delta T(t) = \frac{2 P_0}{\sqrt{\pi}}\sqrt{\frac{t}{\kappa\rho c}}.
+```
+
+This square root is why a short circuit's withstand time falls with the square
+of the power. In UIS the power falls linearly to zero and the surface is hottest
+at $`t_{AV}/2`$, with $`\Delta T = 0.532\,P_0\sqrt{t_{AV}/\kappa\rho c}`$. Both assume
+constant $`\kappa`$; in real silicon it falls as the slab warms, and the
+simulation takes that in.
+
+**The verdict.** A test fails when the hottest node reaches 1500 K (the end of
+the models), when a contact reaches its metal's melting point (933 K for
+aluminium), when the current grows again after a short circuit's turn-off (the
+hot junction's leakage heats it faster than the heat leaves), or when the voltage
+collapses while the current still flows. The last one is *thermal breakdown*:
+near 700 K the pairs that heat generates in the depletion layer carry the whole
+current, and no avalanche is needed any more.
+
+Every cell of the die carries the same current here. Real failures start in one
+cell or one filament, so real limits are lower.
+
 ## Where it is
 
 | | |
@@ -276,6 +327,7 @@ matches the lumped estimate $`C\,\dot T = P_0 e^{a\Delta T} - \Delta T/R`$
 | feedback loop | `selfheat_point`, `heat_map` (`main.py`) |
 | thermal bins, non-isothermal edges | `tb_apply`, `tb_get`, `mat_retemp`, `tb_VTe`, `tb_xd` (`semiconductor_3d.c`) |
 | the heat in time, layers, Z_th | `heat_core`, `api3_th_step`, `api3_heat_layers`, `api3_heat_zth` (`semiconductor_3d.c`); `HeatRun`, `th_steady_map`, `zth_curve`, `foster_fit`, `sink_parts` (`main.py`) |
+| ruggedness tests | `rug_settings`, `rug_terms` and the `rug_*` functions (`main.py`), agent `rugged` |
 
 ## Checked by
 
@@ -284,4 +336,5 @@ Sections 34 (light: Beer-Lambert, photodiode, pulse, solar cell), 40
 and 50 (the map in the models against isothermal devices, no current at
 equilibrium with a gradient, Z_th against exact series with and without a
 layer, the energy in time, a run to its steady state, runaway against
-stable).
+stable) and 53 (ruggedness: the UIS energy, the heating against the
+half-space, HBM, TLP and a short circuit's energy balance).

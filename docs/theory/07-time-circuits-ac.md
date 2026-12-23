@@ -92,6 +92,21 @@ one wrong state there: a spike of amperes against 41 µA. With it none fail
 (section 47), the run takes half the time, and the same pulse through a
 50 Ω load (which used to glitch) gives 41.3 µA with a 3.5 ns rise.
 
+**An avalanche in time (0.4).** Past the breakdown voltage a trace of carriers
+multiplies as $`e^{st}`$ and grows over tens of e-folds, from the leakage to a
+current that the circuit sees. A long implicit step is blind to that. The state
+in which nothing has grown yet solves its equations just as well, and the
+error estimate, which does not see a trace, accepts it: a 21 V diode on a
+20 V/ns ramp used to reach 190 V. So with impact ionisation on, every accepted
+level is asked for its growth rate $`s`$. It is the loss rate that, added to
+both continuity equations, brings the avalanche gain
+([11.4](11-extracting-numbers.md#114-breakdown)) back to 1. A step with
+$`hs > 0.5`$ is taken again with $`0.35/s`$, until the avalanche carries a tenth
+of the run's largest current. What is left is physics: the avalanche needs time
+to build up, so a fast edge overshoots the breakdown voltage (*delayed
+breakdown*). Section 53 ramps a bare diode at 50 V/ns and compares the
+overshoot with a run in 20 ps steps: −0.3 %.
+
 **Terminal currents in time** are the conduction current (chapter 5) plus
 the displacement current, the time derivative of the electrode's charge:
 
@@ -298,7 +313,7 @@ as admittance spectroscopy predicts.
 
 | | |
 |---|---|
-| BDF storage terms (BDF1 where BDF2 would ask for a negative density), displacement current | `tr_hist`, `tr_store`, `contact_charges`, `tr_displacement`, `api3_tr_*` (`semiconductor_3d.c`) |
+| BDF storage terms (BDF1 where BDF2 would ask for a negative density), displacement current | `tr_hist`, `tr_store`, `contact_charges`, `tr_displacement`, `api3_tr_*` (the growth rate: `api3_tr_growth`) (`semiconductor_3d.c`) |
 | time loop, error control, PI controller | `run_transient`, `run_netlist` (`main.py`) |
 | netlists, MNA, Lauritzen-Ma | `parse_netlist`, `_NL` (`lm_qe`, `diode`), `lm_fit`, `tr_lm_tail` (`main.py`) |
 | stabilized cycles | `run_transient(steady=...)`, `_geo_ratio` (`main.py`) |
@@ -309,5 +324,6 @@ as admittance spectroscopy predicts.
 Sections 26 (transients: order, Kirchhoff, Kingston, stabilized cycles),
 29-31 (netlists, gate drivers, stabilized cycles of a netlist), 36 (trap
 dynamics in time), 38 (small-signal AC), 44 (the Lauritzen-Ma fit and
-the soft and snappy PiN templates) and 47 (the photodiode light pulse:
-photocurrent, rise, no false spike, no failed Newton solves).
+the soft and snappy PiN templates), 47 (the photodiode light pulse:
+photocurrent, rise, no false spike, no failed Newton solves) and 53 (an
+avalanche in time).

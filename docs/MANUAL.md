@@ -1,10 +1,10 @@
-# Simulatoriusz 0.3.4 — user manual
+# Simulatoriusz 0.4 — user manual
 
 The long form of the program's Help (F1). Short version: [README](../README.md);
 the physics and the numerics, illustrated: [PHYSICS](PHYSICS.md); every
 reference: [SOURCES](SOURCES.md).
 
-**Status.** 0.3.0 is an early public version and it is still being tested. The
+**Status.** Simulatoriusz is an early public program and still being tested. The
 physics is checked against textbook theory (see Validation), not yet against
 measurements of real devices; the effects under Limitations are not modelled.
 Check important results independently. Free to use, copy, change and share
@@ -27,7 +27,8 @@ modelled on real components (device class only - not their real dies).
 
 ### Windows (native)
 
-New in 0.2.5 and tried on few computers so far (WSL2, below, is the tried way).
+Checked on every whole release (0.4, 0.5, ...) by GitHub's Windows machines and
+used on fewer computers than WSL2 (below), so please report what does not work.
 
 1. Python 3.9 or newer, 64-bit, from
    [python.org](https://www.python.org/downloads/windows/) - in its installer
@@ -1515,6 +1516,8 @@ takes minutes and a wide-gap one shows no current at all before the breakdown.
 | **ESD: TLP** | the current of a 50 Ω line, rise time, width (100 ns) | a rectangular pulse into the terminal, everything else grounded | the hottest node or a metal reaches its end |
 | **ESD: HBM** | the pre-charge, C, R, L | 100 pF through 1.5 kΩ (5 µH set the 6 ns rise) | the same |
 
+![Avalanche energy test of the template Ruggedness: Si power MOSFET: 25 A from 470 µH, 203 mJ in 167 µs, 565 K at the hottest node](screenshots/ruggedness_uis.png)
+
 Every test also ends when the hottest node reaches 1500 K, the end of the models. **Metal
 melts at** watches the hottest point under every contact (aluminium 933 K, copper 1358 K, 0:
 not watched). **Active area** (mm²) or, for ESD, **Device width** (µm) is the die that the
@@ -2010,7 +2013,7 @@ sets the defaults and your choices override them.
 ## Validation
 
 `python3 validate.py` runs 583 checks against closed-form theory (about 60 min
-on two cores); `--templates` adds section 9: all 712 checks in about 65 min.
+on two cores); `--templates` adds section 9: all 715 checks in about 65 min.
 `python tests/check_release.py` runs the release checks on your computer
 (sections 27 and 40-53, every section's first checks, the agent and platform
 tests, the GUI smoke test's 0.3.1 to 0.4 steps, every template's Run one
@@ -2351,9 +2354,9 @@ In short:
   not traced by current). Near breakdown the Gummel iteration fails, so the
   breakdown voltage comes from the current's runaway; snapback is traced by
   driving the terminal with a current or along the curve (Sweep page →
-  `Drive`), but isothermally - no second (thermal) breakdown, no avalanche
-  ruggedness. The runaway shows only
-  when the leakage it multiplies lies above the current resolution: in very
+  `Drive`), but isothermally: the second (thermal) breakdown shows in a
+  transient with the heat in time ([Breakdown and
+  ruggedness](#breakdown-voltage-and-ruggedness-04)). The runaway shows only when the leakage it multiplies lies above the current resolution: in very
   small cells with long lifetimes, shorten the background lifetime (Solver
   page, τ0) - it raises the leakage, not the breakdown voltage. No
   coefficients for Ge, InP and the alloys. Off by default (Solver page).
@@ -2388,9 +2391,11 @@ In short:
 * **No negative differential mobility.** GaAs and InP electrons saturate
   smoothly at v_sat (no transferred-electron peak, no Gunn effect): short
   GaAs/InP channels carry 2–3× too little current near the peak field.
-* **Temperature.** Silicon's saturation velocity follows Canali et al.; the
-  other materials keep their 300 K saturation velocity, and the SiC and GaN
-  Auger and ionisation coefficients do not depend on temperature. Silicon's
+* **Temperature.** The saturation velocity follows Canali et al. in silicon and
+  Hatakeyama et al. in 4H-SiC (0.4); the other materials keep their 300 K
+  values. The ionisation coefficients fall with temperature in silicon and
+  (0.4) 4H-SiC, not in GaN and GaAs; the SiC and GaN Auger coefficients have
+  no temperature dependence. Silicon's
   nᵢ is 1.07e10 cm⁻³ at 300 K (Green's densities of states), 11 % above the
   modern 9.65e9: saturation currents are ~23 % higher.
 * **Small-signal AC** (since 0.3.0) runs on the rectangular mesh only and has no
@@ -2417,8 +2422,8 @@ In short:
   itself (one spanning a junction does not short it); dislocations are not
   conducting pipes. Capture cross sections are literature values with large
   scatter.
-* **Drift-diffusion transport.** No ballistic transport, strain or
-  remote-phonon scattering; Lombardi has Si parameters, and 4H-SiC
+* **Drift-diffusion transport.** No ballistic transport, no remote-phonon
+  scattering in high-k stacks (strain acts through the low-field mobility, 0.3.1); Lombardi has Si parameters, and 4H-SiC
   electron parameters with Coulomb scattering (see below).
 * **Self-heating** (since 0.3.0; the map in the models and the heat in time
   since 0.3.4): every cell of the die as hot as the simulated one (no current

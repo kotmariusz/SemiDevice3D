@@ -289,6 +289,39 @@ source can move it) instead of halving the step further. The NPN's
 avalanche $`BV_\text{CES}`$ sweep, which climbs into snapback, went from 690
 to 261 s with the same BV.
 
+**The knee from below (0.4).** The steps above find the knee by running into
+it. Since 0.4 a voltage sweep knows where it lies before it gets there. The
+largest eigenvalue of the avalanche's response, the *gain*, is 1 at the
+breakdown voltage and can be computed for any state below it
+([11.4](11-extracting-numbers.md#114-breakdown)); the gains of a few states on
+the way out are extrapolated to 1. The sweep steps up to that voltage, 4/5 of
+what is left each time, and from there a current drive takes it through the
+knee to its next voltage. The search of steps 1 to 4 and its budget remain for
+what this path cannot take. The 1N4148's sweep went from 178 to about 10 s
+and the NPN's $`BV_\text{CES}`$ from about 7½ to 2 minutes, with breakdown
+voltages within 0.1 % where the knee had been traced before.
+
+Two more uses of the same number:
+
+* A state *past* the breakdown that carries the leakage only does not exist.
+  The gain, above 1, tells, and the point counts as failed.
+* Where the carriers' own charge or a parasitic transistor bends the I-V
+  back, no higher voltage has a state on that branch. The sweep follows the
+  curve until the voltage has come back by 2 %, ends there and reports the
+  fold. The NPN shorted from base to emitter breaks down at 34.3 V and folds
+  back at 54.7 V.
+
+**Newton's update next to a breakdown (0.4).** An avalanche multiplies the
+errors of a step as faithfully as the carriers. Two shortcuts showed there.
+In the tail of a junction, drift and diffusion balance and the density
+follows the potential exponentially, $`n \propto e^{\psi/V_T}`$. A linear
+update changes it by $`n\,\delta\psi/V_T`$ instead of
+$`n\,(e^{\delta\psi/V_T} - 1)`$, and what is missing, of second order in
+$`\delta\psi`$, is a flux that the avalanche takes for a current. The update
+of such carriers is now the exponential one. And the avalanche's part of the
+Jacobian now has the derivatives of the velocity saturation. The knee of a 60 V
+power MOSFET, which did not converge at 1 µA, takes 4 iterations per point.
+
 ## 6.6 Other ways to drive a terminal
 
 **Floating terminals.** A terminal with no source (an inverter output, an
@@ -297,6 +330,16 @@ secant search, the Illinois variant of regula falsi (Dowell and Jarratt
 1971), with every evaluation continuing from the previous solution. By the
 maximum principle the root lies between the lowest and highest applied
 voltages, so the bracket is known before any evaluation.
+
+How well the current must be zero depends on what flows inside. An open base
+in a blocking transistor is held by leakages of $`10^{-15}`$ A or less, which
+is as small as the resolution of a contact's flux ([5.7](05-discretisation.md#57-terminal-currents)).
+From 0.2.9 to 0.3.4 the balance was accepted at that resolution, so an open
+base that had already run away passed as balanced at 0 V, and the sweep went on
+to 21 V in the NPN template. Since 0.4 the balance uses the currents of the
+weight functions and is closed to a ten-thousandth of the largest one:
+$`BV_\text{CEO}`$ = 12.2 V, next to the one-dimensional estimate of 11.8 V.
+Section 52 checks it against $`(M_n - 1)\,\beta = 1`$.
 
 **Current source.** In the coupled Newton method the terminal's voltage
 becomes one more unknown, with the equation $`I(V) = I_\text{set}`$.
@@ -337,7 +380,53 @@ Section 49 runs it from the template's blocking state: $`V_{GT}`$ 0.623 V,
 69 points, every one converged, and an anode current 5.6e10 times its
 blocking value at the end ($`V_G`$ = −0.06 V).
 
-## 6.7 What "converged" means
+## 6.7 Blocking devices: a direct solve without a subtraction (0.4)
+
+A SiC or GaN device that blocks holds $`10^{-36}`$ to $`10^{-96}`$ carriers per
+cm³ in its depletion layer. The coupled Newton method works with quasi-Fermi
+levels, and those of carriers that are not there mean nothing: where the
+potential moves next, they come back as a charge that pins it, and the
+depletion edge creeps by about a volt per iteration.
+
+Such a device takes a loop of Poisson's equation, with every carrier too thin to
+matter taken out of it, and one *direct* solve per continuity equation. What
+makes the direct solve possible is its form. Take as unknowns
+$`y_i = d_i n_i`$, the density times the sum $`d_i`$ of node $`i`$'s outflow
+coefficients. The equation of one carrier is then a conservation law,
+
+```math
+y_i - \sum_{j \ne i} p_{ij}\,y_j = g_i, \qquad p_{ij} \ge 0, \qquad \sum_i p_{ij} \le 1,
+```
+
+where $`p_{ij}`$ is the share of what leaves node $`j`$ that arrives in node
+$`i`$, and the rest of each column goes to a contact or recombines. Gaussian
+elimination would compute each pivot as $`1 -`$ (something close to 1) and lose
+every digit there. But the pivot is also what the column has left: the sum of
+the shares to the nodes not yet eliminated plus the share lost. Computed that way
+(Grassmann, Taksar and Heyman 1985), the elimination has no subtraction at
+all. Every number is a sum of terms of one sign, and each density comes out
+right to its last digits, be it $`10^{20}`$ or $`10^{-90}`$.
+
+*By hand.* Two nodes in a row, each sending half to the other and half to a
+contact, with one pair generated per second in the first. Node 1's column:
+$`\tfrac12`$ to node 2 and $`\tfrac12`$ lost. Eliminating node 1 passes
+$`\tfrac12\cdot\tfrac12 = \tfrac14`$ of what node 2 sends back to node 2. The
+usual pivot is $`1 - \tfrac14 = \tfrac34`$. Without a subtraction: node 2 loses
+$`\tfrac12`$ itself, and $`\tfrac12\cdot\tfrac12 = \tfrac14`$ through node 1,
+$`\tfrac34`$ in all. Then $`y_2 = \tfrac12 / \tfrac34 = \tfrac23`$ and
+$`y_1 = 1 + \tfrac12 y_2 = \tfrac43`$; the contacts take
+$`\tfrac12(\tfrac43 + \tfrac23) = 1`$, all of it. Here both ways are exact. When
+the loss is $`10^{-30}`$ instead of $`\tfrac12`$, $`1 -`$ (something) is 0 in
+double precision and the sum is still $`10^{-30}`$.
+
+A step of 50 V takes 2 to 5 rounds. The loop goes first in a wide-gap device
+whose terminal currents lie below their resolution, and gets its turn in any
+blocking device where Newton's method fails (an IGBT or a thyristor in forward
+blocking, whose base floats between two junctions).
+`SIMULATORIUSZ_DIRECT=0` in the environment switches it off. The SiC JBS diode's
+blocking sweep takes half a minute instead of more than six.
+
+## 6.8 What "converged" means
 
 | quantity | default | meaning |
 |---|---|---|
@@ -361,6 +450,8 @@ than plotting a half-converged one.
 | Gummel loop, Anderson | `gummel`, `aa_step`, `poisson_newton`, `solve_cont`, `bicgstab`, `pcg` |
 | multigrid | `mg_setup`, `vcycle`, `gmg_setup`, `gvcycle` |
 | continuation | `cont_path`, `dc_step`, `region_shift` |
+| blocking devices, direct continuity solves | `dg_*` functions, `DG_MODE` (`semiconductor_3d.c`) |
+| avalanche gain | `api3_calc_ii_gain`, `api3_calc_ii_loop` |
 | sweeps, knee, drives | `run_sweep`, `run_sweep_circuit`, `run_sweep_arclength`, `solve_floating`, `KNEE_FAILS` (`main.py`) |
 | method switch | `api3_set_method` (0 auto, 1 Newton, 2 Gummel); GUI Solver page |
 
@@ -370,4 +461,5 @@ Sections 16 (sweep predictor), 17 and 41 (breakdown and the knee), 27
 (the Newton paths against each other and against the Gummel loop, the
 Jacobian against finite differences), 37 (current drive, load line,
 snapback, arc length), 44 (Fermi-Dirac on the Gummel loop, contacts that
-share a net) and 49 (the thyristor's gate sweep by arc length).
+share a net), 49 (the thyristor's gate sweep by arc length) and 52 (sweeps through a
+breakdown and to a fold, the open base).

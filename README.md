@@ -8,34 +8,35 @@ look at its bands, fields, current flow (flowlines, particles animated in
 the map and in 3-D)
 and I-V curves, extract MOSFET on-resistance and capacitances - and compare
 designs side by side, curves and a table of their parameters. A C core (OpenMP) does the numerics; the interface is
-Python/Tk. 126 ready-made devices are included: diodes, BJTs (among them
+Python/Tk. 132 ready-made devices are included: diodes, BJTs (among them
 comb-emitter power transistors, the lateral PNP of an LDO regulator, and
 small sections that show the Kirk effect, emitter current crowding, the
 Early effect, avalanche breakdown and snapback), MOSFETs, FinFETs, stacked nanosheet and nanowire GAA FETs, a CMOS inverter,
 JFETs, GaN HEMTs, Si and SiC power devices, solar cells, LEDs and
-photodiodes, flash and SRAM memory cells, a tunnel diode and a tunnel FET. It runs on Windows, Linux and macOS
-(0.3.4 is checked on Linux and WSL only; Windows and macOS again from 0.4).
+photodiodes, flash and SRAM memory cells, a tunnel diode and a tunnel FET. It runs on Windows, Linux and macOS.
 
-**New in 0.3.4**
+**New in 0.4**
 
-- The heat in time: the lattice temperature map stepped with the device in
-  a transient, every node at its own temperature in the models; layers
-  below a heat sink (die, solder, copper); the thermal impedance Z_th with
-  a Foster network. Five electro-thermal templates: a MOSFET short circuit,
-  a PiN surge current, an NPN that runs away in time and its stable twin,
-  the Z_th of a power MOSFET die.
-- Grains: a metal gate or contact cut into grains, each with the work
-  function of its orientation (TiN, TaN, MoN) or a spread of Schottky
-  barriers; poly-silicon whose grain boundaries trap carriers (Seto).
-- Variability, from a seed: random discrete dopants, rough gate edges and a
-  rough gate oxide - and a Monte-Carlo over seeds that shows the spread of
-  V_th, SS, I_on and I_off (a 45 nm NMOS: σV_th 25 mV from its TiN grains,
-  18 mV from its dopants and edges).
-- Process defects: epitaxial spikes, doping spikes, diffusion pipes, seams
-  and keyhole voids, and cone and ellipsoid shapes.
-- The core keeps a MOS capacitor's inversion layer right with any compiler
-  (gcc 13 and gcc 15 now agree).
+- **A new name.** Up to 0.3.4 this program was called SemiSim 3D. Saved
+  devices, results and settings carry over.
+- **Breakdown voltage without a sweep** (Analysis → Breakdown and
+  ruggedness): the program computes how many new electron-hole pairs each
+  pair makes, and breakdown is where that reaches one. It takes seconds for a
+  diode, works where the leakage is too small to see, and covers open-base
+  transistors, thyristors and IGBTs.
+- **Power ruggedness**, with the heat in time and a verdict: avalanche energy
+  (UIS), short circuit, and ESD pulses (TLP, human body model). It can search
+  for the largest current or the longest pulse that a device survives.
+- **A 650 V GaN HEMT with field plates** (882 V; 237 V without the plates),
+  and off-state sweeps of SiC and GaN devices that finish in seconds to
+  minutes.
+- **Corrected:** the breakdown voltage of an open-base transistor (BV_CEO)
+  was too high in 0.2.9 to 0.3.4.
+- Checked again on Windows, Linux and macOS.
 
+0.3.4 brought the heat in time (short circuit, surge, thermal runaway, Z_th),
+grains in metal gates and poly-silicon, process defects, and random dopants
+and rough edges with a Monte-Carlo over seeds.
 0.3.3 brought CMOS accuracy (depleting poly gates, boron penetration, 45 nm
 high-k/metal gates, Pearson IV implants), non-local impact ionisation,
 relaxed SiGe and 3-D stress, an ageing fit, field plates and the
@@ -49,7 +50,7 @@ solver (0.2.8); transient simulation and the agent toolkit (0.2.7);
 comparison grids (0.2.6); and native Windows (0.2.5). Everything, version by
 version: [CHANGELOG.md](CHANGELOG.md).
 
-> **v0.3.4 is an early public version and still a test version.** Its results
+> **v0.4 is an early public version and still a test version.** Its results
 > can be wrong - see [Status](#status).
 
 ![FinFET with a tapered, rounded fin on the triangular-prism mesh](docs/screenshots/finfet_structure.png)
@@ -118,6 +119,18 @@ the plots carry a `NOT converged` badge.
 
 ![A failed run: the red strip over the plots with the voltage reached and the Trace breakdown button, a NOT converged badge on the band diagram, the red status bar](docs/screenshots/failed_run.png)
 
+**Power ruggedness** (Analysis → Breakdown and ruggedness, 0.4): a 55 V power MOSFET turns off 25 A in a
+470 µH inductor. The drain rises to its breakdown voltage and the junction heats while the energy is spent:
+203 mJ in 167 µs, 565 K at the hottest point. *Find the limit* raises the current until the device fails.
+
+![Avalanche energy test of a Si power MOSFET: the settings, the verdict, and the drain voltage, current and temperature against time](docs/screenshots/ruggedness_uis.png)
+
+**Field plates** (0.4): a 650 V GaN HEMT that blocks 650 V. The plates over the gate and the source spread
+the field along the channel, which stays at 75 % of the critical field; without them the device breaks down
+at 237 V.
+
+![Field & Mobility tab: the electric field along the channel of a GaN HEMT at 650 V under the critical field, and its map with the field plates](docs/screenshots/gan_field_plates.png)
+
 **BJT design** (Analysis → BJT design): four effects that limit a bipolar transistor, each with a plain
 design and two ways to fight it - emitter fingers and ballast against current crowding, a selectively
 implanted collector against the Kirk effect, a light collector against the Early effect, a stepped
@@ -162,7 +175,7 @@ worked example to redo by hand, and the check that tests it.
 
 ## Install
 
-**Windows (native, new in 0.2.5 - tried on few computers so far)**
+**Windows (native)**
 
 1. Install Python 3.9+ (64-bit) from [python.org](https://www.python.org/downloads/windows/)
    with "Add python.exe to PATH" ticked.
@@ -229,10 +242,16 @@ maximise button). On a Mac, ⌘R runs and ⌘. stops.
 
 ## Status
 
-- The physics is checked against textbook theory (`validate.py`, 552
+- The physics is checked against textbook theory (`validate.py`, 583
   checks), not yet against measurements of real devices.
-- 0.3.4 is checked on Linux (Ubuntu, WSL) only; the Windows and macOS
-  builds are checked again in 0.4. Grains in a metal are a pattern of work
+- 0.4's ruggedness tests let every cell of the die carry the same current:
+  no filaments, no weak cell, no hot spot under a bond wire. Real parts fail
+  earlier. Above about 600 K the material data are extrapolated, and 1500 K
+  is the end of the models. The GaN template's buffer carbon is a typed
+  number, not a trap that charges with time.
+- Whole releases (0.4, 0.5, ...) are checked on Linux, Windows and macOS;
+  patches between them (0.3.4, ...) on Linux only.
+- 0.3.4: grains in a metal are a pattern of work
   functions on its surface nodes; grain boundaries are sheets of states in
   drift-diffusion (no emission across their barriers beyond it, no dopant
   segregation); random dopants are smoothed charges; rough edges and oxides
@@ -257,8 +276,7 @@ maximise button). On a Mac, ⌘R runs and ⌘. stops.
   inversion at large opposite bias); boron penetration's fluorine and
   nitrogen factors are typical values, not a fit; with non-local impact
   ionisation a thin layer's knee is not traced by a current drive (the
-  BV is where the sweep stops); field plates on GaN HEMTs do not converge
-  yet above ~20 V off-state.
+  BV is where the sweep stops).
 - Results can be wrong; the heat (self-heating, and since 0.3.4 the heat
   in time) takes every cell of the die as hot as the simulated one (no
   current crowding between cells, no filaments), the layers below a heat
@@ -277,9 +295,9 @@ maximise button). On a Mac, ⌘R runs and ⌘. stops.
   to a process ([Limitations](docs/MANUAL.md#limitations)). Check anything important
   independently.
 - `RW:` devices follow the class and ratings of real parts, not their dies.
-- macOS support is new and lightly tested.
-- IGBT forward blocking does not converge yet (the open-base case); the
-  IGBT on-state and MOSFET blocking sweeps work.
+- Native Windows and macOS have been used on few computers so far. The
+  automatic checks run there too, but please report what looks or behaves
+  wrong.
 
 Problems and ideas:
 [Issues](https://github.com/kotmariusz/Simulatoriusz/issues)

@@ -6,7 +6,7 @@ assistant (every command has a `--json` output), and it is just as usable by han
 of it the repository carries a Claude agent and a skill, so Claude can design, check, run,
 debug and judge devices for you.
 
-> **Status: new and experimental, like the rest of Simulatoriusz 0.2.x.** The checks are
+> **Status: experimental, like the rest of Simulatoriusz.** The checks are
 > estimates from closed-form theory; the simulations are checked against textbook theory,
 > not against measurements of real devices.
 

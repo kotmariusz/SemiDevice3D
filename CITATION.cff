@@ -1,16 +1,17 @@
 cff-version: 1.2.0
 message: "If you use Simulatoriusz in your work, please cite it as below."
-title: "Simulatoriusz: a 3-D drift-diffusion semiconductor device simulator"
+title: "Simulatoriusz: 3D semiconductor device simulator"
 type: software
-version: "0.3.4"
-date-released: "2026-12-21"
+version: "0.4.0"
+date-released: "2026-12-23"
 authors:
   - family-names: "Kot"
     given-names: "Mariusz"
 license: MIT
 repository-code: "https://github.com/kotmariusz/Simulatoriusz"
 abstract: >-
-  A 3-D drift-diffusion simulator for semiconductor devices with a Python/Tk
+  Simulatoriusz (called SemiSim 3D up to version 0.3.4) is a 3-D
+  drift-diffusion simulator for semiconductor devices with a Python/Tk
   interface and a C (OpenMP) core: box method on graded rectangular or
   triangular-prism meshes, Scharfetter-Gummel fluxes, a coupled Newton solver
   with its own sparse direct solver and a Gummel loop, Fermi-Dirac
@@ -27,13 +28,15 @@ abstract: >-
   AC (Y(f), f_T, f_max, high-frequency C-V), self-heating of the bias point
   and the electro-thermal transient (the temperature map in time),
   sweeps driven by a voltage, a current, a load line or along the curve
-  (snapback, avalanche knees), memory-cell analysis (NAND floating-gate and
+  (snapback, avalanche knees), breakdown voltages from the avalanche gain
+  without a sweep, power ruggedness (avalanche energy, short circuit, TLP and
+  HBM pulses), memory-cell analysis (NAND floating-gate and
   charge-trap program, erase and retention; 6T SRAM noise margins) and
-  comparison grids of device variants. 126 device templates range from
+  comparison grids of device variants. 132 device templates range from
   textbook diodes to FinFETs, 45 nm high-k/metal-gate CMOS, stacked GAA
   nanosheets, SiC and GaN power devices, field-plate terminations and memory
   cells; a command-line agent toolkit designs, checks,
-  runs and judges devices; a validation suite of 552 checks compares the
+  runs and judges devices; a validation suite of 583 checks compares the
   core with closed-form theory.
 keywords:
   - semiconductor device simulation
@@ -48,6 +51,8 @@ keywords:
   - OpenMP
   - band-to-band tunnelling
   - impact ionisation
+  - breakdown voltage
+  - power device ruggedness
   - flash memory
   - high-k metal gate
   - statistical variability

@@ -36,16 +36,17 @@ the models.
    Scharfetter-Gummel flux derived, boundary conditions, terminal currents
    and their resolution, how fine a mesh must be
 6. [Solvers](06-solvers.md): Newton's method and the direct solver, the
-   Gummel map with Anderson acceleration, continuation, the avalanche knee
-   and its budget, current and arc-length drives
+   Gummel map with Anderson acceleration, continuation, the avalanche knee,
+   current and arc-length drives, a direct solve for blocking devices
 7. [Time, circuits and AC](07-time-circuits-ac.md): BDF time stepping and
    error control, netlists and the Lauritzen-Ma diode, stabilized cycles,
-   small-signal AC
+   small-signal AC, an avalanche in time
 
 **Beyond drift-diffusion**
 
 8. [Light and heat](08-light-and-heat.md): optical generation, solar
-   cells and photodiodes, self-heating, the heat in time and Z_th
+   cells and photodiodes, self-heating, the heat in time and Z_th,
+   avalanche energy and short circuit
 9. [Process, strain, hot carriers and variability](09-process-strain-hot-carriers.md):
    ion implantation (Pearson IV profiles) and annealing, boron through
    the gate oxide, mechanical stress (relaxed SiGe, 3-D), the
@@ -62,7 +63,7 @@ the models.
     DIBL, ideality, breakdown and edge terminations, capacitances,
     $`f_T`$, reverse recovery
 12. [How it is checked](12-validation.md): the method, the main closed
-    forms, and all 50 sections of `validate.py` mapped to the chapters
+    forms, and all 52 sections of `validate.py` mapped to the chapters
 
 ## How to read it
 
