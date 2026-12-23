@@ -293,6 +293,11 @@ typedef struct {
     int Nx,Ny,Nz;
     double *xs,*ys,*zs;
     double *Lx,*Ly,*Lz;           /* finite-volume lengths (half cells on faces) */
+    /* a device that is the same in every z-layer is computed on one of them (zlay_one): nzf - its
+       layers (0: the whole mesh is in use), zlr - the one kept, zsF, LzF - their planes and widths;
+       zno: looked at, not the same; zst: prepare() has to rebuild its lists before the next solve */
+    int    nzf,zlr,zno,zst;
+    double *zsF,*LzF;
 
     int           *mat_idx;
     unsigned char *kind;          /* K_SEMI / K_INS / K_METAL                  */
@@ -1408,6 +1413,7 @@ static void free_dev(Dev *d){
     free(d->mat_base); free(d->bgn0); free(d->stn0); free(d->stp0);
     d->mat_base=NULL; d->bgn0=d->stn0=d->stp0=NULL; d->tb_on=0; d->n_tb=0;
     d->xs=d->ys=d->zs=d->Lx=d->Ly=d->Lz=NULL;
+    free(d->zsF); free(d->LzF); d->zsF=d->LzF=NULL; d->nzf=d->zlr=d->zno=d->zst=0;
     d->mat_idx=d->con_mask=d->gate_mask=NULL; d->kind=NULL;
     d->rob_k=NULL; d->rob_A=NULL; d->rob_c=NULL; d->n_rob=0;
     d->allocated=0; d->have_solution=0;
@@ -1447,6 +1453,37 @@ static int alloc_dev(Dev *d, int Nx, int Ny, int Nz){
 }
 
 static inline size_t NN(const Dev *d){ return (size_t)d->Nx*(size_t)d->Ny*(size_t)d->Nz; }
+/* ------------------------------------------------ one z-layer for all (0.4)
+   Most devices are a cross-section extruded along z: every z-layer has the
+   same materials, doping, contacts, traps and light.  Then every layer has
+   the same solution, no current flows between them, and the discrete
+   equations of one layer are those of the device: their couplings along z
+   cancel.  prepare() finds such a device and keeps its middle layer alone, as
+   wide as the whole device - the nodes' arrays hold that layer, Nz = 1, Lz[0]
+   = the sum of the layers' widths - so that every solver, sweep, time step
+   and heat map does 1/Nz of the work for the same numbers.  From outside the
+   device keeps its mesh: the API takes and gives the nodes of every layer
+   (NF, zlay_in, zlay_put), and a setter puts the full mesh back first
+   (zlay_full). */
+static int NW_ZRED = 1;            /* 0: every layer is computed (env SIMULATORIUSZ_NW_ZRED) */
+static inline size_t NF(const Dev *d){ return d->nzf ? NN(d)*(size_t)d->nzf : NN(d); }
+/* node *k of the full mesh lies in the layer in use: *k becomes its index there (1), or not (0) */
+static inline int zlay_in(const Dev *d, size_t *k){
+    if(!d->nzf) return 1;
+    const size_t n=NN(d); if(*k/n!=(size_t)d->zlr) return 0;
+    *k-=n*(size_t)d->zlr; return 1;
+}
+/* the values of the layer in use out of an array of the full mesh */
+static inline const double *zlay_of(const Dev *d, const double *f){ return d->nzf ? f+NN(d)*(size_t)d->zlr : f; }
+static inline double zwidth(const Dev *d){ double w=0.; for(int l=0;l<d->Nz;l++) w+=d->Lz[l]; return w; }
+/* an array over the full mesh whose first layer holds the values: the other layers the same */
+static void zlay_put(const Dev *d, double *f){
+    const size_t n=NN(d); for(int l=1;l<d->nzf;l++) memcpy(f+n*(size_t)l,f,n*sizeof(double));
+}
+/* ... of a quantity per node that goes with the layer's width */
+static void zlay_putw(const Dev *d, double *f){
+    const size_t n=NN(d); for(int l=d->nzf-1;l>=0;l--){ const double w=d->LzF[l]/d->Lz[0]; for(size_t k=0;k<n;k++) f[n*(size_t)l+k]=f[k]*w; }
+}
 
 static int gmg_alloc(Dev *d);
 static void g_lsq_setup(Dev *d);
@@ -1897,8 +1934,8 @@ static int te_push(Dev *d, size_t k, double A, int c){
    tensor mesh) or the index ranges (tensor) */
 #define FOR_CON_ANY(d,c,cn,...) do{ \
     if((d)->unstr || (d)->cnn[c]>0){ \
-        for(int _q=0;_q<(d)->cnn[c];_q++){ size_t k=(size_t)(d)->cnodes[c][_q]; \
-            double area=(d)->careas[c][_q]; (void)area; __VA_ARGS__ } \
+        for(int _q=0;_q<(d)->cnn[c];_q++){ size_t k=(size_t)(d)->cnodes[c][_q]; if(!zlay_in(d,&k)) continue; \
+            double area=(d)->careas[c][_q]*((d)->nzf ? (d)->Lz[0]/(d)->LzF[(d)->zlr] : 1.); (void)area; __VA_ARGS__ } \
     } else FOR_CON_NODES(d,cn,__VA_ARGS__); }while(0)
 
 /* compile the added trap entries into per-node lists (CSR), summing the
@@ -1909,7 +1946,7 @@ static int traps_build(Dev *d){
     if(d->n_trq<=0) return 1;
     size_t N=NN(d);
     int *cnt=calloc(N+1,sizeof(int)); if(!cnt) return 0;
-    for(int q=0;q<d->n_trq;q++){ size_t k=(size_t)d->trq_k[q]; if(k<N && d->kind[k]==K_SEMI) cnt[k+1]++; }
+    for(int q=0;q<d->n_trq;q++){ size_t k=(size_t)d->trq_k[q]; if(zlay_in(d,&k) && k<N && d->kind[k]==K_SEMI) cnt[k+1]++; }
     for(size_t k=0;k<N;k++) cnt[k+1]+=cnt[k];
     int ne=cnt[N];
     d->tr_rp=cnt; d->tr_s=malloc((ne?ne:1)*sizeof(int)); d->tr_N=malloc((ne?ne:1)*sizeof(double));
@@ -1918,7 +1955,7 @@ static int traps_build(Dev *d){
     int *fill=malloc((N+1)*sizeof(int)); if(!fill){ traps_free(d,0); return 0; }
     memcpy(fill,cnt,(N+1)*sizeof(int));
     for(int q=0;q<d->n_trq;q++){
-        size_t k=(size_t)d->trq_k[q]; if(k>=N || d->kind[k]!=K_SEMI) continue;
+        size_t k=(size_t)d->trq_k[q]; if(!zlay_in(d,&k) || k>=N || d->kind[k]!=K_SEMI) continue;
         int sid=d->trq_s[q], w=-1;
         for(int e=cnt[k];e<fill[k];e++) if(d->tr_s[e]==sid){ w=e; break; }
         if(w>=0){ d->tr_N[w]+=d->trq_N[q]; continue; }
@@ -2111,8 +2148,115 @@ static void coul_update(Dev *d, const double *qn_, const double *qp_){
     }
 }
 
+/* values v (or 1 / width, v = NULL) listed for nodes: the same sum on every layer of every node they name */
+static int zlay_list(const Dev *d, double *acc, int n, const int *idx, const int *node, const double *v, int perw){
+    const size_t N=NN(d), n2=(size_t)d->Nx*d->Ny; int ok=1;
+    for(int a=0;a<n;a++){
+        const int q = idx ? idx[a] : a; if(node[q]<0 || (size_t)node[q]>=N) continue;
+        acc[node[q]]+= (perw ? v[q]/d->Lz[(size_t)node[q]/n2]+1e-30 : v[q]);
+    }
+    for(int a=0;a<n && ok;a++){
+        const int q = idx ? idx[a] : a; if(node[q]<0 || (size_t)node[q]>=N) continue;
+        const double r=acc[node[q]]; const size_t k2=(size_t)node[q]%n2;
+        for(int l=0;l<d->Nz;l++) if(fabs(acc[k2+n2*(size_t)l]-r)>1e-10*fabs(r)) ok=0;
+    }
+    for(int a=0;a<n;a++){ const int q = idx ? idx[a] : a; if(node[q]>=0 && (size_t)node[q]<N) acc[node[q]]=0.; }
+    return ok;
+}
+/* every z-layer of the device as it was set up is the same (to 1e-10) */
+static int zlay_same(const Dev *d){
+    const int Nz=d->Nz, lr=Nz/2; const size_t N=NN(d), n=(size_t)d->Nx*d->Ny; int lists=d->n_trq>0;
+    for(int c=0;c<d->n_cons;c++){
+        const Con *cn=&d->cons[c];
+        if(d->cnn[c]>0){ lists=1; continue; }
+        if(cn->face<=3 ? cn->j0>0 || cn->j1<Nz-1 : cn->face<=5 || cn->k0>0 || cn->k1<Nz-1) return 0;
+    }
+    #define ZDIF(f) (fabs((f)[k]-(f)[q])>1e-10*fabs((f)[q]))
+    for(int l=0;l<Nz;l++){
+        if(l==lr) continue;
+        const double w=d->Lz[lr]/d->Lz[l];
+        for(size_t k2=0;k2<n;k2++){
+            const size_t k=n*(size_t)l+k2, q=n*(size_t)lr+k2;
+            if(d->mat_idx[k]!=d->mat_idx[q] || ZDIF(d->Nd) || ZDIF(d->Na) || ZDIF(d->Nf)) return 0;
+            if((d->stn && ZDIF(d->stn)) || (d->stp && ZDIF(d->stp))) return 0;
+            if(d->gopt_on && fabs(d->gopt[k]*w-d->gopt[q])>1e-10*fabs(d->gopt[q])) return 0;
+            if(g_dwf && g_dwfN==N && g_dwf[k]!=g_dwf[q]) return 0;
+            if(d->smu) for(int e=0;e<6;e++) if(d->smu[(size_t)e*N+k]!=d->smu[(size_t)e*N+q]) return 0;
+        }
+    }
+    #undef ZDIF
+    if(!lists) return 1;
+    double *acc=(double*)calloc(N,sizeof(double)); if(!acc) return 0;
+    int ok=1;
+    for(int c=0;c<d->n_cons && ok;c++) if(d->cnn[c]>0) ok=zlay_list(d,acc,d->cnn[c],NULL,d->cnodes[c],d->careas[c],1);
+    if(ok && d->n_trq>0){                              /* the traps: species by species */
+        int *ix=(int*)malloc((size_t)d->n_trq*sizeof(int)), st[TSP_MAX+1]={0};
+        if(!ix) ok=0;
+        else {
+            for(int q=0;q<d->n_trq;q++) st[d->trq_s[q]+1]++;
+            for(int i=0;i<TSP_MAX;i++) st[i+1]+=st[i];
+            int at[TSP_MAX]; memcpy(at,st,sizeof at);
+            for(int q=0;q<d->n_trq;q++) ix[at[d->trq_s[q]]++]=q;
+            for(int i=0;i<d->n_tsp && ok;i++) if(st[i+1]>st[i]) ok=zlay_list(d,acc,st[i+1]-st[i],ix+st[i],d->trq_k,d->trq_N,0);
+        }
+        free(ix);
+    }
+    free(acc); return ok;
+}
+/* what hangs on the number of nodes: made again for the new one */
+static int zlay_work(Dev *d){
+    tr_free(d); nw_free();
+    free(d->fdd); d->fdd=NULL; free(d->iinl); d->iinl=NULL;
+    return mg_alloc(d);
+}
+/* Keep the middle layer alone, if every layer is the same.  0: out of memory. */
+static void nw_env(void);
+static int zlay_one(Dev *d){
+    nw_env();
+    if(d->nzf || d->zno || !NW_ZRED || d->unstr || d->Nz<2 || d->tr_on || d->mat_base) return 1;
+    if(!zlay_same(d)){ d->zno=1; return 1; }
+    const int Nz=d->Nz, lr=Nz/2; const size_t N=NN(d), n=(size_t)d->Nx*d->Ny, o=n*(size_t)lr;
+    double *zs=(double*)malloc(sizeof(double)), *Lz=(double*)malloc(sizeof(double));
+    if(!zs || !Lz){ free(zs); free(Lz); return 1; }
+    zs[0]=d->zs[lr]; Lz[0]=0.; for(int l=0;l<Nz;l++) Lz[0]+=d->Lz[l];
+    double **pp[N_NODE_D]=NODE_D(d); for(int q=0;q<N_NODE_D;q++) memmove(*pp[q],*pp[q]+o,n*sizeof(double));
+    int *ip[3]={d->mat_idx,d->con_mask,d->gate_mask}; for(int q=0;q<3;q++) memmove(ip[q],ip[q]+o,n*sizeof(int));
+    memmove(d->kind,d->kind+o,n);
+    for(int q=0;q<6;q++) memmove(d->fmu[q],d->fmu[q]+o,n*sizeof(mu_t));
+    if(d->stn) memmove(d->stn,d->stn+o,n*sizeof(double));
+    if(d->stp) memmove(d->stp,d->stp+o,n*sizeof(double));
+    if(d->smu) for(size_t e=0;e<6;e++) memmove(d->smu+e*n,d->smu+e*N+o,n*sizeof(float));
+    const double w=Lz[0]/d->Lz[lr]; for(size_t k=0;k<n;k++){ d->gopt[k]*=w; d->gii[k]*=w; }
+    d->zsF=d->zs; d->LzF=d->Lz; d->zs=zs; d->Lz=Lz; d->nzf=Nz; d->zlr=lr; d->Nz=1;
+    if(d->verbose) fprintf(stderr,"simulatoriusz: all %d z-layers are the same: one is computed\n",Nz);
+    return zlay_work(d);
+}
+/* The full mesh back, with the solution that the one layer holds.  prepare() has to follow (zst). */
+static void zlay_full(Dev *d){
+    d->zno=0; if(!d->nzf) return;
+    if(d->mat_base) tb_drop(d);
+    const int Nz=d->nzf; const size_t n=NN(d), N=n*(size_t)Nz;
+    double **pp[N_NODE_D]=NODE_D(d);
+    for(int q=0;q<N_NODE_D;q++){ double *f=*pp[q]; if(f==d->gopt || f==d->gii) zlay_putw(d,f); else zlay_put(d,f); }
+    if(d->stn) zlay_put(d,d->stn);
+    if(d->stp) zlay_put(d,d->stp);
+    int *ip[3]={d->mat_idx,d->con_mask,d->gate_mask};
+    for(int l=1;l<Nz;l++){
+        for(int q=0;q<3;q++) memcpy(ip[q]+n*(size_t)l,ip[q],n*sizeof(int));
+        memcpy(d->kind+n*(size_t)l,d->kind,n);
+        for(int q=0;q<6;q++) memcpy(d->fmu[q]+n*(size_t)l,d->fmu[q],n*sizeof(mu_t));
+    }
+    if(d->smu) for(int e=5;e>=0;e--) for(int l=Nz-1;l>=0;l--) memmove(d->smu+(size_t)e*N+n*(size_t)l,d->smu+(size_t)e*n,n*sizeof(float));
+    free(d->zs); free(d->Lz); d->zs=d->zsF; d->Lz=d->LzF; d->zsF=d->LzF=NULL;
+    d->Nz=Nz; d->nzf=d->zlr=0;
+    /* the lists of the one layer's nodes */
+    tun_free(d); te_free(d); traps_free(d,0); coul_free(d); free(d->ion); d->ion=NULL; d->n_rob=0;
+    d->zst=d->dirty=1;
+    if(!zlay_work(d)) free_dev(d);
+}
 static int prepare(Dev *d){
     if(!d->allocated||d->n_mats<1) return 0;
+    if(!zlay_one(d)) return 0;
     size_t N=NN(d);
     const int tbk=d->tb_on;               /* (a temperature map in the models: off for the rebuild, back after) */
     if(d->mat_base) tb_drop(d);
@@ -2176,7 +2320,7 @@ static int prepare(Dev *d){
             }
         } else if(d->cnn[c]>0){
             for(int q=0;q<d->cnn[c];q++){
-                size_t k=(size_t)d->cnodes[c][q]; if(d->con_mask[k]!=c+1) continue;
+                size_t k=(size_t)d->cnodes[c][q]; if(!zlay_in(d,&k) || d->con_mask[k]!=c+1) continue;
                 int i,j,l; unidx(d,k,&i,&j,&l);
                 for(int dir=0;dir<6;dir++){
                     size_t kb; double h,ar;
@@ -2249,10 +2393,13 @@ static int prepare(Dev *d){
     if(!traps_build(d)) return 0;
     if(!coul_build(d)) return 0;
     if(!ion_build(d)) return 0;
-    d->dirty=0;
+    d->dirty=0; d->zst=0;
     if(tbk) tb_reapply(d);
     return 1;
 }
+/* the lists of a device whose full mesh a setter has put back (zlay_full), before a step that does not
+   call prepare() itself */
+static int prepared(Dev *d){ return !d->zst || prepare(d); }
 
 /* Dirichlet values for contact nodes at the currently applied voltages (Vapp) */
 /* neutral potential of node k with both quasi-Fermi potentials at V: the
@@ -3584,16 +3731,23 @@ static inline double coul_NC(const Dev *d, size_t k, size_t kp){
     if(a>=0 && b>=0) return 0.5*(d->if_NC[a]+d->if_NC[b]);
     return a>=0 ? d->if_NC[a] : (b>=0 ? d->if_NC[b] : 0.);
 }
+static void upd_mob_ax(Dev *d, const double *qn_, const double *qp_, int ax0, int ax1);
 static void upd_mob_ref(Dev *d, const double *qn_, const double *qp_){
+    if((d->models&16) && d->lbc) coul_update(d,qn_,qp_);
+    upd_mob_ax(d,qn_,qp_,0,d->nzf ? 2 : 3);
+}
+/* the edges along the axes ax0 to ax1-1; along z in a device computed on one layer (zlay_one): the edge to
+   the layer above, the same node there - it carries no current, but the mobility shown is the mean of all
+   edges (mob_display) */
+static void upd_mob_ax(Dev *d, const double *qn_, const double *qp_, int ax0, int ax1){
     const int Nx=d->Nx,Ny=d->Ny,Nz=d->Nz;
     const int sat = (d->models&4)!=0, lb = (d->models&16)!=0;
-    if(lb && d->lbc) coul_update(d,qn_,qp_);
     #pragma omp parallel for collapse(2) schedule(static) if(NN(d)>PAR_MIN)
     for(int l=0;l<Nz;l++) for(int j=0;j<Ny;j++) for(int i=0;i<Nx;i++){
         size_t k=IDX(i,j,l,Nx,Ny);
-        for(int ax=0;ax<3;ax++){
-            size_t kp; double h,ar;
-            if(d->kind[k]!=K_SEMI || !nbr(d,i,j,l,2*ax+1,&kp,&h,&ar) || d->kind[kp]!=K_SEMI){
+        for(int ax=ax0;ax<ax1;ax++){
+            size_t kp=k; double h=1.,ar; const int up = ax==2 && d->nzf;
+            if(d->kind[k]!=K_SEMI || (!up && !nbr(d,i,j,l,2*ax+1,&kp,&h,&ar)) || d->kind[kp]!=K_SEMI){
                 d->fmu[ax][k]=0.; d->fmu[3+ax][k]=0.; continue;
             }
             const Mat *m=MK(d,k);
@@ -3605,7 +3759,7 @@ static void upd_mob_ref(Dev *d, const double *qn_, const double *qp_){
             if(lb && m->lb_on){
                 double Dw=exp(-0.5*(d->qd[k]+d->qd[kp])/LB_LCRIT);
                 if(Dw>1e-8){
-                    int ip=i+(ax==0), jp=j+(ax==1), lp=l+(ax==2);
+                    int ip=i+(ax==0), jp=j+(ax==1), lp=l+(ax==2 && !up);
                     double F=sqrt(0.5*(fnorm2(d,i,j,l,ax)+fnorm2(d,ip,jp,lp,ax)));
                     double Nt=0.5*(d->Nd[k]+d->Na[k]+d->Nd[kp]+d->Na[kp]), ic=0.;
                     if(d->lbc && m->lbc_on){          /* Coulomb, n from the reference */
@@ -3623,7 +3777,7 @@ static void upd_mob_ref(Dev *d, const double *qn_, const double *qp_){
             }
             /* velocity saturation, tapered off in the barrier region of a
                metal contact (te_vsat_w): emitted carriers cross it hot */
-            double wv = sat ? te_vsat_w(d,k,kp,NULL,ax) : 0.;
+            double wv = sat && !up ? te_vsat_w(d,k,kp,NULL,ax) : 0.;
             if(wv>0.){
                 double dps=d->phi[kp]-d->phi[k];
                 double Fn=heat_field(qn_[kp]-qn_[k],dps,h), Fp=heat_field(qp_[kp]-qp_[k],dps,h);
@@ -3696,14 +3850,16 @@ static void upd_mob(Dev *d){
 static void mob_display(Dev *d){
     if(d->unstr){ mob_display_g(d); return; }
     const int Nx=d->Nx,Ny=d->Ny,Nz=d->Nz;
+    if(d->nzf) upd_mob_ax(d,d->phi_n,d->phi_p,2,3);
     #pragma omp parallel for collapse(2) schedule(static) if(NN(d)>PAR_MIN)
     for(int l=0;l<Nz;l++) for(int j=0;j<Ny;j++) for(int i=0;i<Nx;i++){
         size_t k=IDX(i,j,l,Nx,Ny);
         if(d->kind[k]!=K_SEMI) continue;
         double sn=0.,sp=0.; int c=0;
         for(int dir=0;dir<6;dir++){
-            size_t kb; double h,ar;
-            if(!nbr(d,i,j,l,dir,&kb,&h,&ar) || d->kind[kb]!=K_SEMI) continue;
+            size_t kb=k; double h,ar;
+            if(d->nzf && dir>=4){ if(dir==5 && d->nzf<3) continue; }    /* (the kept layer's edges along z: two, of two layers one) */
+            else if(!nbr(d,i,j,l,dir,&kb,&h,&ar) || d->kind[kb]!=K_SEMI) continue;
             size_t kl= k<kb?k:kb; int ax=dir/2;
             double fn=d->fmu[ax][kl], fp=d->fmu[3+ax][kl];
             if(ax==d->caxis){                         /* shown across the c-axis */
@@ -5969,7 +6125,7 @@ void api3_set_ii_nonlocal(double lam_n, double lam_p){
 int api3_get_ii_feff(int c, double *out){
     const Dev *d=&gdev; const size_t N=NN(d);
     if(!d->iinl || c<0 || c>1 || !ii_nl_on(d)) return 0;
-    memcpy(out,d->iinl+(size_t)(2+c)*N,N*sizeof(double));
+    memcpy(out,d->iinl+(size_t)(2+c)*N,N*sizeof(double)); zlay_put(d,out);
     return 1;
 }
 
@@ -6177,7 +6333,7 @@ static double Emax_g(Dev *d){
 }
 
 /* ======================================================= public API */
-static void mark_changed(Dev *d){ d->dirty=1; d->have_solution=0; if(d->mat_base) tb_drop(d); g_th_ok=0; }
+static void mark_changed(Dev *d){ zlay_full(d); d->dirty=1; d->have_solution=0; if(d->mat_base) tb_drop(d); g_th_ok=0; }
 
 void api3_init(void){
     free_dev(&gdev);
@@ -6259,6 +6415,7 @@ int api3_trap_add(int sid, int n, const int *nodes, const double *dens){
 void api3_traps_clear(void){ traps_free(&gdev,1); mark_changed(&gdev); }
 int api3_charge_add(int n, const int *nodes, const double *rho){
     Dev *d=&gdev; if(!d->allocated) return 0;
+    zlay_full(d);
     size_t N=NN(d);
     for(int q=0;q<n;q++){ size_t k=(size_t)nodes[q]; if(k<N) d->Nf[k]+=rho[q]; }
     mark_changed(d);
@@ -6282,6 +6439,7 @@ int api3_get_models(void){ return gdev.models; }
    before velocity saturation (tensor meshes).  Returns 0, -1 before a grid. */
 double api3_set_strain(const double *dEc, const double *dEv, const double *fmu){
     Dev *d=&gdev; if(!d->allocated || !d->qcn) return -1.;
+    zlay_full(d);
     size_t N=NN(d);
     for(int c=0;c<2;c++){
         const double *src = c==0 ? dEc : dEv;
@@ -6308,6 +6466,7 @@ double api3_set_strain(const double *dEc, const double *dEv, const double *fmu){
 }
 double api3_set_gopt(const double *G){
     Dev *d=&gdev; if(!d->gopt) return -1.;
+    zlay_full(d);
     size_t N=NN(d);
     if(!G){ memset(d->gopt,0,N*sizeof(double)); d->gopt_on=0; d->gopt_sum=0.; return 0.; }
     for(size_t k=0;k<N;k++){
@@ -6396,6 +6555,7 @@ static void clip_box(int *x0,int *y0,int *z0,int *x1,int *y1,int *z1){
 
 void api3_set_region(int x0,int y0,int z0,int x1,int y1,int z1,int midx,double Nd,double Na){
     if(!gdev.allocated||midx<0||midx>=gdev.n_mats) return;
+    zlay_full(&gdev);
     clip_box(&x0,&y0,&z0,&x1,&y1,&z1);
     int Nx=gdev.Nx,Ny=gdev.Ny;
     for(int l=z0;l<=z1;l++) for(int j=y0;j<=y1;j++) for(int i=x0;i<=x1;i++){
@@ -6409,6 +6569,7 @@ void api3_set_region(int x0,int y0,int z0,int x1,int y1,int z1,int midx,double N
 /* Volume fixed charge (m^-3, signed, in units of q) added over a box */
 void api3_add_fixed_charge(int x0,int y0,int z0,int x1,int y1,int z1,double Nf){
     if(!gdev.allocated) return;
+    zlay_full(&gdev);
     clip_box(&x0,&y0,&z0,&x1,&y1,&z1);
     for(int l=z0;l<=z1;l++) for(int j=y0;j<=y1;j++) for(int i=x0;i<=x1;i++)
         gdev.Nf[IDX(i,j,l,gdev.Nx,gdev.Ny)]+=Nf;
@@ -6420,6 +6581,7 @@ void api3_add_fixed_charge(int x0,int y0,int z0,int x1,int y1,int z1,double Nf){
    axis=2: z=zs[idx] (a->i, b->j). Stored as Nf = sigma / L_axis[idx]. */
 void api3_add_sheet_charge(int axis,int idx,int a0,int a1,int b0,int b1,double sigma){
     if(!gdev.allocated) return;
+    zlay_full(&gdev);
     int x0,x1,y0,y1,z0,z1; double L;
     if(axis==0){ if(idx<0||idx>=gdev.Nx) return; x0=x1=idx; y0=a0;y1=a1; z0=b0;z1=b1; L=gdev.Lx[idx]; }
     else if(axis==1){ if(idx<0||idx>=gdev.Ny) return; y0=y1=idx; x0=a0;x1=a1; z0=b0;z1=b1; L=gdev.Ly[idx]; }
@@ -6497,6 +6659,7 @@ int api3_is_graph(void){ return gdev.unstr; }
 /* per-node material index, doping and fixed charge (m^-3) of a graph device */
 void api3_set_node_data(const int *mat,const double *Nd,const double *Na,const double *Nf){
     Dev *d=&gdev; if(!d->allocated) return;
+    zlay_full(d);
     size_t N=NN(d);
     for(size_t k=0;k<N;k++){
         int mi=mat[k]; if(mi<0||mi>=d->n_mats) mi=0;
@@ -6510,7 +6673,7 @@ void api3_set_node_data(const int *mat,const double *Nd,const double *Na,const d
    nodes and their shifts; n = 0 clears them.  Returns the nodes set (-1: no
    memory).  api3_init clears them too. */
 int api3_set_dwf(int n, const int *nodes, const double *dv){
-    Dev *d=&gdev; size_t N=NN(d);
+    Dev *d=&gdev; zlay_full(d); size_t N=NN(d);
     if(n<=0 || !nodes || !dv || N==0){ free(g_dwf); g_dwf=NULL; g_dwfN=0; mark_changed(d); return 0; }
     if(!g_dwf || g_dwfN!=N){ free(g_dwf); g_dwf=calloc(N,sizeof(double)); g_dwfN = g_dwf ? N : 0; }
     if(!g_dwf) return -1;
@@ -6524,6 +6687,7 @@ int api3_set_dwf(int n, const int *nodes, const double *dv){
 int api3_set_con_nodes(int cid,int n,const int *nodes,const double *areas){
     Dev *d=&gdev;
     if(cid<0||cid>=d->n_cons||n<0) return 0;
+    zlay_full(d);
     free(d->cnodes[cid]); free(d->careas[cid]); d->cnodes[cid]=NULL; d->careas[cid]=NULL; d->cnn[cid]=0;
     if(n==0) return 1;
     d->cnodes[cid]=malloc((size_t)n*sizeof(int)); d->careas[cid]=malloc((size_t)n*sizeof(double));
@@ -6708,13 +6872,13 @@ double api3_get_Emax(void){
 
 int    api3_get_Nx(void){ return gdev.Nx; }
 int    api3_get_Ny(void){ return gdev.Ny; }
-int    api3_get_Nz(void){ return gdev.Nz; }
+int    api3_get_Nz(void){ return gdev.nzf ? gdev.nzf : gdev.Nz; }
 int    api3_get_conv(void){ return gdev.converged; }
 int    api3_get_iter(void){ return gdev.conv_iter; }
 double api3_get_res(void) { return gdev.conv_res; }
 double api3_get_xs(int i) { return (gdev.allocated && gdev.xs && i>=0 && i<gdev.Nx) ? gdev.xs[i] : NAN; }
 double api3_get_ys(int j) { return (gdev.allocated && gdev.ys && j>=0 && j<gdev.Ny) ? gdev.ys[j] : NAN; }
-double api3_get_zs(int l) { return (gdev.allocated && gdev.zs && l>=0 && l<gdev.Nz) ? gdev.zs[l] : NAN; }
+double api3_get_zs(int l) { return (gdev.allocated && gdev.zs && l>=0 && l<api3_get_Nz()) ? (gdev.nzf ? gdev.zsF : gdev.zs)[l] : NAN; }
 double api3_get_Cref(void){ return gdev.Cref; }
 long long api3_get_stat(int w){
     switch(w){ case 0: return gdev.pcg_its; case 1: return gdev.bicg_its;
@@ -6731,6 +6895,7 @@ int api3_get_state(double *phi, double *phin, double *phip){
     size_t N=NN(d);
     memcpy(phi,d->phi,N*sizeof(double)); memcpy(phin,d->phi_n,N*sizeof(double));
     memcpy(phip,d->phi_p,N*sizeof(double));
+    zlay_put(d,phi); zlay_put(d,phin); zlay_put(d,phip);
     return d->have_solution;
 }
 int api3_set_state(const double *phi, const double *phin, const double *phip){
@@ -6738,6 +6903,7 @@ int api3_set_state(const double *phi, const double *phin, const double *phip){
     if(!prepare(d)) return 0;
     if(!d->have_solution) equilibrium(d);
     size_t N=NN(d); double Va[NC_MAX];
+    phi=zlay_of(d,phi); phin=zlay_of(d,phin); phip=zlay_of(d,phip);
     memcpy(d->phi,phi,N*sizeof(double)); memcpy(d->phi_n,phin,N*sizeof(double));
     memcpy(d->phi_p,phip,N*sizeof(double));
     for(int c=0;c<d->n_cons;c++){ Va[c]=d->cons[c].V; d->cons[c].Vprev=Va[c]; }
@@ -6855,6 +7021,7 @@ void api3_bulk_copy(int which,double *out){
     size_t N=NN(d);
     #pragma omp parallel for schedule(static) if(N>PAR_MIN)
     for(size_t k=0;k<N;k++) out[k]=node_val(d,which,k);
+    zlay_put(d,out);
 }
 /* Electron and hole numbers in the semiconductor: out[0] = sum n dV,
    out[1] = sum p dV (dimensionless).  The stored charge of a bias point:
@@ -7858,6 +8025,8 @@ static void nw_axes(const Dev *d, int *ax, int *n){
     n[0]=d->Nx; n[1]=d->Ny; n[2]=d->Nz; ax[0]=0; ax[1]=1; ax[2]=2;
     for(int a=0;a<3;a++) for(int b=a+1;b<3;b++) if(n[ax[b]]<n[ax[a]]){ int t=ax[a]; ax[a]=ax[b]; ax[b]=t; }
 }
+static int NW_SPARSE = 1;          /* 0: the sparse paths are off (only the banded one) */
+static int NW_BAND1 = 4;            /* the widest band (nodes) of a device computed on one layer */
 /* 1 = the Newton path fits this mesh (tensor mesh, the band small enough) */
 static int nw_layout(const Dev *d, int *kl_out){
     if(d->unstr || TR_METHOD==1) return 0;
@@ -7865,6 +8034,7 @@ static int nw_layout(const Dev *d, int *kl_out){
     size_t nb=(size_t)n[ax[0]]*(size_t)n[ax[1]];
     int kl=(int)(3*nb+2); double nu=3.*(double)NN(d);
     if(kl_out) *kl_out=kl;
+    if(d->nzf && nb>NW_BAND1 && NW_SPARSE) return 0;     /* (one layer: the sparse LU is the faster one on any wider mesh) */
     return 4.*nu*(double)kl*(double)kl<=NW_FLOPS_MAX && nu*(3.*kl+1.)<=6e7;
 }
 static int band_lu(double *AB, size_t n, int kl, int ku, int ld, int *piv);
@@ -7873,9 +8043,7 @@ static void band_solve(const double *AB, size_t n, int kl, int ku, int ld, const
    factor storage (bytes) it accepts; beyond them a mesh that is not the same
    in every z-layer is left to the Gummel loop (env SIMULATORIUSZ_NW_FLOPS, _MEM) */
 static double SP_FLOPS_MAX = 2e10, SP_MEM_MAX = 1.5e9;
-static int NW_SPARSE = 1;          /* 0: the sparse paths are off (only the banded one) */
 static int NW_DMU = 1;             /* 0: velocity saturation lagged in the Jacobian (env SIMULATORIUSZ_NW_DMU) */
-static int NW_ZRED = 1;            /* 0: no one-layer reduction of z-invariant devices (env SIMULATORIUSZ_NW_ZRED) */
 static double NW_DMU_TOL = 0.02;   /* (V) ... in it from an undamped update this small on (env SIMULATORIUSZ_NW_DMUTOL) */
 static double NW_FTOL = 1e-12;     /* scaled residual at which the equations hold to round-off */
 static const int DG_FAST = 12;     /* rounds up to which the direct loop keeps going first: more, and the currents feed back on the potential */
@@ -9575,7 +9743,7 @@ static void tr_thin(Dev *d, const double *Va){
    api3_nw_iij 2: a multiplied leakage that the potential does not feel yet) */
 static int blocks(Dev *d){
     if(d->unstr) return 0;                              /* (the direct solves need the rectangular mesh) */
-    double I[NC_MAX],S[NC_MAX]; const double J=(NW_IIJ==2 ? 1e3 : 10.)*(d->xs[d->Nx-1]-d->xs[0])*(d->zs[d->Nz-1]-d->zs[0]);
+    double I[NC_MAX],S[NC_MAX]; const double J=(NW_IIJ==2 ? 1e3 : 10.)*(d->xs[d->Nx-1]-d->xs[0])*zwidth(d);
     terminal_currents(d,I,S);
     for(int c=0;c<d->n_cons;c++) if(!(fabs(I[c])<J)) return 0;
     return 1;
@@ -9696,9 +9864,10 @@ double api3_nw_set(int what, double v){
     case 3: o=SP_FLOPS_MAX; SP_FLOPS_MAX=v; g_nw.ok=0; break;
     case 4: o=SP_MEM_MAX; SP_MEM_MAX=v; g_nw.ok=0; break;
     case 5: o=NW_SPARSE; NW_SPARSE = v!=0.; g_nw.ok=0; break;
-    case 6: o=NW_ZRED; NW_ZRED = v!=0.; g_nw.ok=0; break;
+    case 6: o=NW_ZRED; NW_ZRED = v!=0.; g_nw.ok=0; zlay_full(&gdev); break;
     case 7: o=NW_CHORD; NW_CHORD=v; break;
     case 8: o=SP_LEAF; SP_LEAF = v<4. ? 4 : (int)v; g_nw.ok=0; g_sp.ok=0; g_sp2.ok=0; g_cd[0].S.ok=g_cd[1].S.ok=0; break;
+    case 10: o=NW_BAND1; NW_BAND1=(int)v; g_nw.ok=0; break;
     case 9: o=DG_MODE; DG_MODE = v<0. ? 0 : v>2. ? 2 : (int)v; gdev.dg_on=0; break;
     }
     return o;
@@ -9828,10 +9997,10 @@ int api3_nw_info(double *out){
     for(int q=0;q<10;q++) out[q]=0.;
     for(int q=0;q<5;q++) out[5+q]=g_nwt[q];
     if(!d->allocated || d->unstr || !nw_avail(d)) return 0;
-    int path = g_nw.kind==1 ? 1 : (g_nw.zinv==1 ? 3 : g_nw.kind);
-    const Sp *S = path==3 ? &g_sp2 : &g_sp;
-    if(path==3) sp_analyse(&g_sp2,d->Nx,d->Ny,1);
-    out[0]=path; out[1]=g_nw.zinv;
+    int path = g_nw.kind==1 ? 1 : (d->nzf || g_nw.zinv==1 ? 3 : g_nw.kind);
+    const Sp *S = path==3 && !d->nzf ? &g_sp2 : &g_sp;
+    if(path==3 && !d->nzf) sp_analyse(&g_sp2,d->Nx,d->Ny,1);
+    out[0]=path; out[1]=d->nzf ? 1 : g_nw.zinv;
     if(path>=2){ out[2]=S->flops; out[3]=8.*S->words; out[4]=S->ntiny; }
     return path;
 }
@@ -10734,6 +10903,7 @@ int api3_ac_field(int port, int which, int part, double *out){
         dcx v=x[3*k+which];
         out[k] = part==0 ? creal(v) : part==1 ? cimag(v) : part==2 ? cabs(v) : carg(v)*180./M_PI;
     }
+    zlay_put(d,out);
     return 1;
 }
 /* settings: what 0 = trap dynamics in AC on/off, 1 = the lagged terms
@@ -10781,7 +10951,7 @@ static void trap_push(Dev *d, int start){
 }
 int api3_tr_begin(void){
     Dev *d=&gdev;
-    if(!d->allocated || !d->have_solution) return 0;
+    if(!d->allocated || !d->have_solution || !prepared(d)) return 0;
     size_t N=NN(d);
     for(int a=0;a<3;a++) for(int b=0;b<5;b++) if(!d->tr_x[a][b]){
         d->tr_x[a][b]=(double*)calloc(N,sizeof(double));
@@ -11064,8 +11234,8 @@ double api3_tr_trap_f(int q){
 /* the trap entries of node (i,j,l): the first index (and *n the count; -1: none) */
 int api3_trap_entries(int i, int j, int l, int *n){
     Dev *d=&gdev; if(n) *n=0;
-    if(!d->allocated || !d->tr_rp || i<0 || j<0 || l<0 || i>=d->Nx || j>=d->Ny || l>=d->Nz) return -1;
-    size_t k=IDX(i,j,l,d->Nx,d->Ny);
+    if(!d->allocated || !d->tr_rp || i<0 || j<0 || l<0 || i>=d->Nx || j>=d->Ny || l>=api3_get_Nz()) return -1;
+    size_t k=IDX(i,j,d->nzf ? 0 : l,d->Nx,d->Ny);
     if(n) *n=d->tr_rp[k+1]-d->tr_rp[k];
     return d->tr_rp[k];
 }
@@ -11125,13 +11295,15 @@ int api3_face_J(int ax, int carrier, double *out){
         face_flux(d,k,kb,h,ar,&Jn,&Jp,&Sn,&Sp);
         out[k]=(carrier? Jn : Jn+Jp)/ar;
     }
+    zlay_put(d,out);
     return 1;
 }
 /* terminal of every node in the last partition (-1 = none); 1 = done */
 int api3_charge_owner(int *out){
     Dev *d=&gdev; size_t N=NN(d);
     if(!g_qown || g_qN!=N || !out) return 0;
-    memcpy(out,g_qown,N*sizeof(int)); return 1;
+    memcpy(out,g_qown,N*sizeof(int)); for(int l=1;l<d->nzf;l++) memcpy(out+N*(size_t)l,g_qown,N*sizeof(int));
+    return 1;
 }
 /* Largest electric field in the insulators (V/m), e.g. a gate oxide: over
    the edges joining two non-semiconductor nodes of which one at least is an
@@ -11171,19 +11343,23 @@ double api3_ins_field_max(double *pos){
     free(nb); free(cf); free(hh);
     return best;
 }
-double api3_get_phi(int k){ return node_val(&gdev,0,(size_t)k); }
-double api3_get_n(int k)  { return node_val(&gdev,1,(size_t)k); }
-double api3_get_p(int k)  { return node_val(&gdev,2,(size_t)k); }
-double api3_get_Ec(int k) { return node_val(&gdev,3,(size_t)k); }
-double api3_get_Ev(int k) { return node_val(&gdev,4,(size_t)k); }
-double api3_get_Efn(int k){ return node_val(&gdev,5,(size_t)k); }
-double api3_get_Efp(int k){ return node_val(&gdev,6,(size_t)k); }
-double api3_get_Jx(int k) { return node_val(&gdev,7,(size_t)k); }
-double api3_get_Jy(int k) { return node_val(&gdev,8,(size_t)k); }
-double api3_get_Jz(int k) { return node_val(&gdev,9,(size_t)k); }
-double api3_get_mun(int k){ return node_val(&gdev,10,(size_t)k); }
-double api3_get_mup(int k){ return node_val(&gdev,11,(size_t)k); }
-double api3_get_R(int k)  { return node_val(&gdev,12,(size_t)k); }
+static double node_get(int which, int k){
+    if(k<0 || (size_t)k>=NF(&gdev)) return NAN;
+    return node_val(&gdev,which,(size_t)k%NN(&gdev));
+}
+double api3_get_phi(int k){ return node_get(0,k); }
+double api3_get_n(int k)  { return node_get(1,k); }
+double api3_get_p(int k)  { return node_get(2,k); }
+double api3_get_Ec(int k) { return node_get(3,k); }
+double api3_get_Ev(int k) { return node_get(4,k); }
+double api3_get_Efn(int k){ return node_get(5,k); }
+double api3_get_Efp(int k){ return node_get(6,k); }
+double api3_get_Jx(int k) { return node_get(7,k); }
+double api3_get_Jy(int k) { return node_get(8,k); }
+double api3_get_Jz(int k) { return node_get(9,k); }
+double api3_get_mun(int k){ return node_get(10,k); }
+double api3_get_mup(int k){ return node_get(11,k); }
+double api3_get_R(int k)  { return node_get(12,k); }
 
 /* ================================================ thermal bins (0.3.4)
    The lattice temperature inside the models.  Every semiconductor node of
@@ -11775,7 +11951,7 @@ static void heat_keepR(const Dev *d, const double *Rth){
    unstructured mesh, no solution, no memory), -1 when CG did not converge.
    The node temperatures stay for api3_heat_T. */
 int api3_heat_solve(const double *Rth, double Tamb, double *out){
-    Dev *d=&gdev; if(!d->allocated || !d->have_solution || d->unstr) return 0;
+    Dev *d=&gdev; if(!d->allocated || !d->have_solution || d->unstr || !prepared(d)) return 0;
     size_t N=NN(d);
     if(!heat_buf(N,th_NT(d,Rth))) return 0;
     heat_keepR(d,Rth);
@@ -11792,8 +11968,8 @@ int api3_heat_solve(const double *Rth, double Tamb, double *out){
 /* the node temperatures (K) of the last heat solve, and the heat (W) */
 int api3_heat_T(double *T, double *H){
     size_t N=NN(&gdev); if(g_heatN!=N || !g_heatT || g_heatNT<N) return 0;
-    if(T) memcpy(T,g_heatT,N*sizeof(double));
-    if(H) memcpy(H,g_heatH,N*sizeof(double));
+    if(T){ memcpy(T,g_heatT,N*sizeof(double)); zlay_put(&gdev,T); }
+    if(H){ memcpy(H,g_heatH,N*sizeof(double)); if(gdev.nzf) zlay_putw(&gdev,H); }
     return 1;
 }
 /* ------------------------------------------- the electro-thermal transient (0.3.4)
@@ -11827,7 +12003,8 @@ static int th_alloc(size_t N, size_t NT){
     return heat_buf(N,NT);
 }
 int api3_th_begin(const double *Rth, double Tamb, const double *T0){
-    Dev *d=&gdev; if(!d->allocated || !d->have_solution || d->unstr) return 0;
+    Dev *d=&gdev; if(!d->allocated || !d->have_solution || d->unstr || !prepared(d)) return 0;
+    if(T0) T0=zlay_of(d,T0);
     size_t N=NN(d);
     for(int c=0;c<NC_MAX;c++) g_thR[c] = (Rth && c<d->n_cons) ? Rth[c] : -1.;
     size_t NT=th_NT(d,g_thR); if(!th_alloc(N,NT)) return 0;
@@ -11861,7 +12038,8 @@ int api3_th_accept(void){
     return tb_apply(d,g_thT);
 }
 int api3_th_set(const double *T){
-    Dev *d=&gdev; if(!d->allocated || d->unstr) return 0;
+    Dev *d=&gdev; if(!d->allocated || d->unstr || !prepared(d)) return 0;
+    if(T) T=zlay_of(d,T);
     size_t N=NN(d), NT=th_NT(d,g_thR); if(!th_alloc(N,NT)) return 0;
     for(size_t k=0;k<NT;k++) g_thT[k] = T && k<N ? T[k] : g_thTa;
     if(T) tl_init(d,g_thR,g_thTa,g_thT);
@@ -11871,8 +12049,8 @@ int api3_th_set(const double *T){
 }
 int api3_th_get(double *T, double *H){
     size_t N=NN(&gdev); if(!g_th_ok || g_thN!=N || !g_thT) return 0;
-    if(T) memcpy(T,g_thT,N*sizeof(double));
-    if(H && g_heatH && g_heatN==N) memcpy(H,g_heatH,N*sizeof(double));
+    if(T){ memcpy(T,g_thT,N*sizeof(double)); zlay_put(&gdev,T); }
+    if(H && g_heatH && g_heatN==N){ memcpy(H,g_heatH,N*sizeof(double)); if(gdev.nzf) zlay_putw(&gdev,H); }
     return 1;
 }
 /* the hottest node of every contact (K) in the map in time - a gate: of the surface under it (0.4: where a
@@ -11912,7 +12090,7 @@ int api3_th_info(int *ncopies){
     Dev *d=&gdev; if(ncopies) *ncopies=d->n_tb;
     if(!d->mat_base) return 0;
     size_t N=NN(d); int n=0; for(size_t k=0;k<N;k++) if(d->mat_idx[k]>=NM_MAX) n++;
-    return n;
+    return d->nzf ? n*d->nzf : n;
 }
 /* The thermal step response of the present solution's heat map, held
    constant from t = 0: T_max(t), the heat-weighted mean rise and the heat
@@ -11922,7 +12100,7 @@ int api3_th_info(int *ncopies){
    reached.  The models are not touched.  Returns 1, -1 (a solve did not
    converge), 0 (cannot). */
 int api3_heat_zth(const double *Rth, double Tamb, int nt, const double *t, double *Tmax, double *Tw, double *Pout){
-    Dev *d=&gdev; if(!d->allocated || !d->have_solution || d->unstr || nt<1 || !t) return 0;
+    Dev *d=&gdev; if(!d->allocated || !d->have_solution || d->unstr || nt<1 || !t || !prepared(d)) return 0;
     size_t N=NN(d), NT=th_NT(d,Rth); if(!heat_buf(N,NT)) return 0;
     heat_keepR(d,Rth);
     double *T=malloc(NT*sizeof(double)), *T0=malloc(NT*sizeof(double)), *T00=malloc(NT*sizeof(double));
