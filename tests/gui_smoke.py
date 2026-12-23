@@ -1017,6 +1017,97 @@ try:
         assert "BV = 33.7" in par and "Folds back at V_t1 = -50.5" in par and "no snapback" not in par, par[-600:]
     step("0.4 a sweep past the breakdown to where the I-V folds back: every point solved, the banner, BV and the fold", fold040)
 
+    def boxes(fn):                       # the message boxes that fn brings up on purpose: they are not failures
+        got = []; keep = M.messagebox.showerror
+        M.messagebox.showerror = lambda *a, **k: got.append(" ".join(map(str, a)))
+        try: fn()
+        finally: M.messagebox.showerror = keep
+        return got
+
+    def forms040():                      # 0.4: the editor's forms: nothing lost, nothing unreadable let through
+        import json
+        app._load("Metal contacts: ohmic vs Schottky (Al)"); pump(0.3)          # contact edges at thirds of the face
+        o = app.cons[1]; e0 = (o.i0p, o.i1p, o.j0p, o.j1p, o.tox); app._select(app.ctree, 1); pump(0.3)
+        app.cb_V.set("0.25"); app._editcon(); pump(0.2)
+        c = app.cons[1]; assert c.V == 0.25 and (c.i0p, c.i1p, c.j0p, c.j1p, c.tox) == e0, (c.V, c.i0p, e0)
+        for v in ("abc", "nan", "inf"):
+            app.cb_V.set(v); m = boxes(app._editcon)
+            assert len(m) == 1 and "must be numbers" in m[0] and app.cons[1] is c, (v, m)
+        app._select(app.rtree, 0); pump(0.3); r = app.regs[0]; app.rb_dp.set("-1e15"); m = boxes(app._editreg)
+        assert len(m) == 1 and app.regs[0] is r, m
+        app.Lx.set("1e30"); app._mesh_update(); pump(0.2)
+        assert "invalid" in app.mesh_lbl.cget("text") and app.mesh_lbl.cget("fg") == M.C["red"], app.mesh_lbl.cget("text")
+        app._load("NPN BJT"); pump(0.3)
+        assert app.ac_in.get().lower().startswith("base"), app.ac_in.get()      # the AC input: the base, not the emitter
+        app.run_mode.set("ac"); app._run_mode_changed()
+        p = os.path.join(TMP, "ac_device.json")
+        with open(p, "w", encoding="utf-8") as f: json.dump(app._device_json(), f)
+        app._load("PN Diode"); pump(0.2)
+        M.filedialog.askopenfilename = lambda *a, **k: p
+        app._open_device(); pump(0.3)
+        assert app.run_mode.get() == "ac" and app.tname.startswith("NPN"), (app.run_mode.get(), app.tname)
+        app._load("PN Diode"); pump(0.2)
+    step("0.4 the editor's forms: exact values kept, unreadable ones refused, a device saved in AC mode opens", forms040)
+
+    def files040():                      # 0.4: proposed file names, a file that cannot be written, the wrong kind of file
+        bad = [k for k in M.TEMPLATES if set(M.file_stem(k)) & set('/\\:*?"<>|') or not M.file_stem(k)]
+        assert not bad, bad
+        app._load("PN Diode"); pump(0.3); app._run(); wait()
+        M.filedialog.asksaveasfilename = lambda *a, **k: os.path.join(TMP, "no such folder", "x.csv")
+        m = boxes(app._xcsv); assert len(m) == 1 and "Could not write" in m[0], m
+        p = os.path.join(TMP, "wrong_kind.npz"); M.filedialog.asksaveasfilename = lambda *a, **k: p
+        app._save_results(); wait(); assert os.path.isfile(p), p
+        app._load("NMOS"); pump(0.3)
+        M.filedialog.askopenfilename = lambda *a, **k: p
+        app._open_device(); wait(); assert app.tname == "PN Diode" and app.sol is not None, app.tname   # results in Open device
+        q = os.path.join(TMP, "text.json")
+        with open(q, "w", encoding="utf-8") as f: f.write("not a device")
+        M.filedialog.askopenfilename = lambda *a, **k: q
+        m = boxes(app._open_device); assert len(m) == 1 and "not a Simulatoriusz device file" in m[0], m
+    step("0.4 files: names without a slash, a failed export says so, results chosen in Open device", files040)
+
+    def layout040():                     # 0.4: the editor's pages fit their drawer, the red strip shows all its lines
+        app._load("Defects: leaky p-n junction (particle, void, dislocation)"); pump(0.5)
+        sel = app.dnb.index("current"); wide = []; short = []
+        def fields(w):
+            for c in w.winfo_children():
+                if isinstance(c, M.tk.Entry) and c.winfo_ismapped() and getattr(c, "_w0", 0) >= 14 and int(c.cget("width")) < 9:
+                    short.append((app.txt_scale.get(), app.dnb.tab(i, "text").strip(), c._w0, int(c.cget("width"))))
+                fields(c)
+        for big in (0, 2):                       # ... at the normal text size and two steps larger
+            for _ in range(big): app._text_step(1); pump(0.4)
+            for i in range(app.dnb.index("end")):
+                app.dnb.select(i); pump(0.4); pg = app.nametowidget(app.dnb.tabs()[i]); fields(pg.inner)
+                if pg.inner.winfo_reqwidth() > pg.canvas.winfo_width() + 6:
+                    wide.append((app.txt_scale.get(), app.dnb.tab(i, "text").strip(), pg.inner.winfo_reqwidth(), pg.canvas.winfo_width()))
+        app._text_step(None); app.dnb.select(sel); pump(0.4)
+        if app.winfo_width() >= 1500 and app.tk.call("tk", "windowingsystem") == "x11": assert not wide and not short, (wide, short)
+        elif wide or short: print("  (other fonts or a small screen: pages too wide, fields too short)", wide, short, flush=True)
+        app._banner_show("A long line about what failed and what to try next. " * 12); pump(0.5)
+        assert app.ban_lbl.winfo_height() >= app.ban_lbl.winfo_reqheight() - 2 and app.ban_lbl.winfo_reqwidth() <= app.ban_lbl.winfo_width() + 2, \
+            (app.ban_lbl.winfo_height(), app.ban_lbl.winfo_reqheight(), app.ban_lbl.winfo_reqwidth(), app.ban_lbl.winfo_width())
+        app._banner_hide(); pump(0.2)
+    step("0.4 the editor's pages fit the drawer, also with larger text; the red strip shows all of its lines", layout040)
+
+    def lit040():                        # 0.4: the ideality of a lit cell; a field that is the same everywhere
+        app._load("Si Solar"); pump(0.3); app._sweep(); wait(300)
+        app.nb.select(app.ti); pump(0.4); par = app.res_par.get("1.0", "end")
+        n = [float(l.split("n = ")[1].split(",")[0]) for l in par.splitlines() if "Diode ideality" in l]
+        assert n and 0.97 < n[0] < 1.1 and "photocurrent" in par, par[-600:]
+        lo, hi = M.map_range(np.full(5, 70.) * (1 + 1e-9 * np.arange(5))); assert hi - lo > 1., (lo, hi)
+        assert M.map_range(np.array([1., 2.])) == (None, None)
+    step("0.4 a lit solar cell's ideality with the photocurrent off; the colours of a uniform field", lit040)
+
+    def stop040():                       # 0.4: Stop right after the start is no error; the next device starts clean
+        for nm in ("Ruggedness: Si power MOSFET, avalanche energy (UIS)", "Ruggedness: ggNMOS ESD clamp, human body model"):
+            app._load(nm); pump(0.3); app._sweep(); pump(0.4)
+            if app.busy: app._stop()
+            wait(60)
+        app._load("PN Diode"); pump(0.3)
+        assert app.trd is None and app.acd is None and app.sol is None, "nothing left of the device before"
+        app._run(); wait(); assert "CONVERGED" in app.sv.get() and "NOT" not in app.sv.get(), app.sv.get()
+    step("0.4 a ruggedness run stopped right after its start: no error, nothing left for the next device", stop040)
+
     def buttons():
         b = app.b_run   # a toolbar button: disabled while busy, invokable when idle
         assert str(b.cget("state")) in ("normal", "active"), b.cget("state")

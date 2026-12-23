@@ -169,6 +169,37 @@ names of their time.
   breakdown, a power MOSFET swept in 4 V steps; 18 checks) and section 53
   (ruggedness: E_AS, a half-space's temperature, delayed breakdown, an HBM
   discharge into a diode, the TLP load line; 9 checks).
+- **Fixed in the window**, found by clicking through every page, tab, menu
+  and template:
+  - Numbers. Changing one field of a contact, region, layer or profile rounded
+    all the others: contact edges moved by a mesh line in 15 templates. The
+    ideality factor of a lit solar cell left the photocurrent in (0.82; now
+    1.00). A device saved in the small-signal AC mode could not be opened. The
+    AC input of a bipolar was its emitter; it is the base. Forms and the run
+    refuse `nan`, `inf`, negative dopings, ranges outside the face and domain
+    sizes no device has.
+  - Runs. Stop at the very start of a ruggedness run gave an error, or a
+    verdict "FAILED" for a test that had not run; it says "NO VERDICT". AC runs
+    and the state before t = 0 show their progress. A triangular mesh of more
+    than 40,000 points per cross-section, which froze the window for minutes,
+    is refused with the numbers to reduce.
+  - A new device takes nothing from the one before: its line cuts, AC and
+    transient curves, results in the Analysis windows and the status line.
+  - Files. Templates with a "/" in their name could not be saved under the
+    proposed name. Exports that cannot be written say why. Results chosen in
+    Open device, and a device in Open results, open. Errors in the program
+    itself are in the run log, not only in a terminal.
+  - Plots. A field that is the same everywhere is one colour, not stripes of
+    round-off. Titles, axis labels and legends keep clear of each other in the
+    I-V, Transient, AC, Field, Compare and Analysis plots. The Analysis windows
+    follow the theme and the text size, and open inside the screen.
+  - Pages. All of them fit the editor panel, also with larger text: Defects
+    and Solver ran past its edge, and fields shrank to three characters. Rows of
+    controls above the plots wrap in a small window. Tables are as wide as
+    their texts. The red strip of a failed run shows all its lines. Ctrl+A
+    selects all on Linux. Tk's own dialogs and the text under the mouse can be
+    read in the dark theme.
+  - `tests/gui_smoke.py`: five steps for these.
 
 ## 0.3.4 (2026-12-21) - the heat in time (electro-thermal transient, layers below a heat sink, Z_th); grains, process defects and statistical variability with a Monte-Carlo over seeds; runs that repeat bit for bit
 

@@ -526,7 +526,8 @@ def _mpl_theme():
         "axes.labelcolor":C["sub"],"xtick.color":C["sub"],"ytick.color":C["sub"],
         "text.color":C["text"],"grid.color":C["border"],"grid.alpha":0.45,
         "legend.facecolor":C["panel"],"legend.edgecolor":C["border"],
-        "legend.labelcolor":C["text"],"legend.fontsize":7,"savefig.facecolor":C["bg"]})
+        "legend.labelcolor":C["text"],"legend.fontsize":7,"savefig.facecolor":C["bg"],
+        "axes.formatter.useoffset":False})             # (tick labels in full, not "+1.45" in a corner)
 def apply_theme(name):
     """Make theme `name` the palette (C, in place) and matplotlib's defaults;
     the plot colours that follow the theme are put back too.  Returns the
@@ -618,13 +619,47 @@ def grid_axes(fig,items,hspace=0.55,wspace=0.42):
         out[key]=fig.add_subplot(gs[r,c],projection=proj) if proj else fig.add_subplot(gs[r,c])
     return out
 
-def row_axes(fig,items,wspace=0.35):
-    """One row of panels: items = [(key, width ratio, projection or None)]."""
+def row_space(fig,rows,top=0.9,bottom=0.1,least=0.42,gap=0.88):
+    """GridSpec's hspace that leaves gap inches between two rows of panels - the tick labels and the
+    axis label of one, the title of the next - whatever the window's height and the text size."""
+    if rows<2: return least
+    H=fig.get_size_inches()[1]*(top-bottom); h=(H-(rows-1)*gap)/rows
+    return max(least,min(gap/h,1.3) if h>0 else 1.3)
+
+def regrid(fig,gs,**kw):
+    """New margins for a grid whose panels are drawn already (GridSpec.update moves pyplot's figures only)."""
+    gs.update(**kw)
+    for ax in fig.axes:
+        sp=ax.get_subplotspec()
+        if sp is not None and sp.get_gridspec() is gs: ax.set_position(sp.get_position(fig))
+
+def row_axes(fig,items,wspace=0.35,gap=0.):
+    """One row of panels: items = [(key, width ratio, projection or None)].  gap: at least this
+    many inches between two of them (the right axis of one and the left axis of the next)."""
     if not items: return {}
+    n=len(items)
+    if gap>0. and n>1:
+        W=fig.get_size_inches()[0]*(fig.subplotpars.right-fig.subplotpars.left); a=(W-(n-1)*gap)/n
+        wspace=max(wspace,min(gap/a,1.2) if a>0 else 1.2)
     gs=GridSpec(1,len(items),figure=fig,wspace=wspace,width_ratios=[w for _,w,_ in items])
     return {key:(fig.add_subplot(gs[k],projection=proj) if proj else fig.add_subplot(gs[k]))
             for k,(key,_,proj) in enumerate(items)}
 
+def num_or(txt,dflt):
+    """float(txt), or dflt where txt is not a number."""
+    try: return float(txt)
+    except (TypeError,ValueError): return dflt
+def map_range(*Z,rel=1e-6):
+    """Colour limits for a map of the arrays Z, or (None, None) for the usual ones (min ... max).
+    A field that is the same everywhere to within rel - the current of a one-dimensional diode - gets
+    a band of +-5 % around its value: else the colours would stretch the last digits of the
+    arithmetic over the whole scale and show stripes that mean nothing."""
+    v=[np.asarray(z,float)[np.isfinite(np.asarray(z,float))] for z in Z]
+    v=[a for a in v if a.size]
+    if not v: return None,None
+    lo,hi=min(float(a.min()) for a in v),max(float(a.max()) for a in v); m=max(abs(lo),abs(hi))
+    if hi-lo>rel*m or m==0.: return None,None
+    return 0.5*(lo+hi)-0.05*m,0.5*(lo+hi)+0.05*m
 def sax(ax,xl="",yl="",t="",log=False):
     ax.set_xlabel(xl,fontsize=8); ax.set_ylabel(yl,fontsize=8)
     ax.set_title(t,fontsize=9,fontweight="bold",pad=4); ax.grid(True,lw=0.35,ls="--")
@@ -646,8 +681,9 @@ def mfig(p,fs=(11,5.5)):
     """Figure + canvas + matplotlib toolbar.  The toolbar is packed FIRST at
     the bottom so a short window squeezes the plot, never the toolbar; the
     small initial size lets the layout, not the figure, decide the size."""
-    fig=Figure(figsize=(5,3.5),facecolor=C["bg"])
+    fig=Figure(figsize=(5,3.5),dpi=100,facecolor=C["bg"])          # (a matplotlibrc's own figure.dpi would double the text)
     cv=FigureCanvasTkAgg(fig,p)
+    cv.get_tk_widget().configure(bg=C["bg"],highlightthickness=0)      # (white until the first drawing otherwise)
     tf=tk.Frame(p,bg=C["deep"]); tf.pack(side=tk.BOTTOM,fill=tk.X)
     try:
         tb=NavigationToolbar2Tk(cv,tf,pack_toolbar=False); tb.pack(side=tk.LEFT,fill=tk.X)
@@ -658,6 +694,20 @@ def mfig(p,fs=(11,5.5)):
     _TOOLBARS.append(tb)
     return fig,cv
 _TOOLBARS=[]                   # every matplotlib toolbar (a theme switch redraws their icons)
+def toolbar_theme(tb):
+    """The icons of a matplotlib toolbar in the new theme.  Tk greys a disabled picture button with
+    a pattern in the background colour the button was made with, and keeps it: after a change of the
+    theme Back and Forward showed the old colour.  They are made again."""
+    for b in tb._buttons.values(): tb._set_image_for_button(b)
+    for name in ("Back","Forward"):
+        old=tb._buttons.get(name)
+        if old is None or not getattr(old,"_image_file",None): continue
+        new=tb._Button(text=name,image_file=old._image_file,toggle=False,command=getattr(tb,name.lower()))
+        new.configure(state=old.cget("state")); new.pack(side=tk.LEFT,before=old); old.destroy(); tb._buttons[name]=new
+        tip=next((t[1] for t in tb.toolitems if t[0]==name),None)
+        if tip:
+            from matplotlib.backends import _backend_tk as B
+            if hasattr(B,"add_tooltip"): B.add_tooltip(new,tip)
 
 # ══════════════════════════════════════════════════════════════
 #  DATA CLASSES
@@ -786,7 +836,7 @@ def check_device_json(d):
         for pt in (w.get("pts") or []):
             if not (isinstance(pt,(list,tuple)) and len(pt)==2): raise ValueError("transient pts: [t, value] pairs")
             num(pt[0],"transient pts t",0.,1e6); num(pt[1],"transient pts value",-1e6,1e6)
-    if d.get("run","sweep") not in ("sweep","transient"): raise ValueError(f"run = {d.get('run')!r}: sweep or transient")
+    if d.get("run","sweep") not in ("sweep","transient","ac"): raise ValueError(f"run = {d.get('run')!r}: sweep, transient or ac")
     ms=(d.get("mesh") or {}).get("type","rect")
     if ms not in ("rect","tri"): raise ValueError(f"unknown mesh type {ms!r} (rect or tri)")
     return warn
@@ -913,6 +963,10 @@ def layers_load(lst):
     if not lst: return []
     import semistrain as ST
     return ST.layers_from(lst)
+SIZE_NM=(0.1,1e8)          # the sizes a domain can have: an atom's to 10 cm
+def size_ok(*L): return all(SIZE_NM[0]<=v<=SIZE_NM[1] for v in L)          # (False for nan and inf too)
+TRI_MAX_PLANE=40000        # cross-section points of the triangular mesh: its triangulation runs in the window's own
+                           # thread, and one of 100,000 points (a typing slip in Ny) stops it for minutes
 STRAIN_3D=dict(sti_w=200.,sti_d=300.,sti_stress=0.)     # 0.3.3: the trench isolation of a finite-width solve
 def strain_settings(st):
     """The 'strain' setting of a device: {'on': bool, 'typed': None | [sxx, syy, szz] GPa}
@@ -11229,7 +11283,9 @@ def run_netlist(cons,net,t_end,m=1.,job=None,on_step=None,rtol=1e-3,dt_max=None,
         if not api_trbegin(): raise RuntimeError("the transient cannot start: the DC solution at t = 0 did not converge")
     h=1e-12; old=None; calm=0; tt=0.; nh=1; hcap=1e3; nfail={}; nok=0
     for k in range(0 if okset else 400):
-        if job is not None and job.stop: break
+        if job is not None:
+            if job.stop: break
+            job.msg=f"the state before t = 0, step {k+1}"
         # (the initial conditions ramp in over the first steps: a current forced into the device at once
         # does not converge)
         lam=min(1.,(nok+1)/8.) if uic else 1.
@@ -12274,6 +12330,14 @@ def diode_ideality(V,J,T=300.,floor=None,decades=2.):
         if 0.5<n<10. and (best is None or n<best[0]): best=(n,float(np.exp(b)),float(V[i]),float(V[k]))
     if best is None: return None
     return dict(n=best[0],J0=best[1],V0=best[2],V1=best[3])
+
+def without_light(V,J,conv=None):
+    """The diode's own current in an illuminated sweep: J less its value at 0 V, the photocurrent
+    (superposition).  Returns (J, |J at 0 V|), or None where the sweep does not pass 0 V."""
+    V=np.asarray(V,float); J=np.asarray(J,float); ok=np.isfinite(V)&np.isfinite(J)
+    if conv is not None: ok&=np.asarray(conv,bool)
+    if ok.sum()<2 or V[ok].min()>1e-9 or V[ok].max()<-1e-9: return None
+    o=np.argsort(V[ok]); J0=float(np.interp(0.,V[ok][o],J[ok][o])); return J-J0,abs(J0)
 
 def subthreshold_swing(Vg,I,floor=None,decades=1.):
     """Subthreshold swing (mV/dec): the steepest straight line of log10|I|
@@ -13656,6 +13720,7 @@ def ac_matrix(groups,freqs,job=None,chunk=4):
     masks=[0]*nt
     for t,(_,idx) in enumerate(groups):
         for c in idx: masks[t]|=1<<int(c)
+    if job is not None: job.k=0; job.msg=f"AC 0/{len(f)} frequencies"
     Y=np.full((len(f),nt,nt),np.nan+0j); its=np.full(len(f),-1.); ok=True
     for a in range(0,len(f),chunk):
         if job is not None and getattr(job,"stop",False): ok=False; break
@@ -13769,9 +13834,10 @@ def fmt_si(v,unit=""):
     pre={-6:"a",-5:"f",-4:"p",-3:"n",-2:"µ",-1:"m",0:"",1:"k",2:"M",3:"G",4:"T"}[e]
     return f"{v/10**(3*e):.3g} {pre}{unit}".strip()
 
-def safe_name(s):
-    """A file-name-safe version of a device name."""
-    return re.sub(r"[^A-Za-z0-9._-]+","_",str(s or "device")).strip("_") or "device"
+def file_stem(s):
+    """A device name as the proposed name of a file: its letters stay, what a
+    file name may not hold ("high-k/metal gate": the "/") becomes "_"."""
+    return re.sub(r'[\s\\/:*?"<>|]+',"_",str(s or "")).strip("_.") or "device"
 
 def ac_summary(R):
     """One line of an AC run's numbers."""
@@ -14793,17 +14859,19 @@ def rug_source_text(q):
 def rug_text(mt):
     """One line of a ruggedness run's numbers (rug_metrics)."""
     k=mt.get("kind"); fE=lambda v: f"{v*1e3:.3g} mJ" if abs(v)>=1e-4 else f"{v*1e6:.3g} µJ"
-    T=f", T_max {mt['Tpk']:.0f} K" if "Tpk" in mt else ""; bad="" if mt.get("ok") else f" - FAILED: {mt.get('why')}"
+    T=f", T_max {mt['Tpk']:.0f} K" if "Tpk" in mt else ""; bad="" if mt.get("ok") else f" - {'NO VERDICT' if mt.get('crit')=='unfinished' else 'FAILED'}: {mt.get('why')}"
     if k=="uis":
         if "EAS" not in mt: return f"UIS at {mt.get('I',0):.4g} A{bad}"
         return (f"UIS {'survived' if mt['ok'] else 'at'} {mt['IAS']:.4g} A: {fE(mt['EAS'])} in {fmt_time(mt['tAV'])} at "
                 f"{mt['VAV']:.4g} V{T}{bad}")
     if k=="sc":
+        if "esc" not in mt: return f"short circuit at {mt.get('V',0):.4g} V{T}{bad}"          # (stopped before it began)
         return (f"short circuit {'survived' if mt['ok'] else 'of'} {fmt_time(mt['tp'])} at {mt['V']:.4g} V: {mt['esc']:.3g} J/cm², "
                 f"{mt['Jpk']:.4g} A/cm² peak{T}{bad}")
     if k=="tlp":
         if "Vt" not in mt: return f"TLP at {mt.get('I',0):.4g} A{T}{bad}"
         return (f"TLP {mt['Jt']*1e3:.3g} mA/µm at {mt['Vt']:.4g} V"+(f" (after a peak of {mt['Vpk']:.4g} V)" if mt.get("snap") else "")+f"{T}{bad}")
+    if "Ipk" not in mt: return f"HBM at {mt.get('V',0):.4g} V{T}{bad}"
     return (f"HBM {'survived' if mt['ok'] else 'at'} {mt['V']:.4g} V: {mt['Ipk']:.3g} A peak ({mt['Jpk']*1e3:.3g} mA/µm), "
             f"{mt['Vpk']:.4g} V, {fE(mt['E'])}{T}{bad}")
 
@@ -15486,7 +15554,7 @@ def device_signature(t,solver,models,T,graded):
 # ══════════════════════════════════════════════════════════════
 #  GUI TOOLKIT: fonts, two-way scrolling pages, tooltips, help text
 # ══════════════════════════════════════════════════════════════
-import queue, json, copy, textwrap
+import queue, json, copy, textwrap, weakref
 import tkinter.font as tkfont
 from matplotlib.ticker import FuncFormatter
 
@@ -15600,8 +15668,14 @@ class Tip:
                 try: self.tw.tk.call("::tk::unsupported::MacWindowStyle","style",self.tw._w,"help","noActivates")
                 except tk.TclError: pass
             self.tw.wm_geometry(f"+{x}+{y}")
-            tk.Label(self.tw,text=self.text,bg=C["tipbg"],fg=C["tipfg"],relief="solid",bd=1,
-                     justify="left",padx=7,pady=4,wraplength=420,font=self.font).pack()
+            lb=tk.Label(self.tw,text=self.text,bg=C["tipbg"],fg=C["tipfg"],relief="solid",bd=1,
+                        justify="left",padx=7,pady=4,font=self.font)
+            wr=420                        # wide enough for the text's own lines (up to ~95 characters): a narrower
+            try:                          # wrap broke each of them once more, one word on a line of its own
+                f=tkfont.Font(font=lb.cget("font")); wr=max(f.measure(x) for x in self.text.split("\n"))+4
+                wr=max(200,min(wr,f.measure("n")*95,int(0.6*self.w.winfo_screenwidth())))
+            except Exception: pass
+            lb.configure(wraplength=wr); lb.pack()
         except Exception: self.tw=None
     def _hide(self,_=None):
         self._cancel()
@@ -17157,7 +17231,16 @@ class App(tk.Tk):
             # (macOS draws these natively in light colours: light icons would vanish)
             opts+=[("*Button.background",C["panel"]),("*Button.foreground",C["btnfg"]),
                    ("*Button.activeBackground",C["border"]),("*Checkbutton.background",C["panel"]),
-                   ("*Checkbutton.foreground",C["btnfg"]),("*Checkbutton.selectColor",C["border"])]
+                   ("*Checkbutton.foreground",C["btnfg"]),("*Checkbutton.selectColor",C["border"]),
+                   # (Tk's own small dialogs, such as Rename: they stayed light around dark labels)
+                   ("*Toplevel.background",C["deep"]),("*Frame.background",C["deep"]),("*Button.highlightBackground",C["deep"]),
+                   ("*Checkbutton.highlightBackground",C["deep"]),
+                   # (under the mouse: Tk's own black text on these dark grounds could not be read)
+                   ("*Checkbutton.activeBackground",C["panel"]),("*Checkbutton.activeForeground",C["text"]),
+                   ("*Radiobutton.activeBackground",C["panel"]),("*Radiobutton.activeForeground",C["text"]),
+                   ("*Button.activeForeground",C["btnfg"]),
+                   ("*Entry.background",C["field"]),("*Entry.foreground",C["text"]),("*Entry.insertBackground",C["text"]),
+                   ("*Entry.selectBackground",C["accent"]),("*Entry.selectForeground","#ffffff")]
         for k,v in opts: self.option_add(k,v,"widgetDefault")
     _COLOUR_OPTS=("background","foreground","activebackground","activeforeground","highlightbackground",
                   "highlightcolor","insertbackground","selectbackground","selectforeground","selectcolor",
@@ -17223,8 +17306,7 @@ class App(tk.Tk):
             except Exception: pass
         self._recolour(self,mp)
         for tb in list(_TOOLBARS):
-            try:
-                for b in tb._buttons.values(): tb._set_image_for_button(b)
+            try: toolbar_theme(tb)
             except Exception: pass
         self._refigure()
         self._settings_put(theme=name)
@@ -17248,9 +17330,20 @@ class App(tk.Tk):
             if self.ivd is not None or self.pins: self._plot_iv()
             else: self._placeholder(self.fiv,self.cviv,"No sweep yet - set it up in the Sweep page and press ↔ Sweep (F6)")
         except Exception: pass
-        for fn in ("_sce_draw","_cmp_draw"):
+        for fn in ("_plot_tr","_plot_ac","_sce_draw","_cmp_draw"):
             try: getattr(self,fn)()
             except Exception: pass
+        for fig in self._open_win_figs():
+            try: fig.set_facecolor(C["bg"]); fig._again()
+            except Exception: pass
+    def _open_win_figs(self):
+        """The figures of the open Analysis windows; fig._again() draws one again."""
+        L=[]
+        for w in list(self._win_figs):
+            fig=w()
+            if fig is None or not fig.canvas.get_tk_widget().winfo_exists(): self._win_figs.remove(w)
+            else: L.append(fig)
+        return L
     def _plot_colours_win(self):
         """Options → Plot colours: colour maps, the curve palette, band edges,
         the short-channel grid's curves and the materials; changes show at once."""
@@ -17593,8 +17686,13 @@ class App(tk.Tk):
         self.after_idle(self._fit_trees); self.after(120,self._fit_drawer)
         for fig in getattr(self,"_figs",[]):
             self._scale_fig(fig,sc)
+        for fig in self._open_win_figs():
+            self._scale_fig(fig,sc)
+            try: fig._again()
+            except Exception: fig.canvas.draw_idle()
         if redraw: self._redraw_all()
 
+    _win_figs=[]                 # figures of the open Analysis windows (weak references)
     @staticmethod
     def _scale_fig(fig,sc):
         """Plot text follows the UI text size: change the figure dpi while
@@ -17608,6 +17706,11 @@ class App(tk.Tk):
             if W>2 and H>2: fig.set_size_inches(W/dpi,H/dpi,forward=False)
         except Exception: pass
 
+    def _win_fig(self,pf,again=None):
+        """The figure of an Analysis window: its text follows View → Text size as the main window's plots do,
+        and again() draws it anew after a change of the theme, the plot colours or the text size."""
+        fig,cv=mfig(pf); self._scale_fig(fig,self.txt_scale.get()); self._win_figs.append(weakref.ref(fig))
+        fig._again=again or fig.canvas.draw_idle; return fig,cv
     def _text_step(self,d):
         L=self.TEXT_SCALES; cur=self.txt_scale.get()
         i=min(range(len(L)),key=lambda k:abs(L[k]-cur))
@@ -17688,11 +17791,29 @@ class App(tk.Tk):
             self._trees=getattr(self,"_trees",[])+[(fr,tv,hs)]
             self.after_idle(self._fit_trees)
         return fr,tv
+    def _fit_cols(self,tv,**least):
+        """The named columns of a table as wide as their longest text (at least the given widths)."""
+        try:
+            f=tkfont.Font(font=ttk.Style(self).lookup("Treeview","font") or "TkDefaultFont")
+            for c,w in least.items(): tv.column(c,width=max([w]+[f.measure(str(tv.set(i,c)))+24 for i in tv.get_children()]))
+        except tk.TclError: pass
+    def _fit_table(self,tv,most=280):
+        """Every column of an editor table as wide as its heading and texts need:
+        fixed widths hid the last columns (a contact's V) in a narrow drawer
+        and cut the texts at a larger text size."""
+        try:
+            f=tkfont.Font(font=ttk.Style(self).lookup("Treeview","font") or "TkDefaultFont")
+            h=tkfont.Font(font=ttk.Style(self).lookup("Treeview.Heading","font") or "TkDefaultFont")
+            for c in tv["columns"]:
+                w=max([h.measure(str(tv.heading(c,"text")))]+[f.measure(str(tv.set(i,c))) for i in tv.get_children()])
+                tv.column(c,width=min(most,max(30,w+14)))
+        except tk.TclError: pass
     def _fit_trees(self):
         for fr,tv,hs in getattr(self,"_trees",[]):
             try:
                 fr.update_idletasks()
                 fr.configure(width=240,height=tv.winfo_reqheight()+hs.winfo_reqheight()+2)
+                self._fit_table(tv)
             except Exception: pass
     def _mfig(self,p,fs=(11,5.5)):
         fig,cv=mfig(p,fs)
@@ -17900,6 +18021,8 @@ class App(tk.Tk):
             B("<Command-period>",lambda e:self._stop())
         else:
             B("<Control-q>",K("quit",self._quit))
+        if not aqua and os.name!="nt":      # X11: Tk's Ctrl+A goes to the start of the line there; select all, as everywhere else
+            self.event_delete("<<LineStart>>","<Control-Key-a>"); self.event_add("<<SelectAll>>","<Control-Key-a>")
         for seq in ("<MouseWheel>","<Shift-MouseWheel>","<Button-4>","<Button-5>",
                     "<Shift-Button-4>","<Shift-Button-5>"):
             self.bind_all(seq,self._wheel,add="+")
@@ -17991,6 +18114,7 @@ class App(tk.Tk):
             if getattr(self,"_cbwrap",None)!=cw:                   # the section's margins)
                 self._cbwrap=cw; st=ttk.Style(self)
                 for k in ("TCheckbutton","TRadiobutton"): st.configure(k,wraplength=cw)
+                st.configure("Sub.TCheckbutton",wraplength=cw-20)      # (an option of the one above it: set in)
         except Exception: pass
         for fl in getattr(self,"_flows",[]): fl()
         def walk(w):
@@ -18005,8 +18129,8 @@ class App(tk.Tk):
                     if not t: continue
                     f=tkfont.nametofont(str(w.cget("font")))
                     need=max(f.measure(x) for x in t.split("\n"))+4
-                    avail=right-w.winfo_rootx()
-                    wl=0 if need<=avail else max(60,avail)
+                    avail=right-w.winfo_rootx()-8                   # (less the label's own border and margin: a form one
+                    wl=0 if need<=avail else max(60,avail)          # pixel too wide had all its fields cut to the least)
                     if int(float(str(w.cget("wraplength")) or 0))!=wl: w.configure(wraplength=wl,justify="left")
                 except Exception: pass
         try:
@@ -18026,7 +18150,7 @@ class App(tk.Tk):
                         lo=20 if isinstance(w,tk.Text) else 4
                         nw=max(min(lo,w._w0),w._w0-r)
                         if int(w.cget("width"))!=nw: w.configure(width=nw)
-                r=max(w._w0-int(w.cget("width")) for w in ents); top=max(w._w0 for w in ents)-4
+                r=getattr(fm,"_cut",0); top=max(w._w0 for w in ents)-4
                 if fits():
                     while r>0:                                     # room again: give characters back
                         cut(r-1)
@@ -18036,6 +18160,16 @@ class App(tk.Tk):
                     while r<top:
                         r+=1; cut(r)
                         if fits(): break
+                fm._cut=r
+                if r:                                              # a long field in a row of its own (Heat sinks) need not
+                    most=max(fm.winfo_reqwidth(),right-fm.winfo_rootx())       # lose as much as those that share one
+                    for w in ents:
+                        n=int(w.cget("width"))
+                        if n>=w._w0 or w._w0<12: continue
+                        for k in range(w._w0,n-1,-2):
+                            w.configure(width=max(k,n)); self.update_idletasks()
+                            if fm.winfo_reqwidth()<=most: break
+                        else: w.configure(width=n)
             notes()
         except Exception: pass
         try:                                                       # (0.3.2) the page's width follows what
@@ -18100,8 +18234,8 @@ class App(tk.Tk):
         fr=self._sec(p,"Template")
         self.t_name=tk.Label(fr,text="—",bg=C["panel"],fg=C["accent"],font=self.F["head"],anchor="w",justify="left")
         self.t_name.pack(fill=tk.X,padx=6,pady=(2,0)); self._hints=getattr(self,"_hints",[])+[self.t_name]   # wraps
-        self.t_cat=tk.Label(fr,text="",bg=C["panel"],fg=C["sub"],font=self.F["small"],anchor="w")
-        self.t_cat.pack(fill=tk.X,padx=6)
+        self.t_cat=tk.Label(fr,text="",bg=C["panel"],fg=C["sub"],font=self.F["small"],anchor="w",justify="left")
+        self.t_cat.pack(fill=tk.X,padx=6); self._hints.append(self.t_cat)
         tf=tk.Frame(fr,bg=C["panel"]); tf.pack(fill=tk.BOTH,expand=True,padx=4,pady=4)
         self.t_doc=tk.Text(tf,height=9,width=30,wrap="word",bg=C["field"],fg=C["text"],relief="flat",
                            font=self.F["small"],padx=6,pady=4,highlightthickness=0)
@@ -18151,7 +18285,7 @@ class App(tk.Tk):
         self._btn(fm,"Clear refinement",self._amr_clear,bg=C["border"]).grid(row=2,column=2,columnspan=2,padx=2,sticky="w")
         self.amr_lbl=tk.Label(fr,text="no refinement",bg=C["panel"],fg=C["green"],font=self.F["small"],
                               anchor="w",justify="left")
-        self.amr_lbl.pack(fill=tk.X,padx=8,pady=(0,2))
+        self.amr_lbl.pack(fill=tk.X,padx=8,pady=(0,2)); self._hints.append(self.amr_lbl)                    # wraps
         self._hint(fr,"After the solve, every node is checked along each axis: where the potential, or the "
                       "quasi-Fermi potential of a carrier that matters there, bends away from the straight line "
                       "through its neighbours by more than the threshold (in kT/q = 26 mV), the mesh does not "
@@ -18298,6 +18432,7 @@ class App(tk.Tk):
         for k,l in enumerate(self.layers):
             self.ltree.insert("","end",values=(k,l.label,l.mat,f"{l.stress:+g}" if l.stress else "0",
                 f"{l.x0:g}–{l.x1:g}",f"{l.z0:g}–{min(l.z1,1e9):g}",f"{l.h0:g}–{l.h1:g}"))
+        self._fit_table(self.ltree)
         if redraw: self._geometry_changed()
     def _lay_from_form(self):
         import semistrain as ST
@@ -18314,7 +18449,11 @@ class App(tk.Tk):
         i=self._sel_idx(self.ltree)
         if i is None: messagebox.showinfo("Layer","Select a layer in the table first."); return
         l=self._lay_from_form()
-        if l: self.layers[i]=l; self._rfl()
+        if l:
+            self._keep_exact(self.layers[i],l,[(v,a,lambda x:f"{x:g}") for v,a in (
+                (self.ly_x0,"x0"),(self.ly_x1,"x1"),(self.ly_z0,"z0"),(self.ly_z1,"z1"),(self.ly_h0,"h0"),(self.ly_h1,"h1"),
+                (self.ly_st,"stress"))])
+            self.layers[i]=l; self._rfl()
     def _dellay(self):
         i=self._sel_idx(self.ltree)
         if i is not None: del self.layers[i]; self._rfl()
@@ -18374,7 +18513,7 @@ class App(tk.Tk):
         self._L(fm,"φm (eV)",1,2); self.cb_pm_e=self._E(fm,self.cb_pm,1,3,7)
         self._L(fm,"Metal",2,0); self._CB(fm,self.cb_metal,[METAL_NONE]+list(METALS),2,1,w=17,columnspan=3)
         self.metal_lbl=tk.Label(fm,text="",bg=C["panel"],fg=C["green"],font=self.F["small"],justify="left",anchor="w")
-        self.metal_lbl.grid(row=3,column=0,columnspan=4,sticky="w",padx=4)
+        self.metal_lbl.grid(row=3,column=0,columnspan=4,sticky="w",padx=4); self._hints.append(self.metal_lbl)
         self._L(fm,"Net",4,0); self._E(fm,self.cb_net,4,1,9)
         self._L(fm,"(same net = wired together)",4,2,columnspan=2)
         self.con_axis_lbl=tk.Label(fm,text="",bg=C["panel"],fg=C["yellow"],font=self.F["uib"])
@@ -18540,19 +18679,19 @@ class App(tk.Tk):
         rf=tk.Frame(fm,bg=C["panel"]); rf.grid(row=0,column=0,columnspan=5,sticky="w")
         for v,lab in (("metal","metal of a contact: a work function per grain"),
                       ("semi","semiconductor region: gap states on the grain boundaries")):
-            ttk.Radiobutton(rf,text=lab,variable=self.gr_kind,value=v,command=self._gr_kind_changed).pack(side=tk.LEFT,padx=4)
+            ttk.Radiobutton(rf,text=lab,variable=self.gr_kind,value=v,command=self._gr_kind_changed).pack(anchor="w",padx=4)
         self._L(fm,"Film",1,0); self.gr_target_cb=self._CB(fm,self.gr_target,[],1,1,w=18,columnspan=2)
         self._L(fm,"Grain size (nm)",2,0); self._E(fm,self.gr_size,2,1,8)
-        self._L(fm,"Columns along",2,2); self._CB(fm,self.gr_col,["(equiaxed)","x","y","z"],2,3,w=9)
-        self._L(fm,"Seed",3,0); self._E(fm,self.gr_seed,3,1,8)
+        self._L(fm,"Columns along",3,0); self._CB(fm,self.gr_col,["(equiaxed)","x","y","z"],3,1,w=9)
+        self._L(fm,"Seed",2,2); self._E(fm,self.gr_seed,2,3,8)
         self._L(fm,"Work functions",4,0)
         cb=self._CB(fm,self.gr_wfset,list(SD.WF_SETS)+[self._GR_WF_OWN,self._GR_WF_SIG],4,1,w=9)
         cb.bind("<<ComboboxSelected>>",lambda e:self._gr_wf_changed())
-        self.gr_wf_e=self._E(fm,self.gr_wf,4,2,24,columnspan=3)
+        self.gr_wf_e=self._E(fm,self.gr_wf,4,2,16,columnspan=3)
         self._L(fm,"σ (meV)",5,0); self.gr_sig_e=self._E(fm,self.gr_sigma,5,1,8)
         self._L(fm,"Boundary D_it (cm⁻²eV⁻¹)",6,0); self.gr_dit_e=self._E(fm,self.gr_dit,6,1,9)
-        self._L(fm,"or N_t at midgap (cm⁻²)",6,2); self.gr_nt_e=self._E(fm,self.gr_nt,6,3,9)
-        self._L(fm,"Label",7,0); self._E(fm,self.gr_lbl,7,1,30,columnspan=4)
+        self._L(fm,"or N_t at midgap (cm⁻²)",7,0); self.gr_nt_e=self._E(fm,self.gr_nt,7,1,9)
+        self._L(fm,"Label",8,0); self._E(fm,self.gr_lbl,8,1,30,columnspan=4)
         bf=tk.Frame(fr,bg=C["panel"]); bf.pack(fill=tk.X,padx=4,pady=4)
         self._btn_grid(bf,[("+ Add",self._gr_add,"#0a8f5a"),("✎ Update",self._gr_edit,C["accent"]),
                            ("✕ Delete",self._gr_del,"#a3243b")],3)
@@ -18574,18 +18713,18 @@ class App(tk.Tk):
         self._L(fm,"Seed",0,0); self._E(fm,self.vr_seed,0,1,8)
         cf=tk.Frame(fm,bg=C["panel"]); cf.grid(row=1,column=0,columnspan=5,sticky="w")
         self._check(cf,"Random dopants",self.vr_rdf,self._var_changed)
-        self._L(fm,"regions (labels, blank = all)",2,0); self._E(fm,self.vr_rdf_regs,2,1,22,columnspan=2)
-        self._L(fm,"charge cloud (nm, 0 = auto)",2,3); self._E(fm,self.vr_rdf_sm,2,4,6)
-        cf=tk.Frame(fm,bg=C["panel"]); cf.grid(row=3,column=0,columnspan=5,sticky="w")
-        self._check(cf,"Rough gate edges (LER)",self.vr_ler,self._var_changed)
-        self._check(cf,"source/drain doping follows",self.vr_ler_fol,self._var_changed)
-        self._L(fm,"gate",4,0); self.vr_ler_cb=self._CB(fm,self.vr_ler_con,[],4,1,w=14)
-        self._L(fm,"along",4,2); self._CB(fm,self.vr_ler_ax,["(auto)","x","y","z"],4,3,w=7)
-        self._L(fm,"rms / correlation (nm)",5,0); self._E(fm,self.vr_ler_rms,5,1,6); self._E(fm,self.vr_ler_corr,5,2,6)
-        cf=tk.Frame(fm,bg=C["panel"]); cf.grid(row=6,column=0,columnspan=5,sticky="w")
+        self._L(fm,"regions (labels, blank = all)",2,0); self._E(fm,self.vr_rdf_regs,2,1,22,columnspan=4)
+        self._L(fm,"charge cloud (nm, 0 = auto)",3,0); self._E(fm,self.vr_rdf_sm,3,1,6)
+        cf=tk.Frame(fm,bg=C["panel"]); cf.grid(row=4,column=0,columnspan=5,sticky="w")
+        self._flow(cf,[self._check(cf,"Rough gate edges (LER)",self.vr_ler,self._var_changed),
+                       self._check(cf,"source/drain doping follows",self.vr_ler_fol,self._var_changed)])
+        self._L(fm,"gate",5,0); self.vr_ler_cb=self._CB(fm,self.vr_ler_con,[],5,1,w=14,columnspan=3)
+        self._L(fm,"along",6,0); self._CB(fm,self.vr_ler_ax,["(auto)","x","y","z"],6,1,w=7)
+        self._L(fm,"rms / correlation (nm)",7,0); self._E(fm,self.vr_ler_rms,7,1,6); self._E(fm,self.vr_ler_corr,7,2,6)
+        cf=tk.Frame(fm,bg=C["panel"]); cf.grid(row=8,column=0,columnspan=5,sticky="w")
         self._check(cf,"Rough gate oxide (thickness)",self.vr_tox,self._var_changed)
-        self._L(fm,"gate",7,0); self.vr_tox_cb=self._CB(fm,self.vr_tox_con,[],7,1,w=14)
-        self._L(fm,"rms / correlation (nm)",8,0); self._E(fm,self.vr_tox_rms,8,1,6); self._E(fm,self.vr_tox_corr,8,2,6)
+        self._L(fm,"gate",9,0); self.vr_tox_cb=self._CB(fm,self.vr_tox_con,[],9,1,w=14,columnspan=4)
+        self._L(fm,"rms / correlation (nm)",10,0); self._E(fm,self.vr_tox_rms,10,1,6); self._E(fm,self.vr_tox_corr,10,2,6)
         self.var_sum=tk.Label(fr,text="",bg=C["panel"],fg=C["green"],font=self.F["small"],justify="left",anchor="w",
                               wraplength=self._hint_wrap())
         self.var_sum.pack(fill=tk.X,padx=8,pady=(0,4)); self._hints.append(self.var_sum)
@@ -18679,6 +18818,7 @@ class App(tk.Tk):
             eff=g.describe().split(", ",1)[-1].rsplit(", seed",1)[0]
             tv.insert("","end",values=(k,g.label,g.target,f"{g.size:g} nm"+(f" ∥{g.columnar}" if g.columnar else "")
                                        +f", seed {g.seed}",eff))
+        self._fit_table(tv)
         self._gr_kind_changed()
         gates=[c.label for c in self.cons if c.bc==2 and c.face<=5]
         for cb in (self.vr_ler_cb,self.vr_tox_cb): cb.configure(values=["(first gate)"]+gates)
@@ -18765,7 +18905,7 @@ class App(tk.Tk):
             a.hist(x,bins=max(5,min(20,len(x)//2)),color=C["accent"],alpha=0.85,edgecolor=C["panel"])
             a.set_ylabel("seeds"); a.grid(True,alpha=0.25)
             a.set_title(f"{nm}: {lab} ({s['n']} seeds)",fontsize=10,color=C["text"])
-        fig.suptitle(title or MC_TITLE,fontsize=11,color=C["text"])
+        fig.suptitle(title or MC_TITLE,fontsize=11,color=C["text"],wrap=True)
 
     # ─── DEFECT CRUD ───────────────────────────────────────────
     def _def_cat_changed(self):
@@ -18957,6 +19097,7 @@ class App(tk.Tk):
         for k,d in enumerate(self.defects):
             cen="-" if d.shape=="everywhere" else f"{d.x:.4g}, {d.y:.4g}, {d.z:.4g}"
             tv.insert("","end",values=(k,d.label,d.kind,d.describe(),cen,d.strength_text(),d.host or "any"))
+        self._fit_table(tv)
         if idx is not None and idx<len(self.defects): self._select(tv,idx,load=False)
         groups=[]
         for d in self.defects:
@@ -19067,8 +19208,8 @@ class App(tk.Tk):
         self._L(fm,"4H-SiC c-axis",21,0); self._CB(fm,self.caxis,list(CAXES),21,1,w=5)
         self._L(fm,"along it: μn +20 %, μp −13 %",21,2)
         ttk.Checkbutton(fm,text="Self-heating of the bias point (Run)",variable=self.sh_on).grid(row=22,column=0,columnspan=3,sticky="w",padx=4,pady=(6,1))
-        self._L(fm,"Heat sinks",23,0); _e=self._E(fm,self.sh_sinks,23,1,14)
-        _l=self._L(fm,"contact = R_th K·cm²/W, e.g. Drain=0 (or layers)",23,2)
+        self._L(fm,"Heat sinks",23,0); _e=self._E(fm,self.sh_sinks,23,1,30,columnspan=2)
+        _l=self._L(fm,"contact = R_th K·cm²/W, e.g. Drain=0 (or layers)",24,0,columnspan=3)
         for _w in (_e,_l):
             if _w is not None:
                 Tip(_w,"A heat sink: contact = its thermal resistance per area to the ambient (K·cm²/W),\n"
@@ -19078,16 +19219,16 @@ class App(tk.Tk):
                        "the rest of the die's substrate, the die attach, the package's copper - they store\n"
                        "and carry heat but no current (a pulse then heats the die as a real one).\n"
                        "Layers: "+", ".join(TH_LAYER_MATS))
-        cb=ttk.Checkbutton(fm,text="temperature map in the models (each node at its own T)",variable=self.sh_local)
-        cb.grid(row=24,column=0,columnspan=3,sticky="w",padx=20,pady=(0,1))
+        cb=ttk.Checkbutton(fm,text="temperature map in the models (each node at its own T)",variable=self.sh_local,style="Sub.TCheckbutton")
+        cb.grid(row=25,column=0,columnspan=3,sticky="w",padx=20,pady=(0,1))
         Tip(cb,"0.3.4: Run puts the heat map into the models node by node (mobility, n_i, band gap,\n"
                "avalanche follow the local temperature) and solves again until the map settles - a hot\n"
                "spot then conducts as hot as it is. Off: one device temperature (the mean rise).",self.F["small"])
         ttk.Checkbutton(fm,text="Impact ionisation non-local (energy relaxation along the current)",
-                        variable=self.m_iinl).grid(row=25,column=0,columnspan=3,sticky="w",padx=4,pady=(6,1))
-        self._L(fm,"λ electrons / holes (nm)",26,0); _f=tk.Frame(fm,bg=C["panel"]); _f.grid(row=26,column=1,sticky="w")
-        ttk.Entry(_f,textvariable=self.iinl_n,width=6).pack(side=tk.LEFT); ttk.Entry(_f,textvariable=self.iinl_p,width=6).pack(side=tk.LEFT,padx=(4,0))
-        self._L(fm,"32 / 21 nm = v_sat τ_w",26,2)
+                        variable=self.m_iinl).grid(row=26,column=0,columnspan=3,sticky="w",padx=4,pady=(6,1))
+        self._L(fm,"λ electrons / holes (nm)",27,0); _f=tk.Frame(fm,bg=C["panel"]); _f.grid(row=27,column=1,columnspan=2,sticky="w")
+        ttk.Entry(_f,textvariable=self.iinl_n,width=6).grid(row=0,column=0); ttk.Entry(_f,textvariable=self.iinl_p,width=6).grid(row=0,column=1,padx=(4,0))
+        self._L(_f,"32 / 21 = v_sat τ_w",0,2)
         for k,(txt,var) in enumerate([("Band-gap narrowing (Klaassen)",self.m_bgn),
                                       ("SRH lifetime τ(N)",self.m_tau),
                                       ("Velocity saturation",self.m_vsat),
@@ -19323,11 +19464,10 @@ class App(tk.Tk):
         self.ban_x.pack(side=tk.RIGHT,padx=(2,6),pady=3)
         self.ban_act=self._btn(self.banner,"",lambda:None,bg="#ffffff",fg=bg,font=self.F["uib"])
         self.ban_lbl.pack(side=tk.LEFT,fill=tk.X,expand=True)
-        def wrap(e=None):
-            w=self.banner.winfo_width()-(self.ban_x.winfo_reqwidth()+24)
-            if self.ban_act.winfo_ismapped(): w-=self.ban_act.winfo_reqwidth()+8
-            self.ban_lbl.configure(wraplength=max(200,w))
-        self.banner.bind("<Configure>",wrap,add="+"); self._ban_wrap=wrap
+        def wrap(e=None):                  # the room the buttons leave: the label's own width, whichever of them shows
+            w=self.ban_lbl.winfo_width()
+            if w>50: self.ban_lbl.configure(wraplength=max(200,w-20))
+        self.ban_lbl.bind("<Configure>",wrap,add="+"); self._ban_wrap=wrap
     def _banner_show(self,text,kind="fail",action=None):
         """The strip above the plot tabs: a failed or stopped run - what was
         reached, why, what to try (kind fail/warn) - or a note (info).
@@ -19419,7 +19559,39 @@ class App(tk.Tk):
         self._sweep()
 
     def _strip(self,parent):
-        f=tk.Frame(parent,bg=C["panel"]); f.pack(fill=tk.X,padx=4,pady=(3,1)); return f
+        """A row of controls above a plot."""
+        return self._wraps(tk.Frame(parent,bg=C["panel"]),padx=4,pady=(3,1))
+    def _wraps(self,f,**kw):
+        """Pack the frame f and let its row of controls wrap: in a window too narrow for them (a small
+        screen, a larger text) those that do not fit go to a second row, instead of being cut off at
+        the edge.  f.relay() after showing or hiding one of them."""
+        f.pack(fill=tk.X,**kw); rows=[]; last=[[]]
+        def need(w):
+            i=w.pack_info(); px=i.get("padx",0); n=w.winfo_reqwidth()+(sum(px) if isinstance(px,(tuple,list)) else 2*int(px))
+            return min(n,120 if w.winfo_class()=="TScale" else 40) if int(i.get("expand",0)) else n      # (these take what is left)
+        def lay(_=None):
+            try:
+                W=f.winfo_width()
+                if W<=50: return
+                ws=[w for w in f.pack_slaves() if w not in rows]; R=[w for w in ws if str(w.pack_info()["side"])=="right"]
+                L=[w for w in ws if w not in R]+[w for r in rows for w in r.pack_slaves()]
+                room=W-sum(map(need,R)); ri=[]; k=x=0
+                for w in L:
+                    n=need(w)
+                    if x and x+n>room: k+=1; x=0; room=W
+                    ri.append(k); x+=n
+                was,last[0]=last[0],list(zip(L,ri))
+                if last[0]==was or not (any(ri) or was is None or any(j for _,j in was)): return
+                info={w:{a:b for a,b in w.pack_info().items() if a!="in"} for w in R+L}
+                while len(rows)<k: rows.append(tk.Frame(f,bg=C["panel"]))
+                for w in rows+R+L: w.pack_forget()
+                for r in reversed(rows[:k]): r.pack(side=tk.BOTTOM,fill=tk.X,pady=(2,0))
+                for w in R: w.pack(in_=f,**info[w])
+                for w,j in zip(L,ri): w.pack(in_=rows[j-1] if j else f,**info[w]); w.lift()     # above the row frames, made after them
+            except tk.TclError: pass
+        def relay(): last[0]=None; lay()                   # (a control packed again lies under a row frame: all of them anew)
+        f.bind("<Configure>",lay,add="+"); f.relay=relay
+        return f
     def _radio_axes(self,parent,var,cmd,label="Cut axis",vals=("X","Y","Z")):
         tk.Label(parent,text=label,bg=C["panel"],fg=C["sub"],font=self.F["ui"]).pack(side=tk.LEFT,padx=(4,2))
         for v in vals:
@@ -19550,7 +19722,7 @@ class App(tk.Tk):
     def _slider_row(self,parent,var,cb,name):
         sf=self._strip(parent)
         tk.Label(sf,text=name,bg=C["panel"],fg=C["sub"],font=self.F["ui"]).pack(side=tk.LEFT,padx=4)
-        lbl=tk.Label(sf,text="—",bg=C["panel"],fg=C["yellow"],font=self.F["mono"],width=14,anchor="w")
+        lbl=tk.Label(sf,text="—",bg=C["panel"],fg=C["yellow"],font=self.F["mono"],width=18,anchor="w")
         lbl.pack(side=tk.LEFT,padx=2)
         sc=ttk.Scale(sf,from_=0,to=30,orient=tk.HORIZONTAL,variable=var,command=cb)
         sc.pack(side=tk.LEFT,fill=tk.X,expand=True,padx=4)
@@ -19860,7 +20032,7 @@ class App(tk.Tk):
         tk.Label(hb,text="Netlist (die values)",bg=C["panel"],fg=C["sub"],font=self.F["ui"]).pack(side=tk.LEFT)
         mb=tk.Menubutton(hb,text="Presets ▾",bg=C["border"],fg=C["text"],relief="flat",font=self.F["ui"],
                          activebackground=C["accent"],activeforeground=text_on(C["accent"]))
-        mn=tk.Menu(mb,tearoff=0)
+        mn=tk.Menu(mb,tearoff=0,bg=C["panel"],fg=C["text"],activebackground=C["accent"],activeforeground="white",font=self.F["ui"])
         for nm_,txt_ in NL_PRESETS: mn.add_command(label=nm_,command=lambda t_=txt_:self._tr_net_set(t_))
         mb.configure(menu=mn); mb.pack(side=tk.LEFT,padx=6)
         self._btn(hb,"Syntax (help)",lambda:self._help("Circuit netlist"),bg=C["border"]).pack(side=tk.LEFT,padx=2)
@@ -19944,10 +20116,11 @@ class App(tk.Tk):
                "(Heat sinks, e.g. Drain=0.2), and every node's material follows its own temperature\n"
                "(mobility, n_i, band gap, avalanche). The Transient tab shows the hottest node in time,\n"
                "the slider the lattice T map of any moment. Rectangular mesh.",self.F["small"])
-        self._L(fm,"max ΔT/step (K)",17,1); e=self._E(fm,self.tr_heat_dT,17,2,6)
+        hf=tk.Frame(fm,bg=C["panel"]); hf.grid(row=17,column=1,columnspan=3,sticky="w")   # (of its own width: the fields above keep theirs)
+        self._L(hf,"max ΔT/step (K)",0,0); e=self._E(hf,self.tr_heat_dT,0,1,6)
         Tip(e,"The largest change of a node's temperature in one time step (2 K is a good default;\n"
               "a step that heats more is repeated shorter)",self.F["small"])
-        self._CB(fm,self.tr_heat_start,[b for _,b in TH_STARTS],17,3,w=16)
+        self._CB(hf,self.tr_heat_start,[b for _,b in TH_STARTS],0,2,w=16)
         self.tr_info=tk.Label(box,text="",bg=C["panel"],fg=C["sub"],font=self.F["small"],anchor="w",justify="left",
                               wraplength=self._hint_wrap())
         self.tr_info.pack(fill=tk.X,padx=8); self._hints=getattr(self,"_hints",[])+[self.tr_info]   # wraps with the drawer
@@ -20290,9 +20463,10 @@ class App(tk.Tk):
         self._plot_ac(); self.nb.select(self.ta)
     def _init_ac_tab(self):
         cf=self._strip(self.ta)
-        self.ac_lbl=tk.Label(cf,text="Sweep page → Small-signal AC, then ∿ Run AC (F6)",bg=C["panel"],fg=C["yellow"],
-                             font=self.F["mono"],anchor="w")
+        self.ac_lbl=tk.Label(cf,text="Sweep page → Small-signal AC, then Run AC (F6)",bg=C["panel"],fg=C["yellow"],
+                             font=self.F["mono"],anchor="w",justify="left",width=20)           # (it takes what the buttons leave)
         self.ac_lbl.pack(side=tk.LEFT,padx=4,fill=tk.X,expand=True)
+        self.ac_lbl.bind("<Configure>",lambda e:self.ac_lbl.configure(wraplength=max(200,e.width-8)))
         b=self._btn(cf,"Save CSV…",self._ac_csv,bg=C["border"]); b.pack(side=tk.LEFT,padx=4)
         Tip(b,"Write the admittance matrix Y(f) of every port (real and imaginary parts, A/V per\n"
               "simulated cell and per die) and the two-port numbers to a CSV file.",self.F["small"])
@@ -20303,7 +20477,7 @@ class App(tk.Tk):
         d=self.acd
         if not d: messagebox.showinfo("AC","Run a small-signal AC analysis first (Sweep page → Small-signal AC)."); return
         p=filedialog.asksaveasfilename(defaultextension=".csv",filetypes=[("CSV","*.csv")],
-                                       initialfile=f"{safe_name(d['tname'])}_ac.csv")
+                                       initialfile=f"{file_stem(d['tname'])}_ac.csv")
         if not p: return
         try:
             with open(p,"w",encoding="utf-8",newline="") as fh: fh.write(ac_csv_text(d["R"],self._cells()))
@@ -20315,7 +20489,8 @@ class App(tk.Tk):
     def _plot_ac(self):
         fig,cv=self.fac,self.cvac; d=self.acd
         if not d:
-            self._placeholder(fig,cv,"No AC run yet - Sweep page → Small-signal AC, then ∿ Run AC (F6)"); return
+            self.ac_lbl.configure(text="Sweep page → Small-signal AC, then Run AC (F6)")
+            self._placeholder(fig,cv,"No AC run yet - Sweep page → Small-signal AC, then Run AC (F6)"); return
         vis=self._vis("ta")
         if not vis: self._no_panels(fig,cv); return
         R=d["R"]; m=R["m"]; f=R["f"]; fig.clear()
@@ -20381,9 +20556,9 @@ class App(tk.Tk):
         cb=tk.Checkbutton(cf,text="only the stabilized cycles",variable=self.tr_onlyss,command=self._plot_tr,
                           bg=C["panel"],fg=C["text"],selectcolor=C["field"],activebackground=C["panel"],
                           activeforeground=C["text"],font=self.F["ui"])
-        cb.pack(side=tk.LEFT,padx=4)
-        Tip(cb,"With stabilized cycles: plot only the recorded cycles (else the whole run, the\n"
-               "start-up included, with the stabilized part shaded)",self.F["small"])
+        cb.pack(side=tk.LEFT,padx=4); self._tr_ss_cb=cb; cb.configure(state="disabled",disabledforeground=C["sub"])
+        Tip(cb,"With stabilized cycles (Sweep page): plot only the recorded cycles (else the whole\n"
+               "run, the start-up included, with the stabilized part shaded)",self.F["small"])
         self._panels_menu(cf,"tt",self._plot_tr)
         self.ftr,self.cvtr=self._mfig(self.tt,fs=(13,6))
     def _tr_slider_range(self):
@@ -20467,6 +20642,8 @@ class App(tk.Tk):
     def _plot_tr(self,live=False):
         fig,cv=self.ftr,self.cvtr
         d=self.trd
+        ss=not live and d and (d["R"].get("metrics") or {}).get("t_ss") is not None      # (a run without them has nothing to hide)
+        self._tr_ss_cb.configure(state="normal" if ss else "disabled")
         if live:
             lv=self._trlive; m=self._tr_cells()
             if not lv["t"]: return
@@ -20475,7 +20652,7 @@ class App(tk.Tk):
             I=Iall[:,tgt].sum(axis=1)*m; V=Vall[:,tgt[0]]; R=None; mt={}
             ck=self._tr_key(self.tr_circ,TR_CIRCUITS)
         else:
-            if not d: self._placeholder(fig,cv,"No transient yet - Sweep page → Transient, then ⏱ (F6)"); return
+            if not d: self._placeholder(fig,cv,"No transient yet - Sweep page → Transient, then Run transient (F6)"); return
             R=d["R"]; m=float(R.get("m",1.)); tgt=list(R.get("tgt") or [0])
             t=np.asarray(R["t"]); I=np.asarray(R["I"])[:,tgt].sum(axis=1)*m; V=np.asarray(R["V"])[:,tgt[0]]
             Vs=np.asarray(R["Vs"]); mt=R.get("metrics") or {}
@@ -20503,7 +20680,7 @@ class App(tk.Tk):
             if span>=f_*0.999 or u=="ps": tu,tf=u,f_; break
         tt=t/tf
         cols=2 if n>1 else 1; rows=(n+1)//2
-        gs=GridSpec(rows,cols,figure=fig,hspace=0.42,wspace=0.28,left=0.07,right=0.97,top=0.9,bottom=0.1)
+        gs=GridSpec(rows,cols,figure=fig,hspace=row_space(fig,rows),wspace=0.28,left=0.07,right=0.97,top=0.9,bottom=0.1)
         cur=None
         if d and not live and R.get("snaps"):
             k=max(0,min(d.get("k",0),len(R["snaps"])-1)); cur=R["snaps"][k][0]/tf
@@ -20643,8 +20820,8 @@ class App(tk.Tk):
             sm=tr_summary(mt,short=True,cycles=True)
             fits=len(title)+3+len(sm)<=fig.get_figwidth()*72./6.2      # (~6 pt a character at 10 pt)
             title+=("   " if fits else "\n")+sm
-            if not fits: gs.update(top=0.85)
-        fig.suptitle(title,fontsize=10,color=C["text"])
+            if not fits: regrid(fig,gs,top=0.85)
+        fig.suptitle(title,fontsize=10,color=C["text"],wrap=True)
         cv.draw_idle()
     def _tr_gif(self):
         d=self.trd
@@ -20653,7 +20830,7 @@ class App(tk.Tk):
         try: from PIL import Image
         except Exception: messagebox.showerror("Export GIF","Needs Pillow (pip install pillow)."); return
         p=filedialog.asksaveasfilename(defaultextension=".gif",filetypes=[("Animated GIF","*.gif")],
-                                       initialfile=f"{(d.get('tname') or 'device').replace(' ','_').replace(':','')}_transient.gif")
+                                       initialfile=f"{file_stem(d.get('tname'))}_transient.gif")
         if not p: return
         keep=d.get("k",0); frames=[]; pal=None
         try:
@@ -20714,6 +20891,14 @@ class App(tk.Tk):
         return t
     def _settext(self,t,s):
         t.configure(state="normal"); t.delete("1.0","end"); t.insert("end",s); t.configure(state="disabled")
+    def report_callback_exception(self,exc,val,tb):
+        """An error in the window's own code: into the run log and the status
+        line too - started from a menu or an icon, there is no terminal."""
+        try: traceback.print_exception(exc,val,tb)
+        except Exception: pass
+        self._log("Error in the program (please report it on GitHub):\n"+"".join(traceback.format_exception(exc,val,tb)).rstrip())
+        try: self.sv.set(f"Error in the program: {exc.__name__}: {val} - the run log (Results tab) has the details"[:300])
+        except Exception: pass
     def _log(self,msg):
         try:
             self.res_log.configure(state="normal")
@@ -20803,7 +20988,7 @@ class App(tk.Tk):
         self._refresh_groups(tgt=tgt,flt=t.get("ivfloat") or "(none)",out=t.get("ivout") or "auto")
         self._tr_apply(dict(t.get("tran") or {},tgt=(t.get("tran") or {}).get("tgt") or tgt))
         self.run_mode.set(t.get("run","sweep")); self._run_mode_changed()
-        self.trd=None; self._plot_tr()
+        self.trd=None; self._plot_tr(); self.acd=None; self._plot_ac()
         self._rfr(redraw=False); self._rfi(redraw=False); self._rfc(redraw=False); self._rfd(redraw=False); self._def_centre(); self._def_sc_whole()
         pk=t.get("prof")                  # Current tab: show the current under this contact
         if pk and group_of(self.cons,pk):
@@ -20820,17 +21005,21 @@ class App(tk.Tk):
         else: self.sec_plane.set("XY"); self._sec_range(None)
         self._show_sheets(); self._clear_solution_plots(); self._fill_results(None)
         for l in (self.bd_lbl1,self.bd_lbl2,self.cur_lbl1,self.cur_lbl2,self.fi_lbl1,self.fi_lbl2): l.configure(text="—")
-        self._fresh_cuts=True
-        cut=t.get("cut")                  # line-cut direction: along the device's junction sequence
-        if cut not in ("X","Y","Z"):
-            jx,jy,_=detect_junctions(self.regs,t["Lx"],t["Ly"],t["Lz"])
-            nx_=len(set(jx)|set(self.dense_x)); ny_=len(set(jy)|set(self.dense_y))
-            cut="Y" if ny_>nx_ else "X"
-        for v in (self.bd_axis,self.cur_axis,self.fi_axis): v.set(cut)
+        self._first_cuts(t.get("cut"))
         self._mesh_update()
         self.sv.set(f"{name}: {t.get('desc','')}")
         self._log(f"Loaded template '{name}'")
         self._new_device_note()
+
+    def _first_cuts(self,cut=None):
+        """The line cuts of a device just put into the editor run along its junction sequence (cut: given
+        by the template), not along the axis - or the path - of the device before."""
+        self._fresh_cuts=True
+        if cut not in ("X","Y","Z"):
+            jx,jy,_=detect_junctions(self.regs,float(self.Lx.get()),float(self.Ly.get()),float(self.Lz.get()))
+            nx_=len(set(jx)|set(self.dense_x)); ny_=len(set(jy)|set(self.dense_y))
+            cut="Y" if ny_>nx_ else "X"
+        for v in (self.bd_axis,self.cur_axis,self.fi_axis): v.set(cut)
 
     def _show_sheets(self):
         if not self.sheets: self.sheet_lbl.config(text="none"); return
@@ -20860,7 +21049,9 @@ class App(tk.Tk):
             ci=self._gmap.get(self.ac_in.get()) or getattr(self,"_ac_keys",(None,None))[0]
             co=self._gmap.get(self.ac_out.get(),self.ac_out.get()) or getattr(self,"_ac_keys",(None,None))[1]
             self.cb_acin.configure(values=disp); self.cb_acout.configure(values=[AC_ONEPORT]+disp)
-            if ci not in rev: ci=next((k for k,idx in groups if any(self.cons[c].bc==2 for c in idx)),groups[0][0] if groups else None)
+            if ci not in rev:                                   # the control terminal: a gate, a bipolar's base (not its emitter)
+                ci=next((k for k,idx in groups if any(self.cons[c].bc==2 for c in idx)),None) \
+                   or next((k for k,_ in groups if k.lower().startswith(("base","gate"))),groups[0][0] if groups else None)
             self.ac_in.set(rev.get(ci,disp[0] if disp else ""))
             if co not in rev and co!=AC_ONEPORT:
                 co=next((k for k,_ in groups if k!=ci and k.lower().startswith(("drain","collector","anode"))),None) or AC_ONEPORT
@@ -20916,6 +21107,7 @@ class App(tk.Tk):
         """Node coordinates (nm) of the present device, cached."""
         try: t=self._device_dict(deep=False)
         except Exception: return None
+        if not size_ok(t["Lx"],t["Ly"],t["Lz"]): return None
         key=repr((t["Lx"],t["Ly"],t["Lz"],t["Nx"],t["Ny"],t["Nz"],self.use_graded.get(),
                   [(r.mat,r.x0,r.y0,r.z0,r.x1,r.y1,r.z1,r.dtype,r.doping,_shape_key(r)) for r in t["regs"]],
                   [(c.face,c.i0p,c.i1p,c.j0p,c.j1p,c.k0p,c.k1p,c.bc) for c in t["cons"]],
@@ -20929,19 +21121,23 @@ class App(tk.Tk):
             m=(np.asarray(xs)*1e9,np.asarray(ys)*1e9,np.asarray(zs)*1e9)
         except Exception: m=None
         self._mesh_cache=(key,m); return m
+    _prism_why=""
     def _prism(self):
         """Triangular-prism mesh of the present device (cached); None on the
         rectangular mesh or if it cannot be built."""
         if self.mesh_type.get()!="tri": return None
         try: t=self._device_dict(deep=False)
         except Exception: return None
+        if not size_ok(t["Lx"],t["Ly"],t["Lz"]): return None
         key=device_signature(t,(),0,0.,True)
         if self._prism_cache[0]==key: return self._prism_cache[1]
         try:
-            xs,ys,zs=make_grid(t,True)
-            pm=SM.PrismMesh(t,(xs,ys,zs),prism_axis(t,t.get("prism")),INSULATORS)
-        except Exception:
-            traceback.print_exc(); pm=None
+            xs,ys,zs=make_grid(t,True); ax=prism_axis(t,t.get("prism"))
+            n2=len(xs)*len(ys)*len(zs)//max(1,(len(xs),len(ys),len(zs))["xyz".index(ax) if isinstance(ax,str) else int(ax)])
+            if n2>TRI_MAX_PLANE: self._prism_why=f"{n2:,} points in the cross-section, at most {TRI_MAX_PLANE:,}: reduce Nx / Ny / Nz"; pm=None
+            else: self._prism_why="see the terminal"; pm=SM.PrismMesh(t,(xs,ys,zs),ax,INSULATORS)
+        except Exception as e:
+            traceback.print_exc(); pm=None; self._prism_why=f"{type(e).__name__}: {e}"[:160]
         self._prism_cache=(key,pm); return pm
     def _node_count(self):
         """Nodes of the mesh the next run will use."""
@@ -20964,7 +21160,8 @@ class App(tk.Tk):
                       "mesh cells - films along them change thickness from step to step. The triangular mesh follows them.")
     def _mesh_update(self,redraw=True):
         m=self._mesh()
-        if m is None: self.mesh_lbl.config(text="mesh: invalid domain / node counts"); return
+        if m is None: self.mesh_lbl.config(text="mesh: invalid domain / node counts",fg=C["red"]); return
+        self.mesh_lbl.config(fg=C["green"])
         nx,ny,nz=len(m[0]),len(m[1]),len(m[2]); N=nx*ny*nz; mb=N*BYTES_PER_NODE/1024**2
         mem=f"{mb/1024:.2f} GB" if mb>=1024 else f"{mb:.0f} MB"
         h=lambda a:np.min(np.diff(a)) if len(a)>1 else 0.
@@ -20976,7 +21173,7 @@ class App(tk.Tk):
                                       f"{st['ntri']:,} triangles, min angle {st['min_angle']:.1f}° "
                                       f"(rectangular: {N:,} nodes)")
         elif self.mesh_type.get()=="tri":
-            self.mesh_lbl.config(text="triangular mesh could not be built - see the terminal")
+            self.mesh_lbl.config(text=f"triangular mesh could not be built - {self._prism_why}")
         else:
             self.mesh_lbl.config(text=f"{nx} × {ny} × {nz} = {N:,} nodes   ~{mem}\n"
                                       f"min spacing  x {h(m[0]):.2g}  y {h(m[1]):.2g}  z {h(m[2]):.2g} nm")
@@ -20995,6 +21192,7 @@ class App(tk.Tk):
             self.rtree.insert("","end",values=(k,r.label+(" ◯" if r.shape is not None else ""),
                 f"SiGe{100*r.xge:.0f}" if getattr(r,"xge",0.)>0. else r.mat,"-" if ins else r.dtype.upper(),
                 "-" if ins else f"{r.doping:.2e}",f"{r.x0:g}",f"{r.x1:g}",f"{r.y0:g}",f"{r.y1:g}",f"{r.z0:g}",f"{r.z1:g}"))
+        self._fit_table(self.rtree)
         if idx is not None and idx<len(self.regs):
             self._select(self.rtree,idx,load=False)
         self._lay_prune()
@@ -21025,6 +21223,7 @@ class App(tk.Tk):
                 c.net or "",Con.FNAME[c.face],Con.BCNAME[c.bc],getattr(c,"metal","") or "-",
                 f"{c.V:g}",pm,tx,
                 f"{c.nox:.1e}" if gate and c.nox else "-",self._con_range(c)))
+        self._fit_table(self.ctree)
         if idx is not None and idx<len(self.cons):
             self._select(self.ctree,idx,load=False)
         self._refresh_groups(); self._lay_prune(); self._prof_choices()
@@ -21043,8 +21242,11 @@ class App(tk.Tk):
         try:
             d=float(self.rb_dp.get())
             vals=[float(v.get()) for v in (self.rb_x0,self.rb_y0,self.rb_z0,self.rb_x1,self.rb_y1,self.rb_z1)]
+            if not np.isfinite([d]+vals).all(): raise ValueError      # (float() also reads "nan" and "inf")
         except Exception:
             messagebox.showerror("Region","Doping and coordinates must be numbers."); return None
+        if not 0.<=d<=1e23:
+            messagebox.showerror("Region","The doping is a concentration, 0 to 1e23 cm⁻³; its sign is the type (n or p)."); return None
         x0,y0,z0,x1,y1,z1=vals
         if not (x1>x0 and y1>y0 and z1>z0):
             messagebox.showerror("Region","Each upper coordinate must exceed the lower one."); return None
@@ -21058,6 +21260,16 @@ class App(tk.Tk):
             messagebox.showerror("Region","A Ge fraction makes SiGe out of a Si region: set the material to Si."); return None
         lbl=self.rb_lbl.get().strip() or (f"SiGe {100*xg:.0f}% {dtype} {d:.0e}" if xg>0. else f"{self.rb_mat.get()} {dtype} {d:.0e}")
         return Reg(self.rb_mat.get(),x0,y0,z0,x1,y1,z1,dtype,d,lbl,xge=xg)
+    @staticmethod
+    def _keep_exact(old,new,fields):
+        """An edit form shows rounded numbers.  A field that still reads what the old object put there has
+        not been touched: the new object keeps the exact value, not the rounded one (a contact edge moved by
+        a rounding lands on the other side of a mesh line).  fields: (variable, attribute, how it is shown)."""
+        for var,attr,show in fields:
+            x=getattr(old,attr)
+            try: same=str(var.get())==str(show(x))
+            except Exception: same=False
+            if same: setattr(new,attr,x)
     def _sel_idx(self,tv):
         sel=tv.selection(); return tv.index(sel[0]) if sel else None
     def _addreg(self):
@@ -21068,7 +21280,10 @@ class App(tk.Tk):
         if i is None: messagebox.showinfo("Region","Select a region in the table first."); return
         r=self._reg_from_form()
         if r:
-            r.shape=self.regs[i].shape            # an outline is kept (template-defined)
+            o=self.regs[i]
+            r.shape=o.shape                       # an outline is kept (template-defined)
+            if r.mat==o.mat and self.rb_dt.get()==("i" if o.doping<=1e11 else o.dtype) and self.rb_dp.get()==f"{o.doping:.3g}":
+                r.dtype,r.doping=o.dtype,o.doping
             self.regs[i]=r; self._rfr()
     def _dupreg(self):
         i=self._sel_idx(self.rtree)
@@ -21122,6 +21337,7 @@ class App(tk.Tk):
             self.itree.insert("","end",values=(k,im.label,im.dtype.upper(),im.kind,f"{im.peak:.2e}",im.face,
                                                f"{im.Lv:.3g}",f"{im.Rp:.3g}" if im.kind=="gauss" else "-",f"{im.lat:g}",win,
                                                ", ".join(pr) or "-"))
+        self._fit_table(self.itree)
         if idx is not None and idx<len(self.implants): self._select(self.itree,idx,load=False)
         if redraw: self._geometry_changed()
     def _imp_from_form(self):
@@ -21169,7 +21385,12 @@ class App(tk.Tk):
         i=self._sel_idx(self.itree)
         if i is None: messagebox.showinfo("Doping profile","Select a profile in the table first."); return
         im=self._imp_from_form()
-        if im: self.implants[i]=im; self._rfi()
+        if im:
+            g=lambda x:f"{x:g}"
+            self._keep_exact(self.implants[i],im,[(self.ib_peak,"peak",lambda x:f"{x:.4g}")]+[(v,a,g) for v,a in (
+                (self.ib_Lv,"Lv"),(self.ib_Rp,"Rp"),(self.ib_lat,"lat"),(self.ib_a0,"a0"),(self.ib_a1,"a1"),(self.ib_b0,"b0"),
+                (self.ib_b1,"b1"),(self.ib_E,"energy"),(self.ib_dose,"dose"),(self.ib_sigl,"sig_l"))])
+            self.implants[i]=im; self._rfi()
     def _dupimp(self):
         i=self._sel_idx(self.itree)
         if i is None: return
@@ -21221,9 +21442,14 @@ class App(tk.Tk):
             face=FM[self.cb_face.get()]; bc=BM[self.cb_bc.get()]
             vals=[float(v.get()) for v in (self.cb_V,self.cb_pm,self.cb_i0,self.cb_i1,self.cb_j0,self.cb_j1,
                                           self.cb_k0,self.cb_k1,self.cb_tox,self.cb_nox)]
+            if not np.isfinite(vals).all(): raise ValueError
         except Exception:
             messagebox.showerror("Contact","All contact fields must be numbers."); return None
         V,pm,i0,i1,j0,j1,k0,k1,tox,nox=vals
+        if min(i0,j0,k0)<-1e-6 or max(i1,j1,k1)>100.+1e-6:
+            messagebox.showerror("Contact","The ranges are in % of the face: 0 to 100."); return None
+        if bc==2 and face!=6 and not (tox>0. or self.cb_stack.get().strip()):
+            messagebox.showerror("Contact","A gate on a face needs an oxide: 'Gate tox' above 0 nm, or a gate stack."); return None
         if not (i1>i0 and j1>j0 and (face!=6 or k1>k0)):
             messagebox.showerror("Contact","Each 'to' percentage must exceed its 'from'."); return None
         try: stack=Con.parse_stack(self.cb_stack.get())
@@ -21256,7 +21482,14 @@ class App(tk.Tk):
         if i is None: messagebox.showinfo("Contact","Select a contact in the table first."); return
         c=self._con_from_form()
         if c:
-            if c.face==6: c.shape=self.cons[i].shape
+            o=self.cons[i]; pct=lambda x:round(x*100.,4)
+            if c.face==6: c.shape=o.shape
+            if c.face==o.face:
+                self._keep_exact(o,c,((self.cb_i0,"i0p",pct),(self.cb_i1,"i1p",pct),(self.cb_j0,"j0p",pct),
+                                      (self.cb_j1,"j1p",pct),(self.cb_k0,"k0p",pct),(self.cb_k1,"k1p",pct)))
+            if c.stack==o.stack: self._keep_exact(o,c,((self.cb_tox,"tox",lambda x:round(o.eot(),4)),))
+            if c.metal and c.metal==o.metal: c.pm=o.pm    # (the metal sets the barrier; the form shows it)
+            if c.pm==o.pm and c.bc==o.bc: c.ptype=o.ptype
             self.cons[i]=c; self._sync_net(c); self._rfc()
     def _dupcon(self):
         i=self._sel_idx(self.ctree)
@@ -21313,10 +21546,14 @@ class App(tk.Tk):
             raise ValueError("Domain, mesh and solver fields must be numbers (background lifetime: "
                              "a time in s, 'none', or empty for the material defaults).")
         self._tau0(strict=True)
+        if not np.isfinite([t["Lx"],t["Ly"],t["Lz"],T]+[float(v) for v in solver[:7]]).all():
+            raise ValueError("Domain, mesh and solver fields must be finite numbers.")
+        if min(solver[:3])<1 or not min(solver[3:5])>0.: raise ValueError("The solver's iteration limits must be at least 1 and its tolerances positive.")
         if not t["regs"]: raise ValueError("Add at least one region.")
         if not t["cons"]: raise ValueError("Add at least one contact.")
         if min(t["Nx"],t["Ny"],t["Nz"])<2: raise ValueError("Each base node count must be at least 2.")
-        if not min(t["Lx"],t["Ly"],t["Lz"])>0: raise ValueError("The domain sizes Lx, Ly, Lz must be positive.")
+        if not size_ok(t["Lx"],t["Ly"],t["Lz"]):
+            raise ValueError(f"The domain sizes Lx, Ly, Lz must be from {SIZE_NM[0]:g} to {SIZE_NM[1]:g} nm.")
         if not 20.<=T<=2000.: raise ValueError(f"Temperature {T:g} K is outside 20 … 2000 K.")
         bad=[r.label for r in t["regs"] if not (r.x1>r.x0 and r.y1>r.y0 and r.z1>r.z0)]
         if bad: raise ValueError("Region(s) with an end coordinate not above the start: "+", ".join(bad))
@@ -21329,6 +21566,7 @@ class App(tk.Tk):
             self._metal_logged=info
             for x in info: self._log("Contact "+x)
         N=self._node_count()
+        if not N and self.mesh_type.get()=="tri": raise ValueError(f"The triangular mesh could not be built - {self._prism_why}.")
         if N:
             if N*BYTES_PER_NODE>0.8*_ram_bytes():
                 raise ValueError(f"The mesh has {N:,} nodes (~{N*BYTES_PER_NODE/1024**3:.1f} GB) - more than "
@@ -21370,7 +21608,14 @@ class App(tk.Tk):
         """A device just put into the editor - a template (also the one restored at start-up), a variant
         or a device file - starts from equilibrium, also when the solver holds it already; a blue strip
         says so until the next run starts."""
-        self._c_sig=None; self._c_ok=False
+        self._c_sig=None; self._c_ok=False; self.cv2.set("")
+        # the Analysis windows' results (and the ruggedness tests' typed levels, sinks and size) belong to the device before
+        self._hot_last=None; self._mem_last=None; self._rug_res=None; self._rug_mem={}
+        if getattr(self,"_rug_top",None) is not None and self._rug_top.winfo_exists():
+            q=getattr(self,"_tr_test",None)
+            if q: self._rug_kind.set(dict(self._rug_kinds).get(q["kind"],self._rug_kind.get()))
+            self._rug_form(q); self._rug_fill_rows(); self._rug_draw()
+        if getattr(self,"_hot_top",None) is not None and self._hot_top.winfo_exists(): self._hot_draw(None)
         self._banner_show("New device: the next run starts from equilibrium. Later runs go on from the last solution, "
                           "and one that fails is solved again from equilibrium by itself (Run → Forget solution starts "
                           "from equilibrium at any time).","info")
@@ -21458,7 +21703,9 @@ class App(tk.Tk):
         if v["drain"].get() not in keys: v["drain"].set(drain)
         if gates and drain:
             pm=gv(drain)<0
-            if abs(float(v["VD"].get() or 0))>0 and (float(v["VD"].get())<0)!=pm:
+            for k,d in (("VG",1.2),("VD",1.8),("mVD",0.05),("mV1",1.2)):       # (left unreadable when the window was closed)
+                if not np.isfinite(num_or(v[k].get(),np.nan)): v[k].set(f"{d:g}")
+            if abs(float(v["VD"].get()))>0 and (float(v["VD"].get())<0)!=pm:
                 for k in ("VG","VD","mVD","mV1"): v[k].set(f"{-float(v[k].get()):g}")
         F=self.F["ui"]
         fm=tk.Frame(top,bg=C["panel"]); fm.pack(fill=tk.X,padx=8,pady=(8,2))
@@ -21494,7 +21741,7 @@ class App(tk.Tk):
                  ).pack(anchor="w",padx=10)
         bf=tk.Frame(top,bg=C["panel"]); bf.pack(fill=tk.X,padx=8,pady=4)
         pf=tk.Frame(top,bg=C["bg"]); pf.pack(fill=tk.BOTH,expand=True,padx=6,pady=(0,6))
-        self._hot_fig,self._hot_cv=mfig(pf)
+        self._hot_fig,self._hot_cv=self._win_fig(pf,lambda:self._hot_draw(getattr(self,"_hot_last",None)))
         self._btn(bf,"Gate current at this bias",self._hot_now).pack(side=tk.LEFT,padx=3)
         self._btn(bf,"Run ageing",self._hot_age).pack(side=tk.LEFT,padx=3)
         self._btn(bf,"Fit K, n to measured",self._hot_fit).pack(side=tk.LEFT,padx=3)
@@ -21502,7 +21749,7 @@ class App(tk.Tk):
         tk.Checkbutton(bf,text="keep n",variable=v["keepn"],bg=C["panel"],fg=C["text"],selectcolor=C["field"],
                        activebackground=C["panel"],font=F).pack(side=tk.LEFT,padx=3)
         self._btn(bf,"Close",top.destroy,bg=C["border"]).pack(side=tk.RIGHT,padx=3)
-        self._hot_draw(getattr(self,"_hot_last",None))
+        self._fit_window(top); self._hot_draw(getattr(self,"_hot_last",None))
     def _light_win(self):
         """Analysis → Light (0.3.2): how the light of the Solver page hits the
         device - the beam on the lit face (shaded under contacts, the reflected
@@ -21526,8 +21773,8 @@ class App(tk.Tk):
                  "pulse), then Refresh.",bg=C["panel"],fg=C["sub"],font=self.F["small"],justify="left",
                  wraplength=1100).pack(anchor="w",padx=10)
         pf=tk.Frame(top,bg=C["bg"]); pf.pack(fill=tk.BOTH,expand=True,padx=6,pady=(0,6))
-        self._lv_fig,self._lv_cv=mfig(pf)
-        self._light_draw()
+        self._lv_fig,self._lv_cv=self._win_fig(pf,self._light_draw)
+        self._fit_window(top); self._light_draw()
     def _light_draw(self):
         if getattr(self,"_lv_top",None) is None or not self._lv_top.winfo_exists(): return
         fig=self._lv_fig; fig.clear()
@@ -21706,7 +21953,7 @@ class App(tk.Tk):
                 Ve=tk.StringVar(value=g(E,"V",-18)),te=tk.StringVar(value=g(E,"t",1e-2)),
                 V0=tk.StringVar(value=g(I,"V0",14)),dV=tk.StringVar(value=g(I,"dV",0.5)),
                 ti=tk.StringVar(value=g(I,"tp",1e-5)),ni=tk.StringVar(value=g(I,"n",10)),
-                TC=tk.StringVar(value=f"{Rt.get('T',358.)-273.15:g}"),ty=tk.StringVar(value=f"{Rt.get('t',3.2e8)/3.156e7:.3g}"),
+                TC=tk.StringVar(value=f"{Rt.get('T',358.)-273.15:.0f}"),ty=tk.StringVar(value=f"{Rt.get('t',3.2e8)/3.156e7:.3g}"),
                 ne=tk.StringVar(value=f"{(self.tmeta.get('stored') or {}).get(mem.get('store',''),0.):g}"))
             lab("Program V_G (V)",0,0); ent(v["Vp"],0,1); lab("for (s)",0,2); ent(v["tp"],0,3)
             lab("Erase V_G (V)",0,4); ent(v["Ve"],0,5); lab("for (s)",0,6); ent(v["te"],0,7)
@@ -21723,7 +21970,9 @@ class App(tk.Tk):
         tk.Label(top,text=note,bg=C["panel"],fg=C["sub"],font=self.F["small"],justify="left",wraplength=1000).pack(anchor="w",padx=10)
         bf=tk.Frame(top,bg=C["panel"]); bf.pack(fill=tk.X,padx=8,pady=4)
         pf=tk.Frame(top,bg=C["bg"]); pf.pack(fill=tk.BOTH,expand=True,padx=6,pady=(0,6))
-        self._mem_fig,self._mem_cv=mfig(pf)
+        def again():
+            R=getattr(self,"_mem_last",None) or {}; self._mem_draw(R if R.get("mk")==kind else None)
+        self._mem_fig,self._mem_cv=self._win_fig(pf,again)
         if kind=="sram":
             self._btn(bf,"Butterfly and margins",self._mem_sram).pack(side=tk.LEFT,padx=3)
         else:
@@ -21732,7 +21981,8 @@ class App(tk.Tk):
             self._btn(bf,"Retention of the programmed cell",self._mem_ret).pack(side=tk.LEFT,padx=3)
             self._btn(bf,"Set the stored charge",self._mem_store).pack(side=tk.LEFT,padx=3)
         self._btn(bf,"Close",top.destroy,bg=C["border"]).pack(side=tk.RIGHT,padx=3)
-        self._mem_draw(getattr(self,"_mem_last",None) if (getattr(self,"_mem_last",None) or {}).get("mk")==kind else None)
+        self._fit_window(top)
+        again()
     def _mem_num(self,k):
         try: return float(self._mem_vars[k].get())
         except Exception: raise ValueError(f"'{self._mem_vars[k].get()}' is not a number")
@@ -21857,6 +22107,8 @@ class App(tk.Tk):
         else:
             ax=fig.add_subplot(111); sax(ax,"time (s)","V_th (V)",f"Retention at {R['T']-273.15:g} °C")
             ax.semilogx([r["t"] for r in R["rows"]],[r["Vth"] for r in R["rows"]],"o-",color=C["accent"],ms=3)
+            lo,hi=ax.get_ylim()                       # (a cell that keeps its charge: not nanovolts over the whole axis)
+            if hi-lo<0.05: ax.set_ylim(0.5*(lo+hi)-0.05,0.5*(lo+hi)+0.05)
         fig.tight_layout(); self._mem_cv.draw_idle()
     def _ron_here(self):
         s=self._solved_here("On-resistance by region")
@@ -21936,18 +22188,22 @@ class App(tk.Tk):
         self._btn(bf,"Copy CSV",cp,bg=C["border"]).pack(side=tk.LEFT,padx=3)
         self._btn(bf,"Close",top.destroy,bg=C["border"]).pack(side=tk.RIGHT,padx=3)
         pf=tk.Frame(top,bg=C["bg"]); pf.pack(fill=tk.BOTH,expand=True,padx=6,pady=6)
-        fig,cv=mfig(pf); ax=fig.add_subplot(111); self._tr_ax(ax)
-        ax.loglog(z["t"],np.maximum(z["Zth"]/m,1e-30),color=TCOLS[3],lw=1.8,label="Z_th, hottest node")
-        ax.loglog(z["t"],np.maximum(z["Zw"]/m,1e-30),color=TCOLS[1],lw=1.1,ls="--",label="heat-weighted mean rise / P")
-        f=z.get("foster") or {}
-        if f.get("R"):
-            tf=np.asarray(z["t"]); Zf=(1.-np.exp(-tf[:,None]/np.asarray(f["tau"])[None,:]))@np.asarray(f["R"])
-            ax.loglog(tf,np.maximum(Zf/m,1e-30),color=C["sub"],lw=0.9,ls=":",label=f"Foster fit ({len(f['R'])} RC)")
-        ax.axhline(z["Rth"]/m,color=TCOLS[0],lw=0.7,ls=":",label="steady R_th")
-        ax.set_xlabel("pulse length t (s)"); ax.set_ylabel("Z_th (K/W"+(", die)" if m!=1. else ", cell)"))
-        ax.legend(loc="lower right",fontsize=8,framealpha=0.5)
-        ax.set_title("Transient thermal impedance (single pulse)",fontsize=10,color=C["text"])
-        fig.tight_layout(); cv.draw_idle(); self._zth_fig=fig
+        def draw():
+            fig.clear(); ax=fig.add_subplot(111); self._tr_ax(ax)
+            ax.loglog(z["t"],np.maximum(z["Zth"]/m,1e-30),color=TCOLS[3],lw=1.8,label="Z_th, hottest node")
+            ax.loglog(z["t"],np.maximum(z["Zw"]/m,1e-30),color=TCOLS[1],lw=1.1,ls="--",label="heat-weighted mean rise / P")
+            f=z.get("foster") or {}
+            if f.get("R"):
+                tf=np.asarray(z["t"]); Zf=(1.-np.exp(-tf[:,None]/np.asarray(f["tau"])[None,:]))@np.asarray(f["R"])
+                ax.loglog(tf,np.maximum(Zf/m,1e-30),color=C["sub"],lw=0.9,ls=":",label=f"Foster fit ({len(f['R'])} RC)")
+            ax.axhline(z["Rth"]/m,color=TCOLS[0],lw=0.7,ls=":",label="steady R_th")
+            ax.set_xlabel("pulse length t (s)"); ax.set_ylabel("Z_th (K/W"+(", die)" if m!=1. else ", cell)"))
+            ax.legend(loc="lower right",fontsize=8,framealpha=0.5)
+            ax.set_title("Transient thermal impedance (single pulse)",fontsize=10,color=C["text"])
+            fig.tight_layout(); cv.draw_idle()
+        fig,cv=self._win_fig(pf,draw)
+        self._fit_window(top)
+        draw(); self._zth_fig=fig
     # ─── BREAKDOWN AND RUGGEDNESS (0.4; Analysis menu) ───
     _RUG_BV=("bv","Breakdown voltage (avalanche gain)")
     _RUG_NOTE={
@@ -21998,11 +22254,13 @@ class App(tk.Tk):
         self._rug_tv=ttk.Treeview(lf,columns=("s","v","d"),show="headings",height=5,selectmode="browse")
         for c,t_,w in (("s","Stress",150),("v","Verdict",90),("d","What happened",780)):
             self._rug_tv.heading(c,text=t_); self._rug_tv.column(c,width=w,minwidth=60,anchor="w",stretch=(c=="d"))
-        vs=ttk.Scrollbar(lf,orient="vertical",command=self._rug_tv.yview); self._rug_tv.configure(yscrollcommand=vs.set)
+        vs=ttk.Scrollbar(lf,orient="vertical",command=self._rug_tv.yview)
+        hs=ttk.Scrollbar(lf,orient="horizontal",command=self._rug_tv.xview); hs.pack(side=tk.BOTTOM,fill=tk.X)
+        self._rug_tv.configure(yscrollcommand=vs.set,xscrollcommand=hs.set)
         self._rug_tv.pack(side=tk.LEFT,fill=tk.BOTH,expand=True); vs.pack(side=tk.RIGHT,fill=tk.Y)
         self._rug_tv.bind("<<TreeviewSelect>>",lambda e:self._rug_draw())
-        self._rug_fig,self._rug_cv=mfig(pf)
-        self._rug_form(q0); self._rug_fill_rows(); self._rug_draw()
+        self._rug_fig,self._rug_cv=self._win_fig(pf,self._rug_draw)
+        self._rug_form(q0); self._fit_window(top); self._rug_fill_rows(); self._rug_draw()
     def _rug_k(self):
         return {b:a for a,b in self._rug_kinds}.get(self._rug_kind.get(),"bv")
     def _rug_form(self,q=None):
@@ -22168,17 +22426,20 @@ class App(tk.Tk):
             res["out"]=r["out"]; txt=rug_out_text(r["out"]); self._log(txt.replace("\n"," · ")); self.sv.set(txt.splitlines()[0])
         if r["stopped"]: self._status_state("warn")
         self._rug_fill_rows(select=-1); self._rug_draw()
+    def _rug_wide(self):
+        """The table's last column as wide as its longest sentence (the bar below scrolls to its end)."""
+        tv=self._rug_tv; tv.column("d",minwidth=20); self._fit_cols(tv,d=780); tv.column("d",minwidth=tv.column("d","width"))
     def _rug_fill_rows(self,select=None):
         if getattr(self,"_rug_top",None) is None or not self._rug_top.winfo_exists(): return
         tv=self._rug_tv; tv.delete(*tv.get_children()); res=getattr(self,"_rug_res",None) or {}; k=res.get("kind")
         if k=="bv":
             if res.get("bv"): tv.insert("","end",iid="bv",values=(res["q"]["hi"],"found" if res["bv"].get("ok") else "not found",bv_text(res["bv"]).replace("\n"," · ")))
-            return
+            self._rug_wide(); return
         for n,(x,mt,_) in enumerate(res.get("rows") or []):
             s_={"uis":f"{x:.4g} A","sc":fmt_time(x),"tlp":f"{x:.4g} A","hbm":f"{x:.4g} V"}[k]
             tv.insert("","end",iid=str(n),values=(s_,"held" if mt["ok"] else "no verdict" if mt.get("crit")=="unfinished" else "failed",rug_text(mt)))
         if res.get("out"): tv.insert("","end",iid="out",values=("limit" if k!="tlp" else "curve","",rug_out_text(res["out"]).replace("\n"," · ")))
-        ch=tv.get_children()
+        self._rug_wide(); ch=tv.get_children()
         if select is not None and ch:
             i=ch[-1] if select<0 or select>=len(ch) else ch[select]; tv.selection_set(i); tv.see(i)
     def _rug_draw(self):
@@ -22259,10 +22520,26 @@ class App(tk.Tk):
         self._report("Check the device's physics (before a run)",R.text()+
                      "\n\nEstimates from closed-form theory with the solver's own material parameters (semiagent.py; "
                      "Help → Agent toolkit) - a guide for setting up a run, not a replacement for it.")
+    def _fit_window(self,top):
+        """A window opened at a fixed size grows to the width its controls ask for (rows of fields in a
+        larger font, a longer terminal name), as far as the screen goes: nothing is cut at its right edge.
+        One whose lower edge would be below the screen moves up."""
+        try:
+            top.update_idletasks(); w,h=(int(v) for v in top.geometry().split("+")[0].split("x"))
+            sw,sh=self.winfo_screenwidth(),self.winfo_screenheight(); W=min(max(w,top.winfo_reqwidth()+8),sw-20)
+            x,y=top.winfo_x(),top.winfo_y(); X=max(0,sw-W-10) if x+W>sw else x; Y=max(0,sh-h-70) if y+h+50>sh else y
+            if (W,X,Y)!=(w,x,y): top.geometry(f"{W}x{h}+{X}+{Y}")
+        except (tk.TclError,ValueError): pass
     def _report(self,title,text):
         top=self._text_window(title,w=980,h=560)
         fr,t=self._styled_text(top); fr.pack(fill=tk.BOTH,expand=True,padx=6,pady=6)
         t.configure(wrap="none"); t.insert("1.0",text,("pre",)); t.configure(state="disabled")
+        try:                         # as wide as its longest line; a line longer than the screen wraps
+            f=tkfont.Font(font=t.tag_cget("pre","font") or t.cget("font")); top.update_idletasks()
+            need=max(f.measure(x) for x in text.split("\n"))+70; W=min(max(980,need),self.winfo_screenwidth()-80)
+            top.geometry(f"{W}x{max(top.winfo_height(),200)}")
+            if need>W: t.configure(wrap="word"); t.tag_configure("pre",wrap="word")
+        except tk.TclError: pass
         bf=tk.Frame(top,bg=C["panel"]); bf.pack(fill=tk.X,padx=6,pady=(0,6))
         def cp():
             self.clipboard_clear(); self.clipboard_append(text); self.sv.set("Copied to the clipboard")
@@ -22295,7 +22572,10 @@ class App(tk.Tk):
         def W():
             try: res=work(job); self._q.put(("done",res))
             except MemoryError as e: self._q.put(("error",str(e)))
-            except Exception: self._q.put(("error",traceback.format_exc()))
+            except Exception as e:                 # (one of the program's own checks: its sentence is enough)
+                own=type(e) is ValueError and os.path.dirname(os.path.abspath(traceback.extract_tb(e.__traceback__)[-1].filename)) \
+                    ==os.path.dirname(os.path.abspath(__file__))
+                self._q.put(("error",str(e) if own and str(e) else traceback.format_exc()))
         threading.Thread(target=W,daemon=True).start()
         self._poll_id=self.after(120,lambda:self._poll(on_done))
 
@@ -22307,12 +22587,14 @@ class App(tk.Tk):
             el=time.time()-job.t0
             if job.kind=="transient":
                 frac=min(max(getattr(job,"frac",0.),0.),1.)
-                txt=getattr(job,"tag","")+(f"step {job.k} · Newton {job.ev}" if job.k else "starting")
+                txt=getattr(job,"tag","")+(f"step {job.k} · Newton {job.ev}" if job.k else job.msg or "starting")
                 if getattr(job,"cyc",None): txt+=f" · cycle {job.cyc} (change {getattr(job,'dcyc',0.):.1e})"
             elif job.kind=="sweep":
                 frac=(job.k+min(max(t,0.),1.))/max(job.N,1)
                 ex=getattr(job,"extra",0)
                 txt=getattr(job,"tag","")+f"point {min(job.k+1,job.N)}/{job.N}"+(f" (+{ex} refined)" if ex else "")
+            elif job.kind=="ac" and job.msg:                 # (the bias point first, then the frequencies)
+                frac=job.k/max(job.N,1); txt=job.msg
             else:
                 frac=min(max(t,0.),1.); txt=getattr(job,"tag","")+"solving"
             if job.ev>1 and job.kind!="transient": txt+=f" · I=0 search #{job.ev}"
@@ -22335,6 +22617,9 @@ class App(tk.Tk):
                     return
                 elif kind=="error":
                     self._set_busy(False); self.pg_txt.set(""); self._c_sig=None
+                    if job.stop:                   # (stopped before there was anything to show)
+                        self.sv.set("Stopped"); self._status_state("warn")
+                        self._log("Stopped: "+data.strip().splitlines()[-1]); return
                     self.sv.set("Solver error - see the message"); self._log("ERROR: "+data.strip().splitlines()[-1])
                     messagebox.showerror("Solver error",data); return
         except queue.Empty: pass
@@ -22626,7 +22911,7 @@ class App(tk.Tk):
         elif gb is not None and sf==sf:
             self._log(f"Sweep ended at the breakdown, {gb[0]:.4g} V: {gb[1]}")
         elif sf==sf:
-            self._log(f"Sweep ended early at V = {sf:g} V: the last points did not converge"
+            self._log(f"Sweep ended early at {sf:.4g} {'A' if m.get('drive')=='current' else 'V'}: the last points did not converge"
                       +(" (breakdown)" if (m.get("models") or 0)&M_GEN else ""))
         idv=np.asarray(R.get("idrv",np.zeros(n,bool)),bool)
         if len(idv)!=n: idv=np.zeros(n,bool)
@@ -22753,6 +23038,7 @@ class App(tk.Tk):
             tag="p"+p["color"].lstrip("#"); tv.tag_configure(tag,foreground=p["color"])
             tv.insert("","end",iid=str(k),values=("✓" if p.get("show",True) else "–",p["name"],d.get("tname",""),rng,
                                                   p["when"],"yes" if p.get("s") is not None else "-"),tags=(tag,))
+        self._fit_cols(tv,name=200,dev=190,sweep=210)
         if sel and tv.exists(sel[0]): tv.selection_set(sel[0])
         self.iv_pin_lbl.config(text=f"{len(self.pins)} pinned" if self.pins else "")
     def _pin_sel(self):
@@ -22811,8 +23097,8 @@ class App(tk.Tk):
             nm=q["name"].replace(",",";")
             cols+= [pad(V),pad(I),pad(P["cv"].astype(float))]
             hdr+=[f"{nm}: V_{P['tkey']}_V",f"{nm}: I_{P['okey']}_A",f"{nm}: converged"]
-        np.savetxt(p,np.column_stack(cols),delimiter=",",fmt="%.8e",comments="",header=",".join(hdr))
-        self.sv.set(f"Pinned sweeps → {p}"); self._log(f"Pinned sweeps exported to {p}")
+        self._write_file(p,"Pinned sweeps",lambda:np.savetxt(p,np.column_stack(cols),delimiter=",",fmt="%.8e",comments="",
+                         header=",".join(hdr),encoding="utf-8"),self._pin_top)
 
     # ─── A/B COMPARE ───────────────────────────────────────────
     MODEL_NAMES={M_BGN:"BGN",M_TAU:"τ(N)",M_VSAT:"v_sat",M_QC:"MLDA",M_LB:"Lombardi",M_TUN:"tunnelling",
@@ -23091,9 +23377,10 @@ class App(tk.Tk):
             for f in (self._plot_band,self._plot_curr,self._plot_fi,self._upd_slice):
                 try: f()
                 except Exception: pass
-        if self.ivd is not None:
-            try: self._plot_iv()
-            except Exception: pass
+        for d,f in ((self.ivd,self._plot_iv),(self.trd,self._plot_tr),(self.acd,self._plot_ac)):
+            if d is not None:
+                try: f()
+                except Exception: pass
 
     @staticmethod
     def _box_faces(x0,x1,y0,y1,z0,z1):
@@ -23124,6 +23411,9 @@ class App(tk.Tk):
         fig=self.fd; fig.clear()
         try: Lx,Ly,Lz=float(self.Lx.get()),float(self.Ly.get()),float(self.Lz.get())
         except Exception: self.cvd.draw_idle(); return
+        if not size_ok(Lx,Ly,Lz):
+            self._sec_axes=None; self._placeholder(fig,self.cvd,"The domain sizes Lx, Ly, Lz must be numbers from "
+                                                   f"{SIZE_NM[0]:g} to {SIZE_NM[1]:g} nm"); return
         L={"x":Lx,"y":Ly,"z":Lz}; L3=(Lx,Ly,Lz)
         plane=self.sec_plane.get(); pos=float(self.sec_pos.get())
         H,Vv,N={"XY":("x","y","z"),"YZ":("z","y","x"),"XZ":("x","z","y")}[plane]
@@ -23676,12 +23966,26 @@ class App(tk.Tk):
     def _ov_line(self,ax,coord,own,regs):
         """Shade and label the regions a line cut passes through; thin lines
         mark every region boundary (junctions, heterointerfaces, oxides).
-        A label is drawn only where it fits (two staggered rows)."""
+        A label is drawn only where it fits (two staggered rows; placed again when the plot changes its size)."""
         if not self.show_regions.get() or own is None or len(coord)<2 or not regs: return
+        ax._ovl_job=(coord,own,regs); ax._ovl_art=[]; ax._ovl_size=None; self._ov_line_draw(ax,coord,own,regs)
+    @staticmethod
+    def _ovl_now(ax):
+        """What the labels above a line plot depend on: its width and the width of the axis' power of ten (px)."""
+        o=ax.yaxis.get_offset_text(); w=0.
+        try:
+            if o.get_text(): w=o.get_window_extent().width
+        except Exception: pass
+        return max(ax.bbox.width,1.),w
+    def _ov_line_draw(self,ax,coord,own,regs,shade=True):
         coord=np.asarray(coord,float); n=len(coord)
         mids=np.concatenate(([coord[0]],0.5*(coord[1:]+coord[:-1]),[coord[-1]]))
-        x0,x1=ax.get_xlim(); wpx=max(ax.bbox.width,1.); ppd=wpx/((x1-x0) or 1.)
-        tr=ax.get_xaxis_transform(); k=0; last=[-1e30,-1e30]; row=0; used=0
+        for a in ax._ovl_art:
+            try: a.remove()
+            except Exception: pass
+        ax._ovl_art=[]; ax._ovl_size=wpx,off=self._ovl_now(ax)
+        x0,x1=ax.get_xlim(); ppd=wpx/((x1-x0) or 1.)
+        tr=ax.get_xaxis_transform(); k=0; last=[off if off else -1e30,-1e30]; row=0; used=0    # (the power of ten stands in the lower row)
         lo,hi=min(x0,x1),max(x0,x1)
         while k<n:
             j=k
@@ -23689,8 +23993,9 @@ class App(tk.Tk):
             idx=int(own[k])
             if 0<=idx<len(regs):
                 r=regs[idx]; fc,_=self._reg_color(r); a,b=mids[k],mids[j+1]
-                ax.axvspan(a,b,color=fc,alpha=0.12,lw=0,zorder=0)
-                if k>0: ax.axvline(a,color=fc,lw=0.7,alpha=0.55,zorder=0.5)
+                if shade:
+                    ax.axvspan(a,b,color=fc,alpha=0.12,lw=0,zorder=0)
+                    if k>0: ax.axvline(a,color=fc,lw=0.7,alpha=0.55,zorder=0.5)
                 lab=r.label; tw,_=self._txt_px(ax,lab,6.)
                 xc=min(max(0.5*(a+b),lo),hi)
                 cpx=(xc-x0)*ppd; room=abs(b-a)*ppd
@@ -23699,9 +24004,10 @@ class App(tk.Tk):
                     for rr in (row,1-row):             # first free row (no overlap with its last label)
                         if cpx-0.5*tw>last[rr]+4:
                             # rows a fixed number of points above the axes: the title pad below matches
-                            ax.annotate(lab,xy=(xc,1.0),xycoords=tr,xytext=(0,3+10*rr),textcoords="offset points",
-                                        ha="center",va="bottom",fontsize=6,color=fc,annotation_clip=False,zorder=6,
-                                        bbox=dict(boxstyle="round,pad=0.12",facecolor="#05090f",alpha=0.8,edgecolor="none"))
+                            ax._ovl_art.append(ax.annotate(
+                                lab,xy=(xc,1.0),xycoords=tr,xytext=(0,3+10*rr),textcoords="offset points",
+                                ha="center",va="bottom",fontsize=6,color=fc,annotation_clip=False,zorder=6,
+                                bbox=dict(boxstyle="round,pad=0.12",facecolor="#05090f",alpha=0.8,edgecolor="none")))
                             last[rr]=cpx+0.5*tw; row=1-rr; used=max(used,rr+1); break
             k=j+1
         if used:                                       # lift the title above the label rows
@@ -23981,7 +24287,8 @@ class App(tk.Tk):
                 elif bg=="net doping":
                     Nn=cut(s["Nnet"]); Z=np.where(semi,np.sign(Nn)*np.log10(1.+np.abs(Nn)),np.nan); cm,lb=cmap_for("dop"),"±log₁₀|N_net|"
                 else: Z=cut(emag(s)); cm,lb=cmap_for("E"),"|E| (V/cm)"
-            pc=ax.pcolormesh(hc,vc,np.ma.masked_invalid(Z),cmap=cm,shading="nearest")
+            lo_,hi_=map_range(Z)
+            pc=ax.pcolormesh(hc,vc,np.ma.masked_invalid(Z),cmap=cm,shading="nearest",vmin=lo_,vmax=hi_)
             ax.figure.colorbar(pc,ax=ax,label=lb,shrink=0.85,pad=0.02)
         ax.set_xlim(hc[0],hc[-1]); ax.set_ylim(vc[0],vc[-1])
         if invert: ax.invert_yaxis()
@@ -23990,8 +24297,8 @@ class App(tk.Tk):
         r=self._draw_path(ax,plane,editable=True)
         self._path_ax=ax; self._path_art=r
         p=self._path_get()
-        hint="click: add a point · drag: move · right-click: delete · Shift+click: insert"
-        if p is None or len(p.get("pts") or [])<2: hint="click on the map to draw a path (2 points or more) · "+hint
+        hint="click: add a point · drag: move\nright-click: delete · Shift+click: insert"      # (lines a narrow map can hold)
+        if p is None or len(p.get("pts") or [])<2: hint="click on the map to draw a path (2 points or more)\n"+hint
         sax(ax,f"{ovax[0]} (nm)",("depth y" if ovax[1]=="y" else ovax[1])+" (nm)",f"Path map · {ttl}")
         ax.text(0.01,0.01,hint,transform=ax.transAxes,fontsize=6.5,color="white",va="bottom",zorder=10,
                 bbox=dict(boxstyle="round,pad=0.2",facecolor="black",alpha=0.45,edgecolor="none"))
@@ -24072,7 +24379,8 @@ class App(tk.Tk):
     def _path_points_win(self):
         """Type the points of the path in use: one 'x, y, z' (nm) per line."""
         p=self._path_get(create=True)
-        top=tk.Toplevel(self); top.title(f"Points of '{p['name']}'"); top.configure(bg=C["panel"])
+        top=tk.Toplevel(self); top.title(f"Points of '{p['name']}'"); top.configure(bg=C["panel"]); top.transient(self)
+        top.geometry(f"+{self.winfo_rootx()+120}+{self.winfo_rooty()+110}")
         tk.Label(top,text="One point per line: x, y, z (nm; y = depth). The path runs through them in order.",
                  bg=C["panel"],fg=C["text"],font=self.F["ui"],justify="left").pack(anchor="w",padx=8,pady=(8,2))
         tx=tk.Text(top,width=48,height=14,bg=C["field"],fg=C["text"],insertbackground=C["text"],font=self.F["mono"])
@@ -24207,10 +24515,13 @@ class App(tk.Tk):
             cv._redraw_job=self.after(20,go)
 
     def _labels_on_draw(self,ev):
-        """draw_event: a map drawn at another size than its labels were placed
-        for gets them placed again (then one more draw)."""
+        """draw_event: a map or a line plot drawn at another size than its labels
+        were placed for gets them placed again (then one more draw)."""
         redo=False
         for ax in ev.canvas.figure.axes:
+            if getattr(ax,"_ovl_job",None) is not None:
+                w,o=self._ovl_now(ax); w0,o0=ax._ovl_size or (0.,0.)
+                if abs(w-w0)>2 or abs(o-o0)>2: self._ov_line_draw(ax,*ax._ovl_job,shade=False); redo=True
             if getattr(ax,"_ov_label_job",None) is None: continue
             bb=ax.get_window_extent(); w0,h0=getattr(ax,"_ov_label_size",(0,0))
             if abs(bb.width-w0)>2 or abs(bb.height-h0)>2:
@@ -24467,7 +24778,8 @@ class App(tk.Tk):
                     pc=aQ.pcolormesh(X1,Y1,np.ma.masked_where(~(np.isfinite(M)&(M>=vmin)),M),cmap=cmap_for("flow"),
                                      shading="nearest",norm=LogNorm(vmin=vmin,vmax=Mmax))
                 else:
-                    pc=aQ.pcolormesh(X1,Y1,np.ma.masked_invalid(M),cmap=cmap_for("flow"),shading="nearest")
+                    lo_,hi_=map_range(M)
+                    pc=aQ.pcolormesh(X1,Y1,np.ma.masked_invalid(M),cmap=cmap_for("flow"),shading="nearest",vmin=lo_,vmax=hi_)
                 self._anim_cax=fig.colorbar(pc,ax=aQ,label=f"{mag} (A/cm²)",shrink=0.85,pad=0.02).ax
             if bg!="|J|": self._struct_plane(aQ,hx,vy,own2,regs,sa)
             if self.cur_lines.get():
@@ -24507,7 +24819,7 @@ class App(tk.Tk):
             self._ov_plane(aQ,hx,vy,own2,regs,dev.get("cons"),ovax,ovpos,dev.get("L"),[cut] if cut else [])
             self._ov_lines(aQ,s,hx,vy,cutf,M)
             if A=="Path": self._draw_path(aQ,plane)
-            sax(aQ,xlab,ylab,ttl+("  (dashed: the line cut)" if cut else ""))
+            sax(aQ,xlab,ylab,ttl+("\n(dashed: the line cut)" if cut else ""))
             self._reg_hover(aQ,hx,vy,M,f"{mag} (A/cm²)",ovax,ovpos)
         if aQ3 is not None and self.cur_st3.get() and regs:      # the structure, see-through, under the arrows
             L3d=dev.get("L") or (float(s["x"][-1]),float(s["y"][-1]),float(s["z"][-1]))
@@ -24547,6 +24859,7 @@ class App(tk.Tk):
                 from matplotlib.colors import LogNorm
                 mf=Ma.flatten(); mpos=mf[keep]
                 norm=LogNorm(vmin=max(mpos.min(),Ma.max()*max(thr,1e-4)),vmax=Ma.max())
+                if map_range(mpos)[0] is not None: norm=plt.Normalize(*map_range(mpos))
                 cols=plt.cm.viridis(norm(np.clip(mf[keep],norm.vmin,None)))
                 lw=1.2*min(1.,(8./max(na))**0.5)
                 fl=lambda a:np.nan_to_num(a).flatten()[keep]
@@ -24717,7 +25030,7 @@ class App(tk.Tk):
         except ImportError: messagebox.showerror("Animation","Saving a GIF needs Pillow (pip install pillow)."); return
         if path is None:
             path=filedialog.asksaveasfilename(defaultextension=".gif",filetypes=[("Animated GIF","*.gif")],
-                                              initialfile=f"{(self.tname or 'device').replace(' ','_')}_current.gif")
+                                              initialfile=f"{file_stem(self.tname)}_current.gif")
             if not path: return
         was=self._anim_on
         vis=self._vis("tc")
@@ -24790,6 +25103,7 @@ class App(tk.Tk):
         nu=len(np.unique(np.concatenate([p[1] for p in parts]))); nv=max(len(p[2]) for p in parts)
         if nu>=4 and nv>=4 and len(cv)>=6:                       # a contact area: map it
             lo=min(float((sg*p[3]).min()) for p in parts); hi=max(float((sg*p[3]).max()) for p in parts)
+            lo_,hi_=map_range(np.array([lo,hi])); lo,hi=(lo,hi) if lo_ is None else (lo_,hi_)
             if hi<=lo: hi=lo+1e-30
             pc=None
             for lab,u,v,J,w in parts:
@@ -24839,7 +25153,7 @@ class App(tk.Tk):
         if s is None: self.cvf.draw_idle(); return
         vis=self._vis("tf")
         if not vis: self._no_panels(fig,self.cvf); return
-        axs=row_axes(fig,[(k,1.3 if k=="map" else 1.,None) for k in vis],wspace=0.38)
+        axs=row_axes(fig,[(k,1.3 if k=="map" else 1.,None) for k in vis],wspace=0.5,gap=1.15)
         aE=axs.get("E") or Figure().add_subplot(); aM=axs.get("mu") or Figure().add_subplot()   # hidden: off screen
         aQ=axs.get("map")
         aE.set_facecolor(C["bg"]); aM.set_facecolor(C["bg"])
@@ -24883,12 +25197,14 @@ class App(tk.Tk):
                         aE.annotate(f"{100*rr[k]:.0f} % of critical",xy=(cx[k],Eml[k]),xytext=(6,6),
                                     textcoords="offset points",fontsize=7,color=C["red"])
                     top=float(np.nanmax(np.abs(np.nan_to_num(Eml))))
-                    if top>0 and np.nanmin(Ecl)>3.*top:      # far below breakdown: keep the field readable,
-                        lo_=aE.get_ylim()[0]                  # the critical field named at the top
-                        aE.set_ylim(lo_,1.35*top)
-                        aE.text(0.99,0.97,f"critical field {np.nanmin(Ecl):.3g}-{np.nanmax(Ecl):.3g} V/cm (above the plot)",
-                                transform=aE.transAxes,ha="right",va="top",fontsize=7,color=C["red"])
-            aE.legend(fontsize=7,framealpha=0.85)
+                    emin,emax=float(np.nanmin(Ecl)),float(np.nanmax(Ecl))
+                    ytop=1.35*(top if emin>3.*top else max(top,emin))
+                    if top>0 and emax>ytop:                   # far below breakdown, or a heavily doped part whose critical
+                        fl=min(0.,float(np.nanmin([np.nanmin(np.nan_to_num(l.get_ydata())) for l in aE.get_lines()])))
+                        aE.set_ylim(1.1*fl-0.03*ytop,ytop)    # field is far above it: keep the field readable
+                        e1,e2=f"{emin:.3g}",f"{emax:.3g}"
+                        aE.plot([],[]," ",label="(above the plot: "+(f"up to {e2}" if emin<=ytop else e1 if e1==e2 else f"{e1}-{e2}")+" V/cm)")
+            aE.legend(fontsize=7,framealpha=0.85,bbox_to_anchor=(0.,0.03,1.,0.91))   # (clear of the regions' labels and the junction marks)
         else:
             aE.text(0.5,0.5,"E-field hidden",transform=aE.transAxes,ha="center",va="center",fontsize=10,color=C["sub"])
         sax(aE,xl,"E (V/cm)",f"Electric field {self._cut_title(A,(an1,av1),(an2,av2))}")
@@ -24925,8 +25241,10 @@ class App(tk.Tk):
             elif q=="µn": Z=cut(s["mn"]); cm,lb,norm=cmap_for("mob"),"µn (cm²/Vs)",None
             else: Z=cut(s["mp"]); cm,lb,norm=cmap_for("mob"),"µp (cm²/Vs)",None
         if np.isfinite(Z).any():
+            if norm is None and map_range(Z)[0] is not None: norm=plt.Normalize(*map_range(Z))
             pc=ax.pcolormesh(hc,vc,np.ma.masked_invalid(Z),cmap=cm,norm=norm,shading="nearest")
-            ax.figure.colorbar(pc,ax=ax,label=lb,shrink=0.85,pad=0.02)
+            cb=ax.figure.colorbar(pc,ax=ax,shrink=0.85,pad=0.02)      # its name on top: beside it, it ran into the next plot
+            cb.ax.set_title(lb.replace(" (1 =","\n(1 ="),fontsize=8,loc="left",pad=5,color=C["sub"])
         comps={"x":Ex,"y":Ey,"z":Ez}
         U=cut(comps[ovax[0]]); V=cut(comps[ovax[1]])
         M=np.sqrt(np.nan_to_num(U)**2+np.nan_to_num(V)**2); Mmax=float(np.nanmax(M)) if M.size else 0.
@@ -24960,7 +25278,7 @@ class App(tk.Tk):
         self._ov_lines(ax,s,hc,vc,cut,Z)
         if A=="Path": self._draw_path(ax,plane)
         sax(ax,f"{ovax[0]} (nm)",("depth y" if ovax[1]=="y" else ovax[1])+" (nm)",
-            ttl+("  (dashed: the line cut)" if line else ""))
+            ttl+("\n(dashed: the line cut)" if line else ""))         # two lines: one ran over the y axis' top number
         self._reg_hover(ax,hc,vc,Z,lb,ovax,ovpos)
 
     # ─── 3-D SLICER ────────────────────────────────────────────
@@ -25052,6 +25370,8 @@ class App(tk.Tk):
             vmax=max(abs(vmin),abs(vmax),1e-12); vmin=-vmax                        # signed: white = 0
         if qty=="E / E_crit": vmin,vmax=0.,max(1.,vmax)
         if qty=="log10|E|": vmin=max(vmin,vmax-6.)
+        lo_,hi_=map_range(np.array([vmin,vmax]))
+        if lo_ is not None: vmin,vmax=lo_,hi_
         if vmin==vmax: vmax=vmin+1e-10
         norm=plt.Normalize(vmin,vmax); sm=plt.cm.ScalarMappable(norm=norm,cmap=cmap)
         fig=self.fsl; fig.clear()
@@ -25256,7 +25576,7 @@ class App(tk.Tk):
         hascv=lambda Q: Q is not None and "K" in Q["R"] and Q.get("cap") is not None
         if "cv" in vis and not hascv(P) and not any(hascv(Q) for _,Q in PP): vis=[k for k in vis if k!="cv"]
         if not vis: vis=["lin"]
-        axs=row_axes(fig,[(k,1.,None) for k in vis],wspace=0.45)
+        axs=row_axes(fig,[(k,1.,None) for k in vis],wspace=0.45,gap=1.35)
         for a in axs.values(): a.set_facecolor(C["bg"])
         aL=axs.get("lin") or Figure().add_subplot(); aS=axs.get("log") or Figure().add_subplot()
         aB=axs.get("bjt")
@@ -25407,10 +25727,10 @@ class App(tk.Tk):
                     put("V_oc",sm["Voc"],"V","d"); put("Fill factor FF",sm["FF"]*100.,"%","d")
                     put("Efficiency η",sm["eta"]*100.,"%","d")
                     if draw:
-                        for x,lab in ((sm["side"]*sm["Voc"],"V_oc"),(sm["Vmp"],"MPP")):
+                        for x,lab in ((sm["side"]*sm["Voc"],"V_oc"),(sm["Vmp"],"MPP")):       # (one to each side: they are close)
                             aL.axvline(x,color=C["yellow"],lw=1,ls=":",alpha=0.7)
-                            aL.text(x,0.02,f" {lab} {abs(x):.3f} V",color=C["yellow"],fontsize=8,va="bottom",
-                                    transform=aL.get_xaxis_transform())
+                            aL.text(x,0.02,f" {lab} {abs(x):.3f} V ",color=C["yellow"],fontsize=8,va="bottom",
+                                    ha="left" if (lab=="V_oc")==(sm["side"]>0) else "right",transform=aL.get_xaxis_transform())
                 else:
                     par.append(f"V_oc lies beyond the sweep (> {sm['Voc_above']:.3g} V): extend it")
         if gate.get(okey,False) and okp.any():
@@ -25473,13 +25793,16 @@ class App(tk.Tk):
             if draw and len(par)>n0: box(aS,"\n".join(p.split("  - ")[0] for p in par[n0:n0+2]))
         Aok_cm2=gA.get(okey,0.)*1e4
         if tkey==okey and Aok_cm2>0 and not gate.get(okey,False):
-            J=Io/Aok_cm2
-            fwd=good&(J>1e-20)
-            dio=diode_ideality(V[fwd],J[fwd],T=P.get("T") or 300.,floor=(Fo/Aok_cm2)[fwd])
+            J=Io/Aok_cm2; Jd,fl,lit=J,Fo/Aok_cm2,""
+            if (lt or {}).get("on"):                 # a lit junction: the photocurrent is not part of the exponential
+                wl_=without_light(V,J,cv); lit=", J at 0 V (the photocurrent) taken off"
+                Jd,fl=(wl_[0],np.maximum(np.abs(fl),1e-4*wl_[1])) if wl_ else (np.zeros_like(J),fl)
+            fwd=good&(Jd>1e-20)
+            dio=diode_ideality(V[fwd],Jd[fwd],T=P.get("T") or 300.,floor=fl[fwd])
             if dio is not None and 0.8<dio["n"]<4.:
                 n_id,J0=dio["n"],dio["J0"]
                 par.append(f"Diode ideality n = {n_id:.3f}, J0 = {J0:.2e} A/cm² (straight part {dio['V0']:.3g} … "
-                           f"{dio['V1']:.3g} V, kT/q at {P.get('T') or 300.:g} K)")
+                           f"{dio['V1']:.3g} V, kT/q at {P.get('T') or 300.:g} K{lit})")
                 put("Diode ideality factor n",float(n_id),"","d"); put("Saturation current density J_0",float(J0),"A/cm²","r")
                 if draw: box(aS,f"n = {n_id:.3f}\nJ₀ = {J0:.2e} A/cm²")
             tp=tunnel_peak(V,J,cv,floor=Fo/Aok_cm2)
@@ -25534,7 +25857,8 @@ class App(tk.Tk):
                     put(f"Current knee (|J| > {bv:g} A/cm², avalanche off)",float(Vbd),"V","p")
             if draw and Vbd is not None:
                 for ax in (aL,aS): ax.axvline(Vbd,color="#ff4444",lw=2,ls="--",alpha=0.8)
-                aL.text(Vbd,0.98,f" BV {abs(Vbd):.4g} V" if aval else f" knee {Vbd:.3g} V",
+                x0,x1=aL.get_xlim(); right=(Vbd-x0)>0.6*(x1-x0)       # (beside the line, inside the plot)
+                aL.text(Vbd,0.98,f" BV {abs(Vbd):.4g} V " if aval else f" knee {Vbd:.3g} V ",ha="right" if right else "left",
                         color="#ff6666",fontsize=8,va="top",transform=aL.get_xaxis_transform())
         # Gummel plot of a BJT: gain and transit frequency
         if bj is not None:
@@ -25550,7 +25874,7 @@ class App(tk.Tk):
             if np.isfinite(fT).any():
                 j=int(np.nanargmax(fT)); AE=bj["AE"]
                 Jc=f", J_C = {IcT[j]/(AE*1e4):.3e} A/cm² over the {bj['emit']} contact" if AE>0 else ""
-                par.append(f"f_T,max = {fT[j]/1e9:.3g} GHz at I_C = {IcT[j]:.3e} A{Jc} (quasi-static ΔI_C / 2π ΔQ)")
+                par.append(f"f_T,max = {fmt_si(fT[j],'Hz')} at I_C = {IcT[j]:.3e} A{Jc} (quasi-static ΔI_C / 2π ΔQ)")
                 put("Transit frequency f_T,max",float(fT[j]),"Hz","p","still rising at the sweep end" if j==len(fT)-1 else "")
                 put("I_C at f_T,max (per cell)",float(IcT[j]),"A","r")
                 if AE>0: put("J_C at f_T,max",float(IcT[j]/(AE*1e4)),"A/cm²","r")
@@ -25694,9 +26018,10 @@ class App(tk.Tk):
         if bj is not None and np.isfinite(bj["fT"]).any():
             j=int(np.nanargmax(bj["fT"]))
             ax.axvline(bj["IcT"][j],color=C["yellow"],lw=1,ls="--",alpha=0.7)
-            ax.text(bj["IcT"][j],0.98,f" f_T,max {bj['fT'][j]/1e9:.3g} GHz",color=C["yellow"],fontsize=8,va="top",
-                    transform=ax.get_xaxis_transform())
-        sax(ax,"I_C (A per cell)","β = I_C / I_B","BJT: gain β (left axis) and f_T (right axis) vs I_C")
+            right=bj["IcT"][j]**2>min(Ic_all)*max(Ic_all) if Ic_all else False        # (its number on the side with the room)
+            ax.text(bj["IcT"][j],0.98,f" f_T,max {fmt_si(bj['fT'][j],'Hz')} ",color=C["yellow"],fontsize=8,va="top",
+                    ha="right" if right else "left",transform=ax.get_xaxis_transform())
+        sax(ax,"I_C (A per cell)","β = I_C / I_B","BJT vs I_C: gain β (left axis)\nand f_T (right axis)")
         a2.set_ylabel("f_T (GHz, quasi-static)" if anyft else "f_T: no stored-charge data",fontsize=8,color=C["orange"])
         a2.tick_params(labelsize=7,colors=C["orange"])
         if anyft: a2.set_ylim(bottom=0)
@@ -26024,16 +26349,25 @@ class App(tk.Tk):
         p=filedialog.asksaveasfilename(defaultextension=".csv",filetypes=[("CSV","*.csv")],parent=self._ptab_top or self,
                                        initialfile="sweep_parameters.csv")
         if not p: return
-        import csv
-        with open(p,"w",newline="",encoding="utf-8") as f: csv.writer(f).writerows(self._ptab_table())
-        self.sv.set(f"Parameter table → {p}"); self._log(f"Parameter table exported to {p}")
+        def write():
+            import csv
+            with open(p,"w",newline="",encoding="utf-8") as f: csv.writer(f).writerows(self._ptab_table())
+        self._write_file(p,"Parameter table",write,self._ptab_top)
 
     # ─── EXPORT / FILES ────────────────────────────────────────
+    def _write_file(self,p,what,write,parent=None):
+        """Write an export and say where it is - or why it could not be written
+        (a folder without write permission, a full disk, a file that is open)."""
+        try: write()
+        except Exception as e:
+            self.sv.set(f"{what}: not saved")
+            messagebox.showerror("Export",f"Could not write {p}:\n{e}",parent=parent or self); return
+        self.sv.set(f"{what} → {p}"); self._log(f"{what} exported to {p}")
     def _xcsv(self):
         s=self.sol
         if s is None: messagebox.showinfo("Export","Run a simulation first."); return
         p=filedialog.asksaveasfilename(defaultextension=".csv",filetypes=[("CSV","*.csv")],
-                                       initialfile=f"{self.tname or 'device'}_solution.csv".replace(" ","_").replace(":",""))
+                                       initialfile=f"{file_stem(self.tname)}_solution.csv")
         if not p: return
         keys=("phi","n","p","Ec","Ev","Efn","Efp","Jx","Jy","Jz","mn","mp","R","Nnet")
         if s.get("mesh")=="tri" and "raw" in s:        # the prism mesh's own nodes
@@ -26042,15 +26376,14 @@ class App(tk.Tk):
             Z,Y,X=np.meshgrid(s["z"],s["y"],s["x"],indexing="ij")
             cols=[X,Y,Z]+[s[k] for k in keys]
         data=np.column_stack([np.asarray(c).reshape(-1) for c in cols])
-        np.savetxt(p,data,delimiter=",",fmt="%.6e",comments="",
-                   header="x_nm,y_nm,z_nm,phi_V,n_cm3,p_cm3,Ec_eV,Ev_eV,Efn_eV,Efp_eV,Jx_Acm2,Jy_Acm2,Jz_Acm2,"
-                          "mun_cm2Vs,mup_cm2Vs,R_cm3s,Nnet_cm3")
-        self.sv.set(f"Solution → {p}"); self._log(f"Solution exported to {p}")
+        hdr=("x_nm,y_nm,z_nm,phi_V,n_cm3,p_cm3,Ec_eV,Ev_eV,Efn_eV,Efp_eV,Jx_Acm2,Jy_Acm2,Jz_Acm2,"
+             "mun_cm2Vs,mup_cm2Vs,R_cm3s,Nnet_cm3")
+        self._write_file(p,"Solution",lambda:np.savetxt(p,data,delimiter=",",fmt="%.6e",comments="",header=hdr,encoding="utf-8"))
     def _xiv_csv(self):
         d=self.ivd
         if d is None: messagebox.showinfo("Export","Run a sweep first."); return
         p=filedialog.asksaveasfilename(defaultextension=".csv",filetypes=[("CSV","*.csv")],
-                                       initialfile=f"{self.tname or 'device'}_sweep.csv".replace(" ","_").replace(":",""))
+                                       initialfile=f"{file_stem(self.tname)}_sweep.csv")
         if not p: return
         R=d["R"]; labs=d["labels"]
         cols=[R["V"]]; hdr=[f"V_{d['tkey']}_V"]
@@ -26063,9 +26396,8 @@ class App(tk.Tk):
         if "K" in R and d.get("cap"):                       # quasi-static capacitances, F per cell
             for k,y in cv_curves(d["cap"],R["K"]).items():
                 cols.append(np.asarray(y,float)); hdr.append(f"{k}_F_per_cell")
-        np.savetxt(p,np.column_stack(cols),delimiter=",",fmt="%.8e",comments="",
-                   header=",".join(h.replace(",",";") for h in hdr))
-        self.sv.set(f"Sweep → {p}"); self._log(f"Sweep exported to {p}")
+        self._write_file(p,"Sweep",lambda:np.savetxt(p,np.column_stack(cols),delimiter=",",fmt="%.8e",comments="",
+                         header=",".join(h.replace(",",";") for h in hdr),encoding="utf-8"))
     def _xplt(self):
         p=filedialog.asksaveasfilename(defaultextension=".png",filetypes=[("PNG","*.png"),("PDF","*.pdf"),("SVG","*.svg")])
         if not p: return
@@ -26073,12 +26405,11 @@ class App(tk.Tk):
               str(self.ti):self.fiv,str(self.tf):self.ff,str(self.tt):self.ftr,str(self.ta):self.fac}
         fig=figs.get(self.nb.select())
         if fig is None: messagebox.showinfo("Export","The visible tab has no plot."); return
-        fig.savefig(p,dpi=200,bbox_inches="tight",facecolor=C["bg"])
-        self.sv.set(f"Plot → {p}")
+        self._write_file(p,"Plot",lambda:fig.savefig(p,dpi=200,bbox_inches="tight",facecolor=C["bg"]))
 
     def _save_device(self):
         p=filedialog.asksaveasfilename(defaultextension=".json",filetypes=[("Simulatoriusz device","*.json")],
-                                       initialfile=f"{self.tname or 'device'}.json".replace(" ","_").replace(":",""))
+                                       initialfile=f"{file_stem(self.tname)}.json")
         if not p: return
         try:
             d=self._device_json()
@@ -26124,6 +26455,14 @@ class App(tk.Tk):
         if self.busy: return
         p=filedialog.askopenfilename(filetypes=[("Simulatoriusz device","*.json"),("All files","*")])
         if not p: return
+        if self._is_npz(p): self._load_results(p); return            # a results file holds its device: open it as one
+        self._read_device(p)
+    @staticmethod
+    def _is_npz(p):
+        try:
+            with open(p,"rb") as f: return f.read(2)==b"PK"
+        except OSError: return False
+    def _read_device(self,p):
         try:
             with open(p,encoding="utf-8") as f: d=json.load(f)
             if not format_ok(d,DEVICE_FORMAT): raise ValueError("not a Simulatoriusz device file")
@@ -26133,6 +26472,9 @@ class App(tk.Tk):
             defects=[SD.Defect.from_dict(x) for x in d.get("defects",[])]
             bad=[x.get("kind") for x in d.get("defects",[]) if x.get("kind") not in SD.LIB]
             if bad: raise ValueError(f"unknown defect kind(s): {', '.join(map(str,sorted(set(bad))))}")
+        except ValueError as e:                  # (json's and the decoder's own errors are ValueErrors too)
+            if isinstance(e,(json.JSONDecodeError,UnicodeDecodeError)): e=f"not a Simulatoriusz device file ({e})"
+            messagebox.showerror("Open device",f"Cannot read {p}:\n{e}"); return
         except Exception as e:
             messagebox.showerror("Open device",f"Cannot read {p}:\n{e}"); return
         for w in warn: self._log(f"Open device: {w}")
@@ -26173,7 +26515,7 @@ class App(tk.Tk):
         trd=self.trd if (self.trd is not None and self.trd.get("sig")==self._c_sig and self.trd["R"].get("snaps")) else None
         if trd is not None and self.run_mode.get()!="transient": trd=None    # (DC mode: the solution and sweeps)
         p=filedialog.asksaveasfilename(defaultextension=".npz",filetypes=[("Simulatoriusz results","*.npz")],
-                                       initialfile=f"{self.tname or 'device'}_{'transient' if trd else 'results'}.npz".replace(" ","_").replace(":",""))
+                                       initialfile=f"{file_stem(self.tname)}_{'transient' if trd else 'results'}.npz")
         if not p: return
         if trd is not None:
             try:
@@ -26204,7 +26546,17 @@ class App(tk.Tk):
     def _open_results(self):
         if self.busy: return
         p=filedialog.askopenfilename(filetypes=[("Simulatoriusz results","*.npz"),("All files","*")])
-        if p: self._load_results(p)
+        if not p: return
+        if self._is_npz(p): self._load_results(p)
+        else: self._open_other(p)
+    def _open_other(self,p):
+        """A file chosen in Open results that is no results file: a device file is
+        opened as a device, anything else gets a plain message."""
+        try:
+            with open(p,encoding="utf-8") as f: dev=format_ok(json.load(f),DEVICE_FORMAT)
+        except Exception: dev=False
+        if dev: self._read_device(p); self._log("Open results: that was a device file - opened as a device, without results")
+        else: messagebox.showerror("Open results",f"Cannot read {p}:\nnot a Simulatoriusz results file")
     def _load_results(self,p,k=None,on_done=None):
         """Open a results file: the device into the editor, its mesh into the
         core, the stored state onto it - no solving.  k: the state to show
@@ -26333,8 +26685,11 @@ class App(tk.Tk):
         the transfer curves; keyof(arch, L): the comparison cell key of each
         panel (clicks and the selection frame)."""
         fig.clear()
-        gs=fig.add_gridspec(3,3,left=0.065,right=0.93 if view=="depletion" else 0.985,top=0.86,bottom=0.06,
-                            wspace=0.2,hspace=0.42)
+        def rows_():                                       # (room for the titles and labels, however low the window is)
+            H=fig.get_figheight(); top,bot=1.-max(0.14,min(1.1/H,0.3)),max(0.06,min(0.42/H,0.12))
+            return dict(top=top,bottom=bot,hspace=row_space(fig,3,top,bot,0.42,0.5))
+        gs=fig.add_gridspec(3,3,left=0.065,right=0.93 if view=="depletion" else 0.985,wspace=0.2,**rows_())
+        self._cmp_fit=lambda: regrid(fig,gs,**rows_())
         im=None
         for i,L in enumerate(SCE_L):
             for j,a in enumerate(SCE_ARCH):
@@ -26348,9 +26703,9 @@ class App(tk.Tk):
                 if j==0: ax.annotate(f"L = {L:g} nm",xy=(-0.2,0.5),xycoords="axes fraction",rotation=90,
                                      ha="center",va="center",fontsize=11,color=C["text"],fontweight="bold")
                 if i==0:
-                    ax.annotate(self.SCE_COL[a],xy=(0.5,1.3),xycoords="axes fraction",ha="center",va="bottom",
+                    ax.annotate(self.SCE_COL[a],xy=(0.5,1.),xycoords="axes fraction",xytext=(0,27),textcoords="offset points",ha="center",va="bottom",
                                 fontsize=11.5,color=C["text"],fontweight="bold")
-                    ax.annotate(f"{self.SCE_GATES[a]} · λ ≈ {lam:.1f} nm",xy=(0.5,1.17),xycoords="axes fraction",
+                    ax.annotate(f"{self.SCE_GATES[a]} · λ ≈ {lam:.1f} nm",xy=(0.5,1.),xycoords="axes fraction",xytext=(0,15),textcoords="offset points",
                                 ha="center",va="bottom",fontsize=9,color=C["sub"])
                 if c is None:
                     ax.set_xticks([]); ax.set_yticks([])
@@ -26379,7 +26734,7 @@ class App(tk.Tk):
              "barrier":"The source barrier along the channel at low and high V_D (gate off)",
              "transfer":"Transfer curves I_D(V_G) at V_D = 0.05 and 0.7 V"}[view]
         fig.suptitle((title+"   ·   " if title else "")+ttl+"   ·   rows: shorter channels   ·   columns: more gate "
-                     "around the silicon",color=C["text"],fontsize=10.5 if title else 11,y=0.99)
+                     "around the silicon",color=C["text"],fontsize=10.5 if title else 11,y=0.99,wrap=True)
     def _sce_map(self,ax,c,vd,xlabel=True):
         from matplotlib.colors import ListedColormap
         from matplotlib.patches import Rectangle
@@ -26463,10 +26818,14 @@ class App(tk.Tk):
             if have: a.legend(fontsize=8,loc="best",framealpha=0.6)
         if not have:
             a1.text(0.5,0.5,"no cell computed yet - ▶ Run missing",transform=a1.transAxes,ha="center",va="center",color=C["sub"])
+        for k,d in {c_:np.asarray(ro[c_]["dibl"],float) for c_ in ("nohalo",) if ro.get(c_) and ro.get("halo")}.items():
+            for t in a2.texts:                             # (the two curves' numbers side by side where the points meet)
+                j=int(np.argmin(np.abs(L-t.xy[0]))); o=np.asarray(ro["halo"]["dibl"],float)[j]
+                if t.get_color()==cols["halo"] and abs(d[j]-o)<0.05*(np.nanmax(d)-0.): t.set_position((4,-11))
         fig.suptitle(HALO_CMP_TITLE+"  ·  the halo raises the linear V_th as the gate shortens (reverse short-channel "
                      "effect);\nat V_D = 1.2 V the drain lowers the barrier, so the saturation V_th peaks and then rolls off. "
                      "No-halo points missing: the device is already on at V_G = -0.6 V (punch-through).",
-                     fontsize=9.5,color=C["text"],y=0.975)
+                     fontsize=9.5,color=C["text"],y=0.975,wrap=True)
     def _sce_iv(self,ax,c,legend=False,xlabel=True):
         m=c["sce"]; me=c["metrics"]; W=m.get("W",1.)*1e-3
         for tag,col,lab,vk in (("lo",SCE_LINE["lo"],f"V_D = {SCE_VDL:g} V","Vth_lo"),("hi",SCE_LINE["hi"],f"V_D = {SCE_VDD:g} V","Vth_hi")):
@@ -26503,8 +26862,11 @@ class App(tk.Tk):
     def _bjt_draw_into(self,fig,data,view,keyof=None,sel=None,title=None):
         """The BJT grid (data: {(row, col): cell}) in one of its views."""
         fig.clear()
-        gs=fig.add_gridspec(4,3,left=0.075,right=0.93 if view=="bjt_maps" else 0.985,top=0.875,bottom=0.055,
-                            wspace=0.22,hspace=0.78 if view=="bjt_char" else 0.62)
+        def rows_():                                       # (room for the titles and labels, however low the window is)
+            H=fig.get_figheight(); top,bot=1.-max(0.125,min(1.05/H,0.3)),max(0.055,min(0.4/H,0.12))
+            return dict(top=top,bottom=bot,hspace=row_space(fig,4,top,bot,0.78 if view=="bjt_char" else 0.62,0.72))
+        gs=fig.add_gridspec(4,3,left=0.075,right=0.93 if view=="bjt_maps" else 0.985,wspace=0.22,**rows_())
+        self._cmp_fit=lambda: regrid(fig,gs,**rows_())
         for i,row in enumerate(BJT_ROWS):
             foms={j:data[(row,j)]["metrics"].get("fom") for j in range(3) if (row,j) in data}
             foms={j:v for j,v in foms.items() if isinstance(v,(int,float)) and v==v}
@@ -26518,7 +26880,7 @@ class App(tk.Tk):
                         sp.set_edgecolor(C["accent"] if k==sel else C["border"]); sp.set_linewidth(2.2 if k==sel else 0.8)
                 if j==0: ax.annotate(BJT_ROW_SHORT[row],xy=(-0.2,0.5),xycoords="axes fraction",rotation=90,
                                      ha="center",va="center",fontsize=10,color=C["text"],fontweight="bold")
-                if i==0: ax.annotate(BJT_COL_LAB[j],xy=(0.5,1.36),xycoords="axes fraction",ha="center",va="bottom",
+                if i==0: ax.annotate(BJT_COL_LAB[j],xy=(0.5,1.),xycoords="axes fraction",xytext=(0,28),textcoords="offset points",ha="center",va="bottom",
                                      fontsize=11,color=C["accent"],fontweight="bold")
                 nm=BJT_DESIGNS[(row,j)][0].replace("BJT design: ","")
                 if c is None:
@@ -26540,7 +26902,7 @@ class App(tk.Tk):
                     ax.text(0.5,0.5,f"cannot draw: {e}",ha="center",va="center",transform=ax.transAxes,color=C["red"],fontsize=8)
         ttl={"bjt_char":"Characteristics","bjt_maps":"Inside the devices"}[view]
         fig.suptitle((title+"   ·   " if title else "")+ttl+"   ·   rows: the unwanted effect   ·   columns: a plain "
-                     "design and two ways to fight it",color=C["text"],fontsize=10.5 if title else 11,y=0.997)
+                     "design and two ways to fight it",color=C["text"],fontsize=10.5 if title else 11,y=0.997,wrap=True)
     @staticmethod
     def _bjt_row_lims(row,cells,view):
         """Shared axis / colour limits of a row (the three designs comparable)."""
@@ -26720,7 +27082,7 @@ class App(tk.Tk):
             top.deiconify(); top.lift(); return
         top=tk.Toplevel(self); top.configure(bg=C["panel"]); self._cmp_top=top
         try:
-            W=min(1500,int(self.winfo_screenwidth()*0.9)); H=min(1020,int(self.winfo_screenheight()*0.9))
+            W=min(1500,int(self.winfo_screenwidth()*0.9)); H=min(1020,int(self.winfo_screenheight()*0.87))
             top.geometry(f"{W}x{H}+{max(0,self.winfo_rootx()+60)}+{max(0,self.winfo_rooty()+20)}")
         except Exception: pass
         if not hasattr(self,"_cmp"):
@@ -26731,7 +27093,7 @@ class App(tk.Tk):
             self.cmp_log=tk.BooleanVar(value=True); self.cmp_title=tk.StringVar(value=self._cmp["title"])
             self.cmp_title.trace_add("write",lambda *a:self._cmp_title_changed())
         pn=dict(bg=C["panel"])
-        r1=tk.Frame(top,**pn); r1.pack(fill=tk.X,padx=8,pady=(6,2))
+        r1=self._wraps(tk.Frame(top,**pn),padx=8,pady=(6,2))
         self._btn(r1,"New",self._cmp_new_ask,bg=C["border"]).pack(side=tk.LEFT,padx=2)
         self._btn(r1,"Open…",self._cmp_open,bg=C["border"]).pack(side=tk.LEFT,padx=2)
         self._btn(r1,"Save",self._cmp_save,bg=C["border"]).pack(side=tk.LEFT,padx=2)
@@ -26749,7 +27111,7 @@ class App(tk.Tk):
         tk.Entry(r1,textvariable=self.cmp_title,width=44,bg=C["field"],fg=C["text"],insertbackground=C["text"],
                  relief="flat",font=self.F["ui"]).pack(side=tk.LEFT,padx=2)
         self._btn(r1,"How? (help)",lambda:self._help("Comparing devices"),bg=C["border"]).pack(side=tk.RIGHT,padx=2)
-        r2=tk.Frame(top,**pn); r2.pack(fill=tk.X,padx=8,pady=2)
+        r2=self._wraps(tk.Frame(top,**pn),padx=8,pady=2)
         tk.Label(r2,text="Rows",**pn,fg=C["sub"],font=self.F["ui"]).pack(side=tk.LEFT)
         self._btn(r2,"−",lambda:self._cmp_size(-1,0),bg=C["border"]).pack(side=tk.LEFT,padx=1)
         self._btn(r2,"+",lambda:self._cmp_size(1,0),bg=C["border"]).pack(side=tk.LEFT,padx=1)
@@ -26762,7 +27124,7 @@ class App(tk.Tk):
         self._btn(r2,"Clear",self._cmp_clear,bg=C["border"]).pack(side=tk.LEFT,padx=2)
         self._btn(r2,"Fill a row / column…",self._cmp_fill_win,bg="#7a3fc4").pack(side=tk.LEFT,padx=(12,2))
         self._btn(r2,"Same sweep for all",self._cmp_same_sweep,bg=C["border"]).pack(side=tk.LEFT,padx=2)
-        r3=tk.Frame(top,**pn); r3.pack(fill=tk.X,padx=8,pady=2)
+        r3=self._wraps(tk.Frame(top,**pn),padx=8,pady=2)
         self._btn(r3,"▶ Run missing",lambda:self._cmp_run("missing"),bg=C["green"],fg="#03130a").pack(side=tk.LEFT,padx=2)
         self._btn(r3,"Run all again",lambda:self._cmp_run("all"),bg=C["border"]).pack(side=tk.LEFT,padx=2)
         self._btn(r3,"Run this cell",lambda:self._cmp_run("sel"),bg=C["border"]).pack(side=tk.LEFT,padx=2)
@@ -26774,7 +27136,7 @@ class App(tk.Tk):
         self._cmp_status.pack(fill=tk.X,padx=10)
         self._cmp_status.bind("<Configure>",lambda e:self._cmp_status.config(wraplength=max(300,e.width-16)))
         r4p=tk.Frame(top,**pn); r4p.pack(fill=tk.X,padx=8,pady=(2,2))
-        r4=tk.Frame(r4p,**pn); r4.pack(fill=tk.X); self._cmp_bar_std=r4
+        r4=self._wraps(tk.Frame(r4p,**pn)); self._cmp_bar_std=r4
         rs=tk.Frame(r4p,**pn); self._cmp_bar_sce=rs                 # the short-channel grid's extras
         if not hasattr(self,"cmp_sce_vd"):
             self.cmp_sce_vd=tk.StringVar(value="hi"); self.cmp_sce_fine=tk.BooleanVar(value=False)
@@ -26815,7 +27177,7 @@ class App(tk.Tk):
         self._cmp_pt_scale=sc
         self._cmp_pt_lbl=tk.Label(r4,text="",**pn,fg=C["text"],font=self.F["small"],width=16,anchor="w")
         self._cmp_pt_lbl.pack(side=tk.LEFT)
-        self._check(r4,"same colour scale",self.cmp_same,self._cmp_draw)
+        self._cmp_same_cb=self._check(r4,"same colour scale",self.cmp_same,self._cmp_draw)
         self._check(r4,"equipotentials",self.cmp_eq,self._cmp_draw)
         self._check(r4,"curves in one plot",self.cmp_overlay,self._cmp_draw)
         self._check(r4,"log |I|",self.cmp_log,self._cmp_draw)
@@ -26830,6 +27192,7 @@ class App(tk.Tk):
         self._scale_fig(self._cmp_fig,1.)        # 100 dpi like the main window's plots, whatever figure.dpi a matplotlibrc sets
         self._cmp_cv.mpl_connect("button_press_event",self._cmp_click)
         self._cmp_cv.mpl_connect("pick_event",self._cmp_pick)
+        self._cmp_fit=None; self._cmp_cv.mpl_connect("resize_event",lambda e:self._cmp_fit and self._cmp_fit())
         cols=[c for c,_,_ in self.CMP_COLS]
         tv=ttk.Treeview(tf,columns=cols,show="headings",height=5,selectmode="browse")
         for c,lab,w in self.CMP_COLS:
@@ -26842,7 +27205,13 @@ class App(tk.Tk):
         tv.bind("<<TreeviewSelect>>",lambda e:self._cmp_tv_sel())
         self._cmp_tv=tv
         top.protocol("WM_DELETE_WINDOW",self._cmp_close)
-        self._cmp_titlebar(); self._cmp_reload()
+        self._cmp_titlebar(); self._cmp_reload(); self._fit_window(top)
+        def table():                                      # (the plot asks for more than a small screen has: keep the table in sight)
+            try:
+                h=pw.winfo_height(); t=tf.winfo_reqheight()
+                if h>300 and h-pw.sashpos(0)<t: pw.sashpos(0,h-min(t,h//3))
+            except tk.TclError: pass
+        top.after(250,table)
     # ── file
     def _cmp_titlebar(self):
         p=self._cmp.get("_path")
@@ -27109,45 +27478,28 @@ class App(tk.Tk):
         """The halo grid of 0.3.2 (four rows: halo / no halo at the linear and the saturation drain voltage)."""
         return self._cmp.get("title")==HALO_CMP_TITLE and len(self._cmp.get("rows") or [])==2*len(HALO_ROWS)
     def _cmp_bars(self):
-        """The short-channel and BJT grids' own views (radio buttons next to
-        Maps and Curves; those two hidden for the BJT grid) and their extras
-        bars: shown only while that grid is loaded."""
-        sce=self._cmp_is_sce(); bjt=self._cmp_is_bjt(); halo=self._cmp_is_halo()
-        try:
-            for rb in self._cmp_halo_rb:
-                if halo: rb.pack(side=tk.LEFT,padx=3,before=self._cmp_qty_cb)
-                else: rb.pack_forget()
-            if not halo and self.cmp_view.get()=="rolloff": self.cmp_view.set("curves")
-            mc=self._cmp_is_mc()
-            for rb in self._cmp_mc_rb:
-                if mc: rb.pack(side=tk.LEFT,padx=3,before=self._cmp_qty_cb)
-                else: rb.pack_forget()
-            if not mc and self.cmp_view.get()=="spread": self.cmp_view.set("curves")
-            for rb in self._cmp_sce_rb:
-                if sce: rb.pack(side=tk.LEFT,padx=3,before=self._cmp_qty_cb)
-                else: rb.pack_forget()
-            for rb in self._cmp_bjt_rb:
-                if bjt: rb.pack(side=tk.LEFT,padx=3,before=self._cmp_qty_cb)
-                else: rb.pack_forget()
-            if bjt:
-                self._cmp_bar_sce.pack_forget(); self._cmp_bar_bjt.pack(fill=tk.X,pady=(2,0))
-                for w in (self._cmp_pt_hdr,self._cmp_pt_scale,self._cmp_pt_lbl,self._cmp_qty_cb): w.pack_forget()
-                if self.cmp_view.get() not in ("bjt_char","bjt_maps"): self.cmp_view.set("bjt_char")
-                return
-            self._cmp_bar_bjt.pack_forget()
-            if not self._cmp_qty_cb.winfo_manager(): self._cmp_qty_cb.pack(side=tk.LEFT,padx=(8,2),after=self._cmp_bjt_rb[-1])
-            if self.cmp_view.get() in ("bjt_char","bjt_maps"): self.cmp_view.set("maps")
-            if sce:
-                self._cmp_bar_sce.pack(fill=tk.X,pady=(2,0))
-                for w in (self._cmp_pt_hdr,self._cmp_pt_scale,self._cmp_pt_lbl): w.pack_forget()
-            else:
-                if not self._cmp_pt_hdr.winfo_manager():
-                    self._cmp_pt_hdr.pack(side=tk.LEFT,after=self._cmp_qty_cb)
-                    self._cmp_pt_scale.pack(side=tk.LEFT,padx=2,after=self._cmp_pt_hdr)
-                    self._cmp_pt_lbl.pack(side=tk.LEFT,after=self._cmp_pt_scale)
-                self._cmp_bar_sce.pack_forget()
-                if self.cmp_view.get() in ("depletion","barrier","transfer"): self.cmp_view.set("maps")
-        except Exception: pass
+        try: self._cmp_bars_(); self._cmp_bar_std.relay()
+        except tk.TclError: pass                          # (the window is closing)
+    def _cmp_bars_(self):
+        """The short-channel, BJT, halo and Monte-Carlo grids' own views (radio buttons next to Maps and
+        Curves), the field and its point (not for the BJT grid) and their extras bars: shown only
+        while that grid is loaded."""
+        sce=self._cmp_is_sce(); bjt=self._cmp_is_bjt(); halo=self._cmp_is_halo(); mc=self._cmp_is_mc()
+        L=dict(side=tk.LEFT); v=self.cmp_view.get()
+        for ws,on,kw in ((self._cmp_halo_rb,halo,dict(L,padx=3)),(self._cmp_mc_rb,mc,dict(L,padx=3)),
+                         (self._cmp_sce_rb,sce,dict(L,padx=3)),(self._cmp_bjt_rb,bjt,dict(L,padx=3)),
+                         ([self._cmp_qty_cb],not bjt,dict(L,padx=(8,2))),([self._cmp_pt_hdr],not (sce or bjt),L),
+                         ([self._cmp_pt_scale],not (sce or bjt),dict(L,padx=2)),([self._cmp_pt_lbl],not (sce or bjt),L)):
+            for w in ws:                                  # (each one before the first check box, which is always there)
+                w.pack_forget()
+                if on: w.pack(before=self._cmp_same_cb,**kw)
+        for bar,on in ((self._cmp_bar_sce,sce),(self._cmp_bar_bjt,bjt)):
+            if on: bar.pack(fill=tk.X,pady=(2,0))
+            else: bar.pack_forget()
+        if bjt:
+            if v not in ("bjt_char","bjt_maps"): self.cmp_view.set("bjt_char")
+        elif v=="rolloff" and not halo or v=="spread" and not mc: self.cmp_view.set("curves")
+        elif v in ("bjt_char","bjt_maps") or v in ("depletion","barrier","transfer") and not sce: self.cmp_view.set("maps")
     def _cmp_sce_reload(self):
         """The short-channel grid's cells: the comparison's folder first, then
         the results that come with the program (the chosen mesh)."""
@@ -27382,6 +27734,7 @@ class App(tk.Tk):
         except Exception: return
         rows=self._cmp_rows()
         for k,vals in rows: tv.insert("","end",iid=k,values=vals)
+        self._fit_cols(tv,cell=230,sweep=170,pts=60,state=260)
         if self._cmp_sel in tv.get_children(): tv.selection_set(self._cmp_sel)
         cols=[c for c,_,_ in self.CMP_COLS]; keep={"cell","sweep","pts","dt","state"}
         used=[c for i,c in enumerate(cols) if c in keep or any(v[i] not in ("–","") for _,v in rows)]
@@ -27434,6 +27787,7 @@ class App(tk.Tk):
         return lo,(hi if hi>lo else lo+1e-9)
     def _cmp_draw(self):
         if getattr(self,"_cmp_top",None) is None or not self._cmp_top.winfo_exists(): return
+        self._cmp_fit=None
         if self._cmp_is_bjt():
             self._bjt_draw_into(self._cmp_fig,getattr(self,"_cmp_bjt",{}),
                                 self.cmp_view.get() if self.cmp_view.get() in ("bjt_char","bjt_maps") else "bjt_char",
@@ -27462,8 +27816,10 @@ class App(tk.Tk):
         if view=="curves" and self.cmp_overlay.get():
             self._cmp_overlay(fig); self._cmp_cv.draw_idle(); return
         maps=view=="maps"
-        gs=fig.add_gridspec(nr,nc,left=0.075,right=0.915 if maps else 0.985,top=0.86 if nr<4 else 0.89,bottom=0.075,
+        top_=lambda: 1.-max(0.14 if nr<4 else 0.11,min(1.15/fig.get_figheight(),0.3))   # (two lines of title, the headings)
+        gs=fig.add_gridspec(nr,nc,left=0.075,right=0.915 if maps else 0.985,bottom=0.075,top=top_(),
                             wspace=0.3,hspace=0.55 if nr<4 else 0.7)
+        self._cmp_fit=lambda: regrid(fig,gs,top=top_())
         sc=self._cmp_scale(q,kp) if (maps and self.cmp_same.get()) else None
         im=None; qlab,qunit=next(((l,u) for k,l,u in CMP_QTY if k==q),("",""))
         for r in range(nr):
@@ -27475,8 +27831,11 @@ class App(tk.Tk):
                                   fontweight="bold",picker=True)
                     t._cmp_hdr=("column",c)
                 if c==0:
-                    t=ax.annotate(cmp["rows"][r],xy=(0.,0.5),xycoords="axes fraction",xytext=(-50,0),
-                                  textcoords="offset points",rotation=90,ha="center",va="center",fontsize=10.5,
+                    hd=str(cmp["rows"][r]); fit=int(1.35*ax.get_position().height*fig.get_figheight()*72./6.4)
+                    small=len(hd)>fit                                        # (~6.4 pt a letter; the row and part of its gap)
+                    if small: hd=textwrap.fill(hd,max(int(fit*6.4/4.9),8))
+                    t=ax.annotate(hd,xy=(0.,0.5),xycoords="axes fraction",xytext=(-50,0),
+                                  textcoords="offset points",rotation=90,ha="center",va="center",fontsize=8 if small else 10.5,
                                   color=C["text"],fontweight="bold",picker=True)
                     t._cmp_hdr=("row",r)
                 cell=cmp["cells"].get(k); d=self._cmp_data.get(k)
@@ -27511,7 +27870,7 @@ class App(tk.Tk):
         sub=(f"{qlab} - {'same colour scale for all' if sc else 'own colour scale per cell'}; white lines: depletion "
              f"edges, dashed: junctions" if maps else "I-V curve of every cell (its own sweep), or I(t) of a transient; "
              "BV / V_th / I_RM marked, grey dots: below the solver's resolution")
-        fig.suptitle(f"{cmp['title']}   ·   {sub}",color=C["text"],fontsize=10.5,y=0.985)
+        fig.suptitle(f"{cmp['title']}   ·   {sub}",color=C["text"],fontsize=10.5,y=0.985,wrap=True)
         self._cmp_cv.draw_idle()
     def _cmp_map(self,ax,d,q,kp,sc,xlabel=True):
         from matplotlib.colors import ListedColormap
@@ -27624,7 +27983,8 @@ class App(tk.Tk):
         if bvv is not None:
             sgn=-1. if (len(V) and np.nanmean(V)<0) else 1.
             ax.axvline(sgn*bvv,color=C["red"],ls="--" if "BV" in m else ":",lw=1.1,alpha=0.85)
-            if label is None: ax.text(sgn*bvv,0.97,f" BV {'' if 'BV' in m else '≈ '}{bvv:.4g} V",color=C["red"],
+            x0_,x1_=ax.get_xlim(); right=(sgn*bvv-x0_)>0.6*(x1_-x0_)
+            if label is None: ax.text(sgn*bvv,0.97,f" BV {'' if 'BV' in m else '≈ '}{bvv:.4g} V ",color=C["red"],ha="right" if right else "left",
                                       fontsize=7,va="top",transform=ax.get_xaxis_transform())
         if m.get("Vth") is not None and m["Vth"]==m["Vth"]: ax.axvline(m["Vth"],color=C["yellow"],ls=":",lw=1)
         if label is None:
@@ -27652,10 +28012,15 @@ class App(tk.Tk):
             ax.text(0.5,0.5,"nothing computed yet - ▶ Run missing",ha="center",va="center",transform=ax.transAxes,color=C["sub"])
             return
         ax.set_xlabel(getattr(self,"_cmp_xl","swept voltage (V)"),fontsize=9); ax.set_ylabel(ylab or "",fontsize=9); ax.grid(True,lw=0.3,ls="--")
-        ax.legend(fontsize=7.5,loc="upper left",bbox_to_anchor=(1.01,1.0),framealpha=0.7)
+        lg=ax.legend(fontsize=7.5,loc="upper left",bbox_to_anchor=(1.01,1.0),framealpha=0.7)
+        def room():                                        # (the plot leaves the names beside it the width they need)
+            try: w=lg.get_window_extent(fig.canvas.get_renderer()).width/max(fig.bbox.width,1.)
+            except Exception: w=0.23
+            fig.subplots_adjust(right=min(0.97,max(0.45,0.975-w)))
+        room(); self._cmp_fit=room
         what=(f"the transfer curves at V_D = {SCE_VDD:g} V of all nine (colour: architecture, line: channel length)"
               if self._cmp_is_sce() else "all cells in one plot (dashed: BV; grey dots: below the solver's resolution)")
-        fig.suptitle(f"{self._cmp['title']}   ·   {what}",color=C["text"],fontsize=10.5)
+        fig.suptitle(f"{self._cmp['title']}   ·   {what}",color=C["text"],fontsize=10.5,wrap=True)
     def _cmp_png(self):
         p=filedialog.asksaveasfilename(parent=self._cmp_top,defaultextension=".png",
                                        filetypes=[("PNG","*.png"),("PDF","*.pdf"),("SVG","*.svg")],
@@ -27736,9 +28101,9 @@ class App(tk.Tk):
                     (self.m_te,"metal_te"),(self.m_sbt,"metal_tunnel"),(self.m_ii,"avalanche"),
                     (self.m_inc,"ionisation"),(self.m_btb,"btbt"),(self.m_btbnl,"btbt_nonlocal"),(self.m_trd,"trapdyn"),
                     (self.m_fd,"fermi_dirac")):
-            v.set(so[k] if k in so else (False if k in ("qc","lombardi","tunnel","avalanche","btbt","btbt_nonlocal","trapdyn",
-                                                        "fermi_dirac") else
-                                         True if k in ("metal_te","metal_tunnel","ionisation") else v.get()))
+            v.set(so[k] if k in so else dict(T=300.,max_p=2000,max_c=1000,max_g=500,tol_p=1e-8,tol_c=1e-6).get(
+                  k,k in ("bgn","tau","vsat","metal_te","metal_tunnel","ionisation")))    # (not what the device before had)
+        self.iv_refine.set(True); self.amr_on.set(False)
         self.tau0.set(str(so.get("tau0","") or ""))
         _sh=selfheat_settings(so); self.sh_on.set(_sh["on"]); self.sh_local.set(_sh["local"])
         self.sh_sinks.set(", ".join(f"{k}={sink_fmt(v)}" for k,v in _sh["sinks"].items()))
@@ -27753,7 +28118,7 @@ class App(tk.Tk):
         trs=d.get("transient") or {}
         self._tr_apply(dict(trs,tgt=trs.get("tgt") or sw.get("tgt")))
         self.run_mode.set(d.get("run","sweep") if d.get("run") in ("sweep","transient","ac") else "sweep"); self._run_mode_changed()
-        self.trd=None; self._plot_tr()
+        self.trd=None; self._plot_tr(); self.acd=None; self._plot_ac()
         self._rfr(redraw=False); self._rfi(redraw=False); self._rfc(redraw=False); self._rfd(redraw=False); self._show_sheets()
         self._def_centre(); self._def_sc_whole()
         self.t_name.config(text=self.tname); self.t_cat.config(text=label or f"from {os.path.basename(p)}")
@@ -27763,10 +28128,10 @@ class App(tk.Tk):
         else: self._doc_insert(self.t_doc,self.tdesc+f"\n\n(loaded from {p})" if self.tdesc else f"Device loaded from {p}")
         self.t_doc.configure(state="disabled"); self.tmpl_btn.config(text=self.tname[:30])
         self.sol=None; self.ivd=None; self._clear_solution_plots(); self._fill_results(None)
-        self._fresh_cuts=True
         view=self.tmeta.get("view")
         if view: self.sec_plane.set(view[0]); self._sec_range(view[1])
-        else: self._sec_range(None)
+        else: self.sec_plane.set("XY"); self._sec_range(None)
+        self._first_cuts(TEMPLATES[base]().get("cut") if base in TEMPLATES else None)
         self._mesh_update()
         if label is None: self.sv.set(f"Opened {p}"); self._log(f"Device opened from {p}")
         self._new_device_note()
@@ -27830,6 +28195,7 @@ class App(tk.Tk):
             mk=f"topic{k}"; t.mark_set(mk,"end-1c"); t.mark_gravity(mk,"left")
             self._help_marks.append((title,mk)); lb.insert("end",title)
             render_markup(t,body); t.insert("end","\n")
+        lb.configure(width=0)                                   # as wide as its longest title
         t.configure(state="disabled"); self._help_text=t; self._help_list=lb
         lb.bind("<<ListboxSelect>>",lambda _:(lb.curselection() and t.yview(self._help_marks[lb.curselection()[0]][1])))
         state={"last":"1.0"}
@@ -27843,8 +28209,10 @@ class App(tk.Tk):
                 end=f"{idx}+{len(s)}c"; t.tag_add("hit",idx,end); first=first or idx; idx=end
             nxt=t.search(s,state["last"],nocase=True,stopindex="end") or first
             if nxt: t.see(nxt); state["last"]=f"{nxt}+{len(s)}c"
+            none.configure(text="" if nxt else f"no '{s[:40]}' in the help")
         e.bind("<Return>",find)
         self._btn(bar,"Find next",find,bg=C["border"]).pack(side=tk.LEFT,padx=4)
+        none=tk.Label(bar,text="",bg=C["panel"],fg=C["yellow"],font=self.F["ui"]); none.pack(side=tk.LEFT,padx=4)
         self._btn(bar,"Close",top.destroy,bg=C["border"]).pack(side=tk.RIGHT,padx=4)
         if topic: self._help_goto(topic)
     def _help_goto(self,topic):
@@ -27902,17 +28270,22 @@ class App(tk.Tk):
 
     def _browse_templates(self):
         if self._browser is not None and self._browser.winfo_exists():
-            self._browser.deiconify(); self._browser.lift(); return
-        top=self._text_window("Device template library",1000,640); self._browser=top
+            self._browser.deiconify(); self._browser.lift(); self._browser_at(self.tname); return
+        top=self._text_window("Device template library",1100,660); self._browser=top
         pw=ttk.PanedWindow(top,orient=tk.HORIZONTAL); pw.pack(fill=tk.BOTH,expand=True,padx=6,pady=6)
         lf=tk.Frame(pw,bg=C["panel"])
         tv=ttk.Treeview(lf,show="tree",selectmode="browse")
         vs=ttk.Scrollbar(lf,orient="vertical",command=tv.yview); tv.configure(yscrollcommand=vs.set)
         tv.pack(side=tk.LEFT,fill=tk.BOTH,expand=True); vs.pack(side=tk.RIGHT,fill=tk.Y)
-        tv.column("#0",width=300)
+        rows={}
         for cat,names in template_groups():
             p=tv.insert("","end",text=cat,open=True)
-            for n in names: tv.insert(p,"end",text=n,values=(n,))
+            for n in names: rows[n]=tv.insert(p,"end",text=n,values=(n,))
+        try:                                                    # wide enough for (nearly) every name
+            f=tkfont.Font(font=ttk.Style(self).lookup("Treeview","font") or "TkDefaultFont")
+            w=max([f.measure(n)+56 for n in rows]+[f.measure(c)+30 for c,_ in template_groups()])
+        except tk.TclError: w=300
+        tv.column("#0",width=min(max(w,300),480))
         rf=tk.Frame(pw,bg=C["panel"])
         fr,t=self._styled_text(rf); fr.pack(fill=tk.BOTH,expand=True)
         bb=tk.Frame(rf,bg=C["panel"]); bb.pack(fill=tk.X,pady=4)
@@ -27925,12 +28298,18 @@ class App(tk.Tk):
             n=v[0]; sel["n"]=n
             t.configure(state="normal"); t.delete("1.0","end")
             t.insert("end",n+"\n","h1"); self._doc_insert(t,template_doc(n),"uib"); t.configure(state="disabled")
-        def load(_=None):
+        def load(e=None):
+            if e is not None and not tv.item(tv.identify_row(e.y),"values"): return      # (a heading: it folds)
             if sel["n"]: self._load(sel["n"])
+        def at(n):
+            """Show the device that is in the editor."""
+            if n in rows: tv.see(rows[n]); tv.selection_set(rows[n]); tv.focus(rows[n])
+        self._browser_at=at
         tv.bind("<<TreeviewSelect>>",show); tv.bind("<Double-1>",load)
         self._btn(bb,"Load this device",load,bg="#0a8f5a",font=self.F["uib"]).pack(side=tk.LEFT,padx=6)
         self._btn(bb,"Close",top.destroy,bg=C["border"]).pack(side=tk.RIGHT,padx=6)
         pw.add(lf,weight=0); pw.add(rf,weight=1)
+        at(self.tname)
 
 
 if __name__=="__main__":
