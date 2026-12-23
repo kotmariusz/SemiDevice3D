@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install Simulatoriusz on Windows (double-click install.bat, which runs this).
+"""Install SemiDevice3D on Windows (double-click install.bat, which runs this).
 
   1. checks this Python: 64-bit, 3.9 or newer, with Tk 8.6+;
   2. makes a private Python environment in .venv and installs the packages
@@ -8,7 +8,7 @@
      the sources (the release zip has one), else builds it with a MinGW-w64
      gcc (semibuild.py), else says how to get one;
   4. a short self-test (validate.py sections 1, 3, 5, then the window is opened once);
-  5. Simulatoriusz.bat (no console) and "Simulatoriusz (console).bat" (shows error
+  5. SemiDevice3D.bat (no console) and "SemiDevice3D (console).bat" (shows error
      messages) in this folder, and shortcuts in the Start menu and on the
      Desktop.
 
@@ -47,9 +47,9 @@ def die(msg):
 
 # Not passed on to the programs started here: variables an IDE (Spyder, VS
 # Code, PyCharm) sets for its own Python - the .venv Python would load the
-# IDE's packages or its inline matplotlib backend - and SIMULATORIUSZ_SO, which
+# IDE's packages or its inline matplotlib backend - and SEMIDEVICE3D_SO, which
 # would make the self-test load another core than the one in this folder.
-DROP_VARS = ("PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "MPLBACKEND", "SIMULATORIUSZ_SO")
+DROP_VARS = ("PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "MPLBACKEND", "SEMIDEVICE3D_SO")
 
 # Windows exit codes of a crashed program
 CRASH = {0xC0000005: "access violation", 0xC00000FD: "stack overflow",
@@ -106,11 +106,11 @@ def check_python():
     exe = sys.executable.lower()
     if "spyder" in exe or os.path.isdir(os.path.join(sys.base_prefix, "conda-meta")):
         note("this Python belongs to " + ("Spyder" if "spyder" in exe else "a conda environment (Anaconda)")
-             + "; .venv will depend on it, and an update of it can break Simulatoriusz.")
+             + "; .venv will depend on it, and an update of it can break SemiDevice3D.")
         note("Recommended: install Python from python.org, then double-click install.bat.")
-    if os.environ.get("SIMULATORIUSZ_SO"):
-        note(f"SIMULATORIUSZ_SO is set ({os.environ['SIMULATORIUSZ_SO']}): the self-test uses the core in this folder;")
-        note("Simulatoriusz itself would load that file - remove the variable when you are done testing it.")
+    if os.environ.get("SEMIDEVICE3D_SO"):
+        note(f"SEMIDEVICE3D_SO is set ({os.environ['SEMIDEVICE3D_SO']}): the self-test uses the core in this folder;")
+        note("SemiDevice3D itself would load that file - remove the variable when you are done testing it.")
 
 
 def venv_home():
@@ -127,7 +127,7 @@ def venv_home():
 
 
 def make_venv():
-    say("Python packages (in .venv, private to Simulatoriusz)")
+    say("Python packages (in .venv, private to SemiDevice3D)")
     base = os.path.normcase(os.path.dirname(os.path.abspath(getattr(sys, "_base_executable", "") or sys.executable)))
     home = venv_home()
     if os.path.isfile(VPY) and home and home != base:
@@ -135,7 +135,7 @@ def make_venv():
         note(f".venv was made from another Python ({home}); making it again")
         shutil.rmtree(VENV, ignore_errors=True)
         if os.path.exists(VPY):
-            die("could not remove the old .venv - close Simulatoriusz and run install.bat again")
+            die("could not remove the old .venv - close SemiDevice3D and run install.bat again")
     if not os.path.isfile(VPY):
         if not run([sys.executable, "-m", "venv", VENV]):
             die("could not make the environment .venv (is this folder writable?)")
@@ -176,7 +176,7 @@ def self_test(portable):
         if run([VPY, os.path.join(HERE, "semibuild.py"), "--portable"]) and run(v):
             return start_test()
     die("the self-test failed - please report it (with the text above) at\n"
-        "    https://github.com/kotmariusz/Simulatoriusz/issues")
+        "    https://github.com/kotmariusz/SemiDevice3D/issues")
 
 
 def start_test():
@@ -185,23 +185,24 @@ def start_test():
     say("does the window open?  (it shows for a moment)")
     if not run([VPY, os.path.join(HERE, "main.py"), "--check-start"]):
         die("the self-test passed, but the window does not open - please report it (with the text above) at\n"
-            "    https://github.com/kotmariusz/Simulatoriusz/issues\n"
+            "    https://github.com/kotmariusz/SemiDevice3D/issues\n"
             "    A newer Python from https://www.python.org/downloads/windows/ may help: install it, then run\n"
             "    install.bat again.")
 
 
 def launchers():
     say("launchers in this folder")
-    a = os.path.join(HERE, "Simulatoriusz.bat")
-    b = os.path.join(HERE, "Simulatoriusz (console).bat")
+    a = os.path.join(HERE, "SemiDevice3D.bat")
+    b = os.path.join(HERE, "SemiDevice3D (console).bat")
     with open(a, "w", encoding="ascii", newline="\r\n") as f:
-        f.write('@echo off\nrem start Simulatoriusz without a console window (made by install.bat)\n'
+        f.write('@echo off\nrem start SemiDevice3D without a console window (made by install.bat)\n'
                 'start "" "%~dp0.venv\\Scripts\\pythonw.exe" "%~dp0main.py" %*\n')
     with open(b, "w", encoding="ascii", newline="\r\n") as f:
-        f.write('@echo off\nrem start Simulatoriusz with a console that shows its messages (made by install.bat)\n'
+        f.write('@echo off\nrem start SemiDevice3D with a console that shows its messages (made by install.bat)\n'
                 'chcp 65001 >nul\n"%~dp0.venv\\Scripts\\python.exe" "%~dp0main.py" %*\npause\n')
     note(os.path.basename(a)); note(os.path.basename(b))
-    for old in ("SemiSim3D.bat", "SemiSim3D (console).bat"):      # the name up to 0.3.4
+    for old in ("SemiSim3D.bat", "SemiSim3D (console).bat",       # the names up to 0.3.4
+                "Simulatoriusz.bat", "Simulatoriusz (console).bat"):      # and of a test version of 0.4
         try:
             os.remove(os.path.join(HERE, old))
         except OSError:
@@ -211,23 +212,25 @@ def launchers():
 PS_SHORTCUTS = r"""
 $ErrorActionPreference = 'Stop'
 $ws = New-Object -ComObject WScript.Shell
-$start = Join-Path ([Environment]::GetFolderPath('Programs')) 'Simulatoriusz.lnk'
-$desk  = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Simulatoriusz.lnk'
+$start = Join-Path ([Environment]::GetFolderPath('Programs')) 'SemiDevice3D.lnk'
+$desk  = Join-Path ([Environment]::GetFolderPath('Desktop')) 'SemiDevice3D.lnk'
 foreach ($p in @($start, $desk)) {
     $s = $ws.CreateShortcut($p)
     $s.TargetPath = $env:SS_TARGET
     $s.Arguments = '"' + $env:SS_MAIN + '"'
     $s.WorkingDirectory = $env:SS_DIR
     $s.IconLocation = $env:SS_ICON + ',0'
-    $s.Description = 'Simulatoriusz - 3D semiconductor device simulator'
+    $s.Description = 'SemiDevice3D - 3D semiconductor device simulator'
     $s.Save()
     Write-Output $p
 }
-# up to 0.3.4 the program was SemiSim 3D: take away its shortcuts when they start
-# this folder's program (those of an older version in its own folder stay)
+# the names up to 0.3.4 and of a test version of 0.4: take away their shortcuts when they
+# start this folder's program (those of an older version in its own folder stay)
 foreach ($p in @($start, $desk)) {
-    $o = Join-Path (Split-Path $p) 'SemiSim 3D.lnk'
-    if ((Test-Path $o) -and ($ws.CreateShortcut($o).WorkingDirectory -eq $env:SS_DIR)) { Remove-Item $o }
+    foreach ($n in @('SemiSim 3D.lnk', 'Simulatoriusz.lnk')) {
+        $o = Join-Path (Split-Path $p) $n
+        if ((Test-Path $o) -and ($ws.CreateShortcut($o).WorkingDirectory -eq $env:SS_DIR)) { Remove-Item $o }
+    }
 }
 """
 
@@ -241,13 +244,13 @@ def shortcuts():
                             "-Command", PS_SHORTCUTS], env=env, capture_output=True, text=True,
                            encoding="utf-8", errors="replace", timeout=120, creationflags=NO_WINDOW)
     except Exception as e:
-        note(f"no shortcuts ({e}); start Simulatoriusz.bat in this folder instead"); return
+        note(f"no shortcuts ({e}); start SemiDevice3D.bat in this folder instead"); return
     if r.returncode == 0:
         for line in r.stdout.strip().splitlines():
             note(line)
     else:
         note("no shortcuts (PowerShell said: " + (r.stderr.strip().splitlines() or ["?"])[-1] + ")")
-        note("start Simulatoriusz.bat in this folder instead")
+        note("start SemiDevice3D.bat in this folder instead")
 
 
 def main(argv):
@@ -255,7 +258,7 @@ def main(argv):
         die("install_win.py is for Windows; on Linux, WSL2 and macOS run:  bash install.sh")
     no_sc = "--no-shortcuts" in argv
     portable = "--portable" in argv
-    print(f"Simulatoriusz - installing in {HERE}", flush=True)
+    print(f"SemiDevice3D - installing in {HERE}", flush=True)
     check_python()
     make_venv()
     core(portable)
@@ -263,8 +266,8 @@ def main(argv):
     launchers()
     if not no_sc:
         shortcuts()
-    say("done.  Start Simulatoriusz from the Start menu, the Desktop shortcut or Simulatoriusz.bat")
-    note("if it does not start, use 'Simulatoriusz (console).bat' to see why")
+    say("done.  Start SemiDevice3D from the Start menu, the Desktop shortcut or SemiDevice3D.bat")
+    note("if it does not start, use 'SemiDevice3D (console).bat' to see why")
     return 0
 
 

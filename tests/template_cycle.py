@@ -25,8 +25,8 @@ ap.add_argument("--sweep", action="store_true"); ap.add_argument("--reverse", ac
 ap.add_argument("--max", type=float, default=900.); ap.add_argument("--only", nargs="*", default=None)
 ap.add_argument("--no-leftovers", action="store_true", help="do not leave non-default settings before each load")
 a = ap.parse_args()
-TMP = tempfile.mkdtemp(prefix="simulatoriusz_cycle_")
-os.environ["HOME"] = TMP; os.environ["SIMULATORIUSZ_SETTINGS"] = os.path.join(TMP, "settings.json")
+TMP = tempfile.mkdtemp(prefix="semidevice3d_cycle_")
+os.environ["HOME"] = TMP; os.environ["SEMIDEVICE3D_SETTINGS"] = os.path.join(TMP, "settings.json")
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path.insert(0, HERE)
 import main as M  # noqa: E402
 

@@ -20,10 +20,10 @@ for _s in (sys.stdout, sys.stderr):        # a Windows console may not be UTF-8
     except Exception:
         pass
 if "--flat" in sys.argv:
-    os.environ["SIMULATORIUSZ_FLAT_BUTTONS"] = "1"
-TMP = tempfile.mkdtemp(prefix="simulatoriusz_smoke_")                  # every file the test writes
+    os.environ["SEMIDEVICE3D_FLAT_BUTTONS"] = "1"
+TMP = tempfile.mkdtemp(prefix="semidevice3d_smoke_")                  # every file the test writes
 os.environ["HOME"] = TMP                                         # fresh settings file (Linux, macOS)
-os.environ["SIMULATORIUSZ_SETTINGS"] = os.path.join(TMP, "settings.json")   # ... and on Windows
+os.environ["SEMIDEVICE3D_SETTINGS"] = os.path.join(TMP, "settings.json")   # ... and on Windows
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
 import main as M  # noqa: E402
@@ -50,7 +50,7 @@ def pump(t=0.3):
         app.update(); time.sleep(0.02)
 
 
-SLOW = float(os.environ.get("SIMULATORIUSZ_SMOKE_SLOW") or 1)     # a slow computer: the solver may take this many times longer
+SLOW = float(os.environ.get("SEMIDEVICE3D_SMOKE_SLOW") or 1)     # a slow computer: the solver may take this many times longer
 
 
 def wait(tmax=300):
@@ -61,7 +61,7 @@ def wait(tmax=300):
     pump(0.8)
 
 
-ONLY = os.environ.get("SIMULATORIUSZ_SMOKE_ONLY", "")             # run only the steps whose name contains this
+ONLY = os.environ.get("SEMIDEVICE3D_SMOKE_ONLY", "")             # run only the steps whose name contains this
 
 
 def step(name, fn):
@@ -673,33 +673,47 @@ try:
         app._pc_cm["phi"].set("viridis"); app._pc_set_cmap("phi")
         app._pc_pal.set("Tableau 10"); app._pc_set_palette(); pump(0.6)
         assert M.cmap_for("phi") == "viridis" and M.TCOLS[0] == M.LINE_PALETTES["Tableau 10"][0]
-        st = json.load(open(os.environ["SIMULATORIUSZ_SETTINGS"], encoding="utf-8"))
+        st = json.load(open(os.environ["SEMIDEVICE3D_SETTINGS"], encoding="utf-8"))
         assert st.get("theme") == "Light" and st["plot_colors"]["cmaps"]["phi"] == "viridis", st
         app._set_theme("Dark"); pump(0.8)
         bad = []; stale(app, light - dark, bad)
         assert not bad, bad[:5]
         app._pc_reset(); pump(0.6)
-        assert M.cmap_for("phi") == "RdBu_r" and M.TCOLS[0] == M.LINE_PALETTES["Simulatoriusz bright"][0]
+        assert M.cmap_for("phi") == "RdBu_r" and M.TCOLS[0] == M.LINE_PALETTES["SemiDevice3D bright"][0]
         for w in (app._pc_top, app._cmp_top, app._helpwin): w.destroy()
         pump(0.3)
     step("themes (dark ↔ light, live) and plot colours", themes)
 
-    def oldname():                       # the settings of SemiSim 3D (up to 0.3.4) on the first start under the new name
+    def oldname():                       # the settings of an earlier name (SemiSim 3D up to 0.3.4) on the first start under the new one
         import json
         keep = M.SETTINGS_FILE, M.OLD_SETTINGS
-        M.SETTINGS_FILE, M.OLD_SETTINGS = os.path.join(TMP, "new.json"), os.path.join(TMP, "old.json")
+        M.SETTINGS_FILE, M.OLD_SETTINGS = os.path.join(TMP, "new.json"), (os.path.join(TMP, "newer.json"), os.path.join(TMP, "old.json"))
         try:
-            with open(M.OLD_SETTINGS, "w", encoding="utf-8") as f:
+            with open(M.OLD_SETTINGS[1], "w", encoding="utf-8") as f:
                 json.dump(dict(theme="Light", plot_colors=dict(lines="SemiSim bright")), f)
             st = app._load_settings()
             assert st["theme"] == "Light" and st["plot_colors"]["lines"] in M.LINE_PALETTES, st
+            with open(M.OLD_SETTINGS[0], "w", encoding="utf-8") as f:       # the newer of two wins
+                json.dump(dict(theme="Dark", plot_colors=dict(lines="Simulatoriusz bright")), f)
+            st = app._load_settings()
+            assert st["theme"] == "Dark" and st["plot_colors"]["lines"] in M.LINE_PALETTES, st
             app._settings_put(theme="Dark")            # written under the new name; the old file stays as it was
             assert app._load_settings()["theme"] == "Dark" and os.path.isfile(M.SETTINGS_FILE)
-            assert json.load(open(M.OLD_SETTINGS, encoding="utf-8"))["theme"] == "Light"
+            assert json.load(open(M.OLD_SETTINGS[1], encoding="utf-8"))["theme"] == "Light"
         finally:
             M.SETTINGS_FILE, M.OLD_SETTINGS = keep
-        assert app.title().startswith("Simulatoriusz "), app.title()
+        assert app.title().startswith("SemiDevice3D "), app.title()
     step("0.4 the new name: the window title, the settings of SemiSim 3D taken over", oldname)
+
+    def word():                          # a word typed outside the fields; the same word in a field is only text
+        app.focus_force(); pump(0.2)
+        for ch in "symulatoriusz": app.event_generate("<KeyPress>", keysym=ch)
+        pump(0.5); top = app._symu; assert top.winfo_exists()
+        top.winfo_children()[0].event_generate("<Button-1>", x=5, y=5); pump(0.3); top.destroy(); pump(0.2)
+        en = M.tk.Entry(app); en.place(x=5, y=5); en.focus_force(); pump(0.2)
+        for ch in "simulatoriusz": en.event_generate("<KeyPress>", keysym=ch)
+        pump(0.2); assert en.get() == "simulatoriusz" and not app._symu.winfo_exists(), en.get(); en.destroy()
+    step("0.4 a word typed outside the fields", word)
 
     def window():
         app._toggle_drawer(); pump(0.4); app._toggle_drawer(); pump(0.4)
@@ -1069,7 +1083,7 @@ try:
         q = os.path.join(TMP, "text.json")
         with open(q, "w", encoding="utf-8") as f: f.write("not a device")
         M.filedialog.askopenfilename = lambda *a, **k: q
-        m = boxes(app._open_device); assert len(m) == 1 and "not a Simulatoriusz device file" in m[0], m
+        m = boxes(app._open_device); assert len(m) == 1 and "not a SemiDevice3D device file" in m[0], m
     step("0.4 files: names without a slash, a failed export says so, results chosen in Open device", files040)
 
     def layout040():                     # 0.4: the editor's pages fit their drawer, the red strip shows all its lines

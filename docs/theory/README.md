@@ -1,6 +1,6 @@
-# Simulatoriusz theory guide
+# SemiDevice3D theory guide
 
-This guide explains, model by model, what Simulatoriusz computes and how: the
+This guide explains, model by model, what SemiDevice3D computes and how: the
 physics behind each equation, the parameter values the program uses, the
 numerical method that solves it, where it lives in the code, a worked
 example to check by hand against the simulator, and the check in

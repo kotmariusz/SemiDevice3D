@@ -5,26 +5,28 @@ names of their time.
 
 ## 0.4.0 (2026-12-23) - breakdown voltage from the avalanche gain, power ruggedness (avalanche energy, short circuit, ESD pulses), a 650 V GaN HEMT with field plates; blocking devices solved directly, avalanche in the time domain
 
-- **A new name: Simulatoriusz**, 3D semiconductor device simulator. Up to
-  0.3.4 the program was called SemiSim 3D, and there is another "semisim" on
-  GitHub. What changes with it:
-  - The command is `simulatoriusz` (it was `semisim3d`), the launchers and
+- **A new name: SemiDevice3D**, 3D semiconductor device simulator. Up to
+  0.3.4 the program was called SemiSim 3D. I later found out that
+  [SemiSim](https://github.com/StunningLlama/SemiSim), an interactive 2D
+  semiconductor simulator, already had that name. The two projects are not
+  connected, and I'm sorry for any confusion. What changes with it:
+  - The command is `semidevice3d` (it was `semisim3d`), the launchers and
     shortcuts carry the new name, and the installers take away the old ones
     of the same folder.
   - Settings are taken over from `~/.semisim3d.json` on the first start and
-    kept in `~/.simulatoriusz.json` from then on.
+    kept in `~/.semidevice3d.json` from then on.
   - Devices, results and comparison grids saved by earlier versions open as
     before. Files saved by 0.4 carry the new name in their `format` field
-    (`simulatoriusz-device`), so 0.3.4 and earlier do not open them.
-  - Environment variables start with `SIMULATORIUSZ_` instead of `SEMISIM_`;
+    (`semidevice3d-device`), so 0.3.4 and earlier do not open them.
+  - Environment variables start with `SEMIDEVICE3D_` instead of `SEMISIM_`;
     the old names are not read any more.
-  - The repository is https://github.com/kotmariusz/Simulatoriusz; links to
+  - The repository is https://github.com/kotmariusz/SemiDevice3D; links to
     the old address lead there.
 - The README, the sources and the program's Help say whom to write to if your
   work is used here without a citation, if you would rather not have it used,
   or if the name gets in the way of yours.
 - **Windows and macOS again.** The 0.3.x patches were made for Linux and WSL2;
-  0.4 is checked on all three. `SIMULATORIUSZ_WCUR` set from Python now reaches
+  0.4 is checked on all three. `SEMIDEVICE3D_WCUR` set from Python now reaches
   the core on Windows as well. A core that `semiagent.py` has to build first (the
   first call after an update) no longer writes its messages into the JSON
   on standard output; they go to standard error. A gcc with the `win32` thread
@@ -114,7 +116,7 @@ names of their time.
   blocking device where Newton fails (an IGBT or a thyristor in forward
   blocking, an open base or emitter). The SiC JBS diode's sweep takes half a
   minute instead of more than six, the C4D's three minutes on one core instead
-  of forty on four, the 4H-SiC PiN's six seconds. `SIMULATORIUSZ_DIRECT=0` in the
+  of forty on four, the 4H-SiC PiN's six seconds. `SEMIDEVICE3D_DIRECT=0` in the
   environment turns it off.
 - A sweep that crosses the breakdown of such a device is followed back to a
   gain of 1 and reports that voltage; the I-V tab draws the gain beside the

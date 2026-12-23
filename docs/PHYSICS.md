@@ -1,4 +1,4 @@
-# How Simulatoriusz works: the physics and the numerics
+# How SemiDevice3D works: the physics and the numerics
 
 This page explains what the simulator computes and how it gets there: the
 equations, how they are put on a mesh, how the system is solved, how time
@@ -1168,7 +1168,7 @@ All five are made for this page by the scripts in [`anim/`](anim/):
   from `anim/scenes.py`; the stabilized-cycles numbers are illustrative
   (a ratio of 0.93), the formulas are the core's.
 * `pn_bias.gif` (`anim/pn_bias.py`) and `reverse_recovery.gif`
-  (`anim/reverse_recovery.py`) - computed by Simulatoriusz's core and drawn
+  (`anim/reverse_recovery.py`) - computed by SemiDevice3D's core and drawn
   with Matplotlib; they need only the program itself.
 
 ```bash
@@ -1178,4 +1178,4 @@ python3 docs/anim/make_gifs.py pn_bias reverse_recovery
 
 Manim needs its own installation (`pip install manim`, with LaTeX for the
 formulas; see its documentation); it is used only to make these pictures
-and is not needed to run Simulatoriusz.
+and is not needed to run SemiDevice3D.

@@ -1,6 +1,6 @@
 cff-version: 1.2.0
-message: "If you use Simulatoriusz in your work, please cite it as below."
-title: "Simulatoriusz: 3D semiconductor device simulator"
+message: "If you use SemiDevice3D in your work, please cite it as below."
+title: "SemiDevice3D: 3D semiconductor device simulator"
 type: software
 version: "0.4.0"
 date-released: "2026-12-23"
@@ -8,9 +8,9 @@ authors:
   - family-names: "Kot"
     given-names: "Mariusz"
 license: MIT
-repository-code: "https://github.com/kotmariusz/Simulatoriusz"
+repository-code: "https://github.com/kotmariusz/SemiDevice3D"
 abstract: >-
-  Simulatoriusz (called SemiSim 3D up to version 0.3.4) is a 3-D
+  SemiDevice3D (called SemiSim 3D up to version 0.3.4) is a 3-D
   drift-diffusion simulator for semiconductor devices with a Python/Tk
   interface and a C (OpenMP) core: box method on graded rectangular or
   triangular-prism meshes, Scharfetter-Gummel fluxes, a coupled Newton solver

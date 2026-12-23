@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Simulatoriusz 0.3.3 - the implant range table (RANGE_SI in main.py) from a
+"""SemiDevice3D 0.3.3 - the implant range table (RANGE_SI in main.py) from a
 binary-collision Monte Carlo of ions stopping in amorphous silicon.
 
     python3 tools/range_table.py                    # every ion, every energy (~10 min)
@@ -36,7 +36,7 @@ straggle dRl.  Statistical errors at 4000 ions: Rp ~0.5 %, dRp ~1.5 %,
 gamma ~0.04, beta ~0.15.
 
 The output is the Python literal of RANGE_SI (energies, Rp, dRp, dRl, gamma,
-beta per ion), pasted into main.py.  Written for Simulatoriusz; numpy only.
+beta per ion), pasted into main.py.  Written for SemiDevice3D; numpy only.
 """
 import argparse
 import math

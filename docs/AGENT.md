@@ -1,4 +1,4 @@
-# Simulatoriusz agent toolkit and AI assistant
+# SemiDevice3D agent toolkit and AI assistant
 
 `semiagent.py` is a set of tools that does without the window what the editor, ▶ Run and
 ↔ Sweep do, and checks the physics before and after a run. It is written for an AI
@@ -6,7 +6,7 @@ assistant (every command has a `--json` output), and it is just as usable by han
 of it the repository carries a Claude agent and a skill, so Claude can design, check, run,
 debug and judge devices for you.
 
-> **Status: experimental, like the rest of Simulatoriusz.** The checks are
+> **Status: experimental, like the rest of SemiDevice3D.** The checks are
 > estimates from closed-form theory; the simulations are checked against textbook theory,
 > not against measurements of real devices.
 
@@ -260,9 +260,9 @@ energy per cycle, validity).
 
 ## Using it with Claude
 
-- **Claude Code** in this repository: the agent `.claude/agents/simulatoriusz-device-engineer.md`
-  preloads the skill `.claude/skills/simulatoriusz-device-design` (workflow, file format, physics
-  rules, debugging). Ask for it by name, e.g. *"Use the simulatoriusz-device-engineer agent to
+- **Claude Code** in this repository: the agent `.claude/agents/semidevice3d-device-engineer.md`
+  preloads the skill `.claude/skills/semidevice3d-device-design` (workflow, file format, physics
+  rules, debugging). Ask for it by name, e.g. *"Use the semidevice3d-device-engineer agent to
   design a 1.2 kV 4H-SiC PiN diode, find its breakdown voltage and compare it with silicon."*
 - **Claude apps**: the same skill can be added to your account; Claude then needs the
   program's folder (a connected folder, or a clone of the repository).

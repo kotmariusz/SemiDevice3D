@@ -27,7 +27,7 @@ holes are from equilibrium with each other. An applied terminal voltage *is*
 a quasi-Fermi potential: an ohmic contact at $`V`$ pins
 $`\varphi_n = \varphi_p = V`$ at its nodes ([chapter 4](04-contacts-and-interfaces.md)).
 
-**The gauge.** A potential is only defined up to a constant. Simulatoriusz puts
+**The gauge.** A potential is only defined up to a constant. SemiDevice3D puts
 $`\psi = 0`$ at the intrinsic level of the device's *reference material*,
 which is the first semiconductor listed. Its "intrinsic work function"
 
@@ -146,7 +146,7 @@ $`\Delta E_c = \Delta\chi`$ at both heterojunctions. Both come out exact.
 ## 1.4 Band-gap narrowing
 
 Heavy doping shrinks the gap: the dopant band merges with the band edge,
-and the carriers screen each other. Simulatoriusz uses the apparent band-gap
+and the carriers screen each other. SemiDevice3D uses the apparent band-gap
 narrowing of Klaassen, Slotboom and de Graaff (1992), a function of the
 total doping $`N = N_D + N_A`$:
 

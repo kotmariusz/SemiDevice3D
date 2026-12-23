@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Simulatoriusz - installer for Linux (Ubuntu / Debian / WSL2, Fedora, Arch) and macOS.
+# SemiDevice3D - installer for Linux (Ubuntu / Debian / WSL2, Fedora, Arch) and macOS.
 #
 #   bash install.sh
 #
@@ -7,12 +7,12 @@
 #      (Linux: the distribution's packages; macOS: a virtual environment in .venv)
 #   2. builds the solver core for this computer (semibuild.py)
 #   3. runs a short self-test
-#   4. adds a launcher: the command 'simulatoriusz' (and on macOS Simulatoriusz.command,
+#   4. adds a launcher: the command 'semidevice3d' (and on macOS SemiDevice3D.command,
 #      which opens with a double click in Finder)
 #
 # Options (environment variables):
 #   PYTHON=/path/to/python3   use this Python
-#   SIMULATORIUSZ_VENV=1      Linux: NumPy/Matplotlib from pip in .venv instead of the distribution
+#   SEMIDEVICE3D_VENV=1      Linux: NumPy/Matplotlib from pip in .venv instead of the distribution
 #   NO_OPENMP=1               macOS: do not install libomp (the core is then single-threaded)
 set -u
 cd "$(dirname "$0")" || exit 1
@@ -22,7 +22,7 @@ note() { printf '   %s\n' "$*"; }
 die() { printf '!! %s\n' "$*" >&2; exit 1; }
 OS="$(uname -s)"
 VENV="$DIR/.venv"
-say "Simulatoriusz: installing in $DIR ($OS $(uname -m))"
+say "SemiDevice3D: installing in $DIR ($OS $(uname -m))"
 
 # a Python that is new enough and has a usable Tk (8.6 or newer)
 py_ok() {
@@ -99,7 +99,7 @@ linux_setup() {
     if [ -z "$PY" ]; then need="python"
     else
         "$PY" -c "import tkinter" >/dev/null 2>&1 || need="$need tk"
-        if [ -z "${SIMULATORIUSZ_VENV:-}" ]; then
+        if [ -z "${SEMIDEVICE3D_VENV:-}" ]; then
             "$PY" -c "import numpy" >/dev/null 2>&1 || need="$need numpy"
             "$PY" -c "import matplotlib" >/dev/null 2>&1 || need="$need matplotlib"
         fi
@@ -112,7 +112,7 @@ linux_setup() {
             for n in $need; do case $n in
                 tk) pk="$pk python3-tk";; numpy) pk="$pk python3-numpy";; matplotlib) pk="$pk python3-matplotlib";;
                 gcc) pk="$pk gcc";; esac; done
-            [ -n "${SIMULATORIUSZ_VENV:-}" ] && pk="$pk python3-venv"
+            [ -n "${SEMIDEVICE3D_VENV:-}" ] && pk="$pk python3-venv"
             sudo apt-get update || note "(apt-get update reported errors - continuing)"
             sudo apt-get install -y $pk
         elif command -v dnf >/dev/null 2>&1; then
@@ -141,7 +141,7 @@ linux_setup() {
     command -v "$PY" >/dev/null 2>&1 || die "python3 not found"
     PY="$(command -v "$PY")"
     py_ok "$PY" || die "$PY has no usable Tk (Ubuntu: sudo apt install python3-tk) - or run: PYTHON=/usr/bin/python3 bash install.sh"
-    if [ -n "${SIMULATORIUSZ_VENV:-}" ] || ! has_mods "$PY"; then
+    if [ -n "${SEMIDEVICE3D_VENV:-}" ] || ! has_mods "$PY"; then
         if [ -x "$VENV/bin/python" ] && has_mods "$VENV/bin/python"; then PYRUN="$VENV/bin/python"
         else rm -rf "$VENV"; make_venv "$PY"; fi
     else
@@ -173,29 +173,31 @@ if [ "$OS" = "Darwin" ] || [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
 fi
 
 # ──────────────────────────────────────────────────────────── launchers
-# up to 0.3.4 the program was SemiSim 3D: take away the launchers that install.sh
-# made for this folder under that name
-O="$HOME/.local/bin/semisim3d"
-if [ -f "$O" ] && grep -qF "\"$DIR/main.py\"" "$O"; then
-    rm -f "$O" "$HOME/.local/share/applications/semisim3d.desktop"
-    note "the command 'semisim3d' is now 'simulatoriusz'"
-fi
-rm -f "$DIR/SemiSim3D.command"
+# the program had other names (SemiSim 3D up to 0.3.4; a test version of 0.4): take
+# away the launchers that install.sh made for this folder under them
+for N in semisim3d simulatoriusz; do
+    O="$HOME/.local/bin/$N"
+    if [ -f "$O" ] && grep -qF "\"$DIR/main.py\"" "$O"; then
+        rm -f "$O" "$HOME/.local/share/applications/$N.desktop"
+        note "the command '$N' is now 'semidevice3d'"
+    fi
+done
+rm -f "$DIR/SemiSim3D.command" "$DIR/Simulatoriusz.command"
 mkdir -p "$HOME/.local/bin"
-L="$HOME/.local/bin/simulatoriusz"
+L="$HOME/.local/bin/semidevice3d"
 printf '#!/bin/sh\nexec "%s" "%s/main.py" "$@"\n' "$PYRUN" "$DIR" > "$L"
 chmod +x "$L"
 if [ "$OS" = "Darwin" ]; then
-    C="$DIR/Simulatoriusz.command"
+    C="$DIR/SemiDevice3D.command"
     printf '#!/bin/sh\ncd "%s" && exec "%s" "%s/main.py"\n' "$DIR" "$PYRUN" "$DIR" > "$C"
     chmod +x "$C"
 else
     # a menu entry (on WSL2 it appears in the Windows Start menu)
     A="$HOME/.local/share/applications"; mkdir -p "$A"
-    cat > "$A/simulatoriusz.desktop" <<EOF
+    cat > "$A/semidevice3d.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=Simulatoriusz
+Name=SemiDevice3D
 Comment=3D semiconductor device simulator
 Exec=$L
 Icon=$DIR/docs/icon.png
@@ -205,20 +207,20 @@ EOF
 fi
 
 echo
-say "done. Start Simulatoriusz with:"
+say "done. Start SemiDevice3D with:"
 case "$PYRUN $DIR" in   # quoted where a path has a space, so that the line can be pasted
     *" "*" "*) note "\"$PYRUN\" \"$DIR/main.py\"" ;;
     *) note "$PYRUN $DIR/main.py" ;;
 esac
 case ":$PATH:" in
-    *":$HOME/.local/bin:"*) note "or just:  simulatoriusz" ;;
+    *":$HOME/.local/bin:"*) note "or just:  semidevice3d" ;;
     *) if [ "$OS" = "Linux" ] && grep -qs '.local/bin' "$HOME/.profile"; then
-           note "or 'simulatoriusz' in a new terminal"
+           note "or 'semidevice3d' in a new terminal"
        else
-       note "or 'simulatoriusz' after adding ~/.local/bin to your PATH:"
+       note "or 'semidevice3d' after adding ~/.local/bin to your PATH:"
        if [ "$OS" = "Darwin" ]; then note "  echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.zprofile   (then open a new terminal)"
        else note "  echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.bashrc   (then open a new terminal)"; fi
        fi ;;
 esac
-[ "$OS" = "Darwin" ] && note "or double-click Simulatoriusz.command in this folder (Finder)"
+[ "$OS" = "Darwin" ] && note "or double-click SemiDevice3D.command in this folder (Finder)"
 exit 0

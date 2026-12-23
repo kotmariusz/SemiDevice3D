@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Simulatoriusz - defects.
+SemiDevice3D - defects.
 
 A defect is a physical effect (a preset from the library below, its
 parameters editable) placed in a shape:

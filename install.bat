@@ -1,11 +1,11 @@
 @echo off
-rem Simulatoriusz - Windows installer: double-click this file.
+rem SemiDevice3D - Windows installer: double-click this file.
 rem Finds Python 3.9+ (64-bit) and runs install_win.py, which makes a private
 rem environment (.venv), gets the solver core, runs a self-test and adds
 rem Start-menu and Desktop shortcuts.  No administrator rights needed.
 setlocal
 cd /d "%~dp0"
-title Simulatoriusz - install
+title SemiDevice3D - install
 set "PYEXE="
 rem the Python launcher (python.org) first, then python on PATH; the Microsoft
 rem Store stub of python.exe fails this test, so it is not used
@@ -26,7 +26,7 @@ if not defined PYEXE (
 set "RC=%ERRORLEVEL%"
 echo.
 if "%RC%"=="0" (
-    echo Simulatoriusz is installed: start it from the Start menu or the Desktop shortcut.
+    echo SemiDevice3D is installed: start it from the Start menu or the Desktop shortcut.
 ) else (
     echo The installation did not finish - see the messages above.
 )

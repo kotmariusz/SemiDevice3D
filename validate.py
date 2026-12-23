@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Simulatoriusz - physics validation battery.
+SemiDevice3D - physics validation battery.
 
 Every section builds a device directly on the C core, solves it and compares
 the result with closed-form semiconductor theory.  Each check prints PASS or
@@ -1769,7 +1769,7 @@ def s23_doping_profiles():
 def s24_results_short_channel():
     print("24. Results files and the short-channel grid: save/open round trip, mesh check, planar vs FinFET vs GAA")
     import tempfile, shutil
-    tmp = tempfile.mkdtemp(prefix="simulatoriusz_v24_")
+    tmp = tempfile.mkdtemp(prefix="semidevice3d_v24_")
     try:
         # a device file written from a template opens to the same mesh (the GUI's path) - tensor and prism mesh
         for arch, Lg in (("finfet", 12.), ("gaa", 12.)):
@@ -1822,7 +1822,7 @@ def s24_results_short_channel():
 def s25_comparison_grid():
     print("25. Comparison grid and the bundled results: cells, variants, breakdown in Si vs GaN, light copies")
     import tempfile, shutil, copy, glob
-    tmp = tempfile.mkdtemp(prefix="simulatoriusz_v25_")
+    tmp = tempfile.mkdtemp(prefix="semidevice3d_v25_")
     try:
         # the short-channel grid that comes with the program: 18 light copies, the same verdicts on both meshes
         files = sorted(glob.glob(os.path.join(M.SCE_BUNDLED, "sce_*.npz")))
@@ -2220,7 +2220,7 @@ def s28_bjt_design():
     print("28. BJT design grid: each fix fights its effect, the numbers follow the theory's trends, "
           "the bundled results are reproduced")
     import tempfile
-    d = tempfile.mkdtemp(prefix="simulatoriusz_bjt_")
+    d = tempfile.mkdtemp(prefix="semidevice3d_bjt_")
     got = {}
     rows = (("crowd", (0, 1, 2)),) if QUICK else (("crowd", (0, 1, 2)), ("kirk", (0, 1, 2)), ("early", (0, 1, 2)), ("bv", (0,)))
     for row, cols in rows:                       # (--quick: the crowding row only - its two checks come first)
@@ -2464,7 +2464,7 @@ def s32_tune_calibrate():
           "integral, a diode's lifetime recovered from its own I-V")
     import tempfile
     import semiagent as A
-    tmp = tempfile.mkdtemp(prefix="simulatoriusz_tune_")
+    tmp = tempfile.mkdtemp(prefix="semidevice3d_tune_")
     d = A.new_device("pin", bv=300.)
     p = os.path.join(tmp, "pin.json"); A.save_device(d, p)
     r = A.tune(p, ["regs[0].doping=8e14:4e15:log"], ["BV=200"], budget=10, out=os.path.join(tmp, "tune"),
@@ -3174,7 +3174,7 @@ def s41_final_round():
           "back from breakdown")
     import tempfile, csv, io, contextlib
     import semiagent as A
-    tmp = tempfile.mkdtemp(prefix="simulatoriusz_final_")
+    tmp = tempfile.mkdtemp(prefix="semidevice3d_final_")
 
     def run(name, sweep=True):
         out = os.path.join(tmp, "".join(ch if ch.isalnum() else "_" for ch in name))
@@ -3365,7 +3365,7 @@ def s44_recovery_contacts_fd_trace():
           "current drive)")
     import tempfile, io, contextlib
     import semiagent as A
-    tmp = tempfile.mkdtemp(prefix="simulatoriusz_032_")
+    tmp = tempfile.mkdtemp(prefix="semidevice3d_032_")
     t = time.time()
     # (1) lm_fit: tau and T_M back from the recovery of a known Lauritzen-Ma diode (tau 1 us, T_M 200 ns, 10 A at
     # 100 A/us): I_RM = q_M(t_s)/T_M at t_s = (I_F + I_RM)/a and the tail tau T_M/(tau + T_M)
@@ -3437,7 +3437,7 @@ def s45_btbt_gaa():
           "resistance and valley; the Si tunnel FET below 60 mV/dec) and the stacked GAA nanosheet and nanowire FETs")
     import tempfile, io, contextlib
     import semiagent as A
-    tmp = tempfile.mkdtemp(prefix="simulatoriusz_045_")
+    tmp = tempfile.mkdtemp(prefix="semidevice3d_045_")
 
     def run(spec, tag, sweep=True):
         with contextlib.redirect_stdout(io.StringIO()):

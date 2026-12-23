@@ -349,7 +349,7 @@ with $`\lambda_r = 61.6`$ nm the redirection length, the barrier lowered
 by the image force and the oxide field
 ($`\Phi_b = 3.2 - \beta\sqrt{E_\text{ox}} - \alpha E_\text{ox}^{2/3}`$ eV),
 $`P_\text{ox}`$ the chance to cross the image-force well, and $`w`$ the
-carriers' mean energy. In Simulatoriusz $`w`$ is not the local $`q\lambda E`$ but
+carriers' mean energy. In SemiDevice3D $`w`$ is not the local $`q\lambda E`$ but
 relaxes along the channel, $`dw/dx = qE_J - w/\lambda`$, and is capped at the
 potential drop the carriers have crossed since the source barrier
 ($`F_V`$ admits only a 0.1 eV tail beyond it). Without that cap the local

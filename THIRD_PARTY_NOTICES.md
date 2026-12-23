@@ -1,13 +1,13 @@
 # Third-party notices
 
-Simulatoriusz's own source code - everything in this repository - is under the
+SemiDevice3D's own source code - everything in this repository - is under the
 MIT licence ([LICENSE](LICENSE)). No third-party source code is copied into
 it. This page lists what other people's work goes into what we distribute,
 under which terms.
 
 ## The ready-made Windows core (release zip)
 
-`Simulatoriusz-<version>-windows-x64.zip` carries `semiconductor_core.dll`,
+`SemiDevice3D-<version>-windows-x64.zip` carries `semiconductor_core.dll`,
 compiled from `semiconductor_3d.c` with MinGW-w64 GCC (`semibuild.py
 --cross` on Linux, or WinLibs on Windows). It is linked statically, so it
 contains parts of these runtime libraries:
@@ -116,7 +116,7 @@ compiler; nothing of it is in this repository.
 ## Python packages the program uses
 
 They are installed by `pip` (`requirements.txt`), not distributed with
-Simulatoriusz:
+SemiDevice3D:
 
 | Package | Use | Licence |
 |---|---|---|
@@ -127,13 +127,13 @@ Simulatoriusz:
 | appnope (macOS only) | keeps macOS App Nap off | BSD |
 
 The documentation's pictures are this project's own. The screenshots
-(`docs/screenshots/`, made by `tools/screenshots.py`) show Simulatoriusz. Of
+(`docs/screenshots/`, made by `tools/screenshots.py`) show SemiDevice3D. Of
 the animations of docs/PHYSICS.md (`docs/anim/`), two are drawn with
 Matplotlib from the program's own results and three with Manim Community
 (https://www.manim.community, MIT licence) from `docs/anim/scenes.py`,
 turned into GIFs with FFmpeg (https://ffmpeg.org). Manim, LaTeX and FFmpeg
 are only tools for making these pictures: none of them is distributed with
-Simulatoriusz or needed to run it. Plot colours: Matplotlib's colour maps
+SemiDevice3D or needed to run it. Plot colours: Matplotlib's colour maps
 (viridis, plasma, inferno, magma, cividis by S. van der Walt, N. Smith and E.
 Firing; CC0), the Okabe-Ito colour-blind-safe palette and the Tableau 10
 palette (see docs/SOURCES.md).
@@ -150,11 +150,11 @@ sources disagree, a representative value was picked; docs/SOURCES.md says so.
 
 Part numbers, company and product names (in the `RW:` device templates and in
 docs/SOURCES.md) only identify the parts and documents meant. They are
-trademarks of their owners, who are not connected with Simulatoriusz. The `RW:`
+trademarks of their owners, who are not connected with SemiDevice3D. The `RW:`
 templates follow the class and ratings in the parts' public data sheets;
 they are not the real parts' dies.
 
 If something of yours is missing here, is used in a way you don't like, or
-if the name Simulatoriusz gets in the way of yours, please open an issue:
-https://github.com/kotmariusz/Simulatoriusz/issues - it will gladly be put right
+if the name SemiDevice3D gets in the way of yours, please open an issue:
+https://github.com/kotmariusz/SemiDevice3D/issues - it will gladly be put right
 as soon as possible.

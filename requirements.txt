@@ -1,4 +1,4 @@
-# Python packages for Simulatoriusz (Python 3.8 or newer with Tk 8.6+).
+# Python packages for SemiDevice3D (Python 3.8 or newer with Tk 8.6+).
 # Tkinter itself is not a pip package: it comes with Python
 # (Ubuntu/Debian: sudo apt install python3-tk; macOS: the python.org installer).
 numpy>=1.21

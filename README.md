@@ -1,6 +1,6 @@
-# Simulatoriusz — 3D semiconductor device simulator (v0.4)
+# SemiDevice3D — 3D semiconductor device simulator (v0.4)
 
-[![CI](https://github.com/kotmariusz/Simulatoriusz/actions/workflows/ci.yml/badge.svg)](https://github.com/kotmariusz/Simulatoriusz/actions/workflows/ci.yml)
+[![CI](https://github.com/kotmariusz/SemiDevice3D/actions/workflows/ci.yml/badge.svg)](https://github.com/kotmariusz/SemiDevice3D/actions/workflows/ci.yml)
 
 A 3-D drift-diffusion simulator for semiconductor devices with a desktop
 interface: build a device from blocks of material and doping, solve it, and
@@ -17,8 +17,8 @@ photodiodes, flash and SRAM memory cells, a tunnel diode and a tunnel FET. It ru
 
 **New in 0.4**
 
-- **A new name.** Up to 0.3.4 this program was called SemiSim 3D. Saved
-  devices, results and settings carry over.
+- **A new name.** Up to 0.3.4 this program was called SemiSim 3D ([why it
+  changed](#the-name)). Saved devices, results and settings carry over.
 - **Breakdown voltage without a sweep** (Analysis → Breakdown and
   ruggedness): the program computes how many new electron-hole pairs each
   pair makes, and breakdown is where that reaches one. It takes seconds for a
@@ -156,7 +156,7 @@ and grabs its window), so they show the current version.
 
 ## How it works
 
-Simulatoriusz solves the drift-diffusion equations - Poisson's equation for the
+SemiDevice3D solves the drift-diffusion equations - Poisson's equation for the
 potential and the continuity equations of electrons and holes - on a 3-D
 mesh by the box method, with Scharfetter-Gummel fluxes along the mesh edges,
 a coupled Newton method with the program's own sparse direct solver (nested
@@ -179,12 +179,12 @@ worked example to redo by hand, and the check that tests it.
 
 1. Install Python 3.9+ (64-bit) from [python.org](https://www.python.org/downloads/windows/)
    with "Add python.exe to PATH" ticked.
-2. Download `Simulatoriusz-<version>-windows-x64.zip` from the
-   [Releases](https://github.com/kotmariusz/Simulatoriusz/releases)
+2. Download `SemiDevice3D-<version>-windows-x64.zip` from the
+   [Releases](https://github.com/kotmariusz/SemiDevice3D/releases)
    page (it contains a ready-made solver core, so no C compiler is needed) and
    unzip it.
 3. Double-click `install.bat` (no administrator rights needed).
-4. Start Simulatoriusz from the Start menu or the Desktop shortcut.
+4. Start SemiDevice3D from the Start menu or the Desktop shortcut.
 
 From a source checkout (`git clone`, or Code → Download ZIP) `install.bat`
 builds the core itself and needs a C compiler first:
@@ -195,8 +195,8 @@ Details and troubleshooting: [docs/MANUAL.md](docs/MANUAL.md#windows-native).
 
 ```bash
 sudo apt update && sudo apt install -y git
-git clone https://github.com/kotmariusz/Simulatoriusz.git
-cd Simulatoriusz
+git clone https://github.com/kotmariusz/SemiDevice3D.git
+cd SemiDevice3D
 bash install.sh
 ```
 
@@ -205,14 +205,14 @@ bash install.sh
 Terminal:
 
 ```bash
-git clone https://github.com/kotmariusz/Simulatoriusz.git
-cd Simulatoriusz
+git clone https://github.com/kotmariusz/SemiDevice3D.git
+cd SemiDevice3D
 bash install.sh
 ```
 
 `install.sh` installs what is missing, builds the solver and runs a short
-self-test. Start the program with `simulatoriusz` (in a new terminal) or
-`python3 main.py`; on macOS also by double-clicking `Simulatoriusz.command`.
+self-test. Start the program with `semidevice3d` (in a new terminal) or
+`python3 main.py`; on macOS also by double-clicking `SemiDevice3D.command`.
 Update with `git pull`. Details: [docs/MANUAL.md](docs/MANUAL.md#install).
 
 ## First steps
@@ -300,7 +300,7 @@ maximise button). On a Mac, ⌘R runs and ⌘. stops.
   wrong.
 
 Problems and ideas:
-[Issues](https://github.com/kotmariusz/Simulatoriusz/issues)
+[Issues](https://github.com/kotmariusz/SemiDevice3D/issues)
 (attach the saved device and the output of `python3 semibuild.py --check`).
 
 ## Documentation
@@ -311,7 +311,7 @@ Problems and ideas:
 - [docs/SOURCES.md](docs/SOURCES.md) - all sources: models, parameters, devices, tests, software
 - [docs/AGENT.md](docs/AGENT.md) - the agent toolkit (`semiagent.py`) and the Claude agent and skill
 - [CHANGELOG.md](CHANGELOG.md) - versions
-- [CITATION.cff](CITATION.cff) - how to cite Simulatoriusz
+- [CITATION.cff](CITATION.cff) - how to cite SemiDevice3D
 - [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) - the licences of the runtime libraries in the Windows core and of the packages the program uses
 
 ## Licence
@@ -325,12 +325,20 @@ connected with this project. The ready-made Windows core in the release zip
 contains runtime libraries of the MinGW-w64 compiler under their own
 permissive licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
+## The name
+
+This project was called SemiSim 3D up to version 0.3.4. I later found out that
+[SemiSim](https://github.com/StunningLlama/SemiSim), an interactive 2D
+semiconductor simulator, already had that name. The two projects are not
+connected. I'm sorry for any confusion, so I changed the name. Have a look at
+SemiSim too!
+
 ## Is something of yours in here?
 
 I've tried to credit every source and to respect everyone's work. If you find
 your work here without a proper citation, if you'd rather not have it used,
-or if the name Simulatoriusz gets in the way of yours, please
-[open an issue](https://github.com/kotmariusz/Simulatoriusz/issues)
+or if the name SemiDevice3D gets in the way of yours, please
+[open an issue](https://github.com/kotmariusz/SemiDevice3D/issues)
 here on GitHub. I'll gladly put it right as soon as I can. Thank you!
 
 ## How it was made
@@ -342,5 +350,5 @@ measurements of real devices (see [Status](#status)).
 
 ## Citing
 
-If you use Simulatoriusz in your work, please cite it: see [CITATION.cff](CITATION.cff)
+If you use SemiDevice3D in your work, please cite it: see [CITATION.cff](CITATION.cff)
 or "Cite this repository" on the GitHub page.

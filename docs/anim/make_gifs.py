@@ -5,7 +5,7 @@
     python3 docs/anim/make_gifs.py box_method sg_flux stabilized_cycles
     python3 docs/anim/make_gifs.py --gif video.mp4 out.gif        # one rendered video to a GIF
 
-pn_bias and reverse_recovery run Simulatoriusz's core and need only the
+pn_bias and reverse_recovery run SemiDevice3D's core and need only the
 program (NumPy, Matplotlib, Pillow).  The three schematics are Manim scenes
 (scenes.py): they need Manim Community (pip install manim, which needs
 LaTeX for the formulas; --manim PATH if it is not on the PATH) and ffmpeg.
@@ -44,7 +44,7 @@ def to_gif(video, gif, width=800, fps=12, colors=96):
 
 
 def scene(name, manim):
-    media = tempfile.mkdtemp(prefix="simulatoriusz_manim_")
+    media = tempfile.mkdtemp(prefix="semidevice3d_manim_")
     run(manim + ["-r", "960,540", "--fps", "15", "--media_dir", media, os.path.join(HERE, "scenes.py"), SCENES[name]])
     vids = glob.glob(os.path.join(media, "videos", "**", SCENES[name] + ".mp4"), recursive=True)
     if not vids:

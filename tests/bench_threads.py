@@ -3,7 +3,7 @@
 
 Times one reference job - the drain sweep 0-20 V of the 55 V VDMOS cell
 (`RW: Si MOSFET 55V (IRLZ44N)`, gate on, 6 points) - with 1, 2, 4, ... threads
-up to all logical CPUs, and prints a table.  Simulatoriusz uses all logical CPUs
+up to all logical CPUs, and prints a table.  SemiDevice3D uses all logical CPUs
 by default (Apple-silicon Macs: the performance cores); if "all" is clearly
 slower than the best count here, please send the table to the author.
 

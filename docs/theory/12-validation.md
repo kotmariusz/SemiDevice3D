@@ -3,7 +3,7 @@
 [Theory guide](README.md) · previous: [11. Extracting numbers](11-extracting-numbers.md)
 
 A simulator is only as good as the evidence that it solves the equations
-it claims to solve. Simulatoriusz's evidence is `validate.py`: 587 checks in 52
+it claims to solve. SemiDevice3D's evidence is `validate.py`: 587 checks in 52
 sections that build a device on the core, solve it and compare the result
 with a closed-form solution of the same physics. This chapter explains
 the method, derives the main closed forms, and lists every section with

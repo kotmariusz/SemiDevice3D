@@ -1,5 +1,5 @@
 {
- "format": "simulatoriusz-comparison",
+ "format": "semidevice3d-comparison",
  "version": 1,
  "title": "Halo: V_th roll-off, 65 nm NMOS",
  "program": "0.3.2",
@@ -22,7 +22,7 @@
    "id": "c001",
    "name": "L 30 nm, halo, V_D 0.05 V",
    "device": {
-    "format": "simulatoriusz-device",
+    "format": "semidevice3d-device",
     "version": 2,
     "name": "L 30 nm, halo, V_D 0.05 V",
     "Lx": 260.0,
@@ -360,7 +360,7 @@
    "id": "c002",
    "name": "L 45 nm, halo, V_D 0.05 V",
    "device": {
-    "format": "simulatoriusz-device",
+    "format": "semidevice3d-device",
     "version": 2,
     "name": "L 45 nm, halo, V_D 0.05 V",
     "Lx": 275.0,
@@ -698,7 +698,7 @@
    "id": "c003",
    "name": "L 65 nm, halo, V_D 0.05 V",
    "device": {
-    "format": "simulatoriusz-device",
+    "format": "semidevice3d-device",
     "version": 2,
     "name": "L 65 nm, halo, V_D 0.05 V",
     "Lx": 295.0,
@@ -1036,7 +1036,7 @@
    "id": "c004",
    "name": "L 90 nm, halo, V_D 0.05 V",
    "device": {
-    "format": "simulatoriusz-device",
+    "format": "semidevice3d-device",
     "version": 2,
     "name": "L 90 nm, halo, V_D 0.05 V",
     "Lx": 320.0,
@@ -1374,7 +1374,7 @@
    "id": "c005",
    "name": "L 130 nm, halo, V_D 0.05 V",
    "device": {
-    "format": "simulatoriusz-device",
+    "format": "semidevice3d-device",
     "version": 2,
     "name": "L 130 nm, halo, V_D 0.05 V",
     "Lx": 360.0,
@@ -1712,7 +1712,7 @@
    "id": "c006",
    "name": "L 30 nm, halo, V_D 1.2 V",
    "device": {
-    "format": "simulatoriusz-device",
+    "format": "semidevice3d-device",
     "version": 2,
     "name": "L 30 nm, halo, V_D 1.2 V",
     "Lx": 260.0,
@@ -2050,7 +2050,7 @@
    "id": "c007",
    "name": "L 45 nm, halo, V_D 1.2 V",
    "device": {
-    "format": "simulatoriusz-device",
+    "format": "semidevice3d-device",
     "version": 2,
     "name": "L 45 nm, halo, V_D 1.2 V",
     "Lx": 275.0,
@@ -2388,7 +2388,7 @@
    "id": "c008",
    "name": "L 65 nm, halo, V_D 1.2 V",
    "device": {
-    "format": "simulatoriusz-device",
+    "format": "semidevice3d-device",
     "version": 2,
     "name": "L 65 nm, halo, V_D 1.2 V",
     "Lx": 295.0,
@@ -2726,7 +2726,7 @@
    "id": "c009",
    "name": "L 90 nm, halo, V_D 1.2 V",
    "device": {
-    "format": "simulatoriusz-device",
+    "format": "semidevice3d-device",
     "version": 2,
     "name": "L 90 nm, halo, V_D 1.2 V",
     "Lx": 320.0,
@@ -3064,7 +3064,7 @@
    "id": "c010",
    "name": "L 130 nm, halo, V_D 1.2 V",
    "device": {
-    "format": "simulatoriusz-device",
+    "format": "semidevice3d-device",
     "version": 2,
     "name": "L 130 nm, halo, V_D 1.2 V",
     "Lx": 360.0,
@@ -3402,7 +3402,7 @@
    "id": "c011",
    "name": "L 30 nm, no halo, V_D 0.05 V",
    "device": {
-    "format": "simulatoriusz-device",
+    "format": "semidevice3d-device",
     "version": 2,
     "name": "L 30 nm, no halo, V_D 0.05 V",
     "Lx": 260.0,
@@ -3710,7 +3710,7 @@
    "id": "c012",
    "name": "L 45 nm, no halo, V_D 0.05 V",
    "device": {
-    "format": "simulatoriusz-device",
+    "format": "semidevice3d-device",
     "version": 2,
     "name": "L 45 nm, no halo, V_D 0.05 V",
     "Lx": 275.0,
@@ -4018,7 +4018,7 @@
    "id": "c013",
    "name": "L 65 nm, no halo, V_D 0.05 V",
    "device": {
-    "format": "simulatoriusz-device",
+    "format": "semidevice3d-device",
     "version": 2,
     "name": "L 65 nm, no halo, V_D 0.05 V",
     "Lx": 295.0,
@@ -4326,7 +4326,7 @@
    "id": "c014",
    "name": "L 90 nm, no halo, V_D 0.05 V",
    "device": {
-    "format": "simulatoriusz-device",
+    "format": "semidevice3d-device",
     "version": 2,
     "name": "L 90 nm, no halo, V_D 0.05 V",
     "Lx": 320.0,
@@ -4634,7 +4634,7 @@
    "id": "c015",
    "name": "L 130 nm, no halo, V_D 0.05 V",
    "device": {
-    "format": "simulatoriusz-device",
+    "format": "semidevice3d-device",
     "version": 2,
     "name": "L 130 nm, no halo, V_D 0.05 V",
     "Lx": 360.0,
@@ -4942,7 +4942,7 @@
    "id": "c016",
    "name": "L 30 nm, no halo, V_D 1.2 V",
    "device": {
-    "format": "simulatoriusz-device",
+    "format": "semidevice3d-device",
     "version": 2,
     "name": "L 30 nm, no halo, V_D 1.2 V",
     "Lx": 260.0,
@@ -5250,7 +5250,7 @@
    "id": "c017",
    "name": "L 45 nm, no halo, V_D 1.2 V",
    "device": {
-    "format": "simulatoriusz-device",
+    "format": "semidevice3d-device",
     "version": 2,
     "name": "L 45 nm, no halo, V_D 1.2 V",
     "Lx": 275.0,
@@ -5558,7 +5558,7 @@
    "id": "c018",
    "name": "L 65 nm, no halo, V_D 1.2 V",
    "device": {
-    "format": "simulatoriusz-device",
+    "format": "semidevice3d-device",
     "version": 2,
     "name": "L 65 nm, no halo, V_D 1.2 V",
     "Lx": 295.0,
@@ -5866,7 +5866,7 @@
    "id": "c019",
    "name": "L 90 nm, no halo, V_D 1.2 V",
    "device": {
-    "format": "simulatoriusz-device",
+    "format": "semidevice3d-device",
     "version": 2,
     "name": "L 90 nm, no halo, V_D 1.2 V",
     "Lx": 320.0,
@@ -6174,7 +6174,7 @@
    "id": "c020",
    "name": "L 130 nm, no halo, V_D 1.2 V",
    "device": {
-    "format": "simulatoriusz-device",
+    "format": "semidevice3d-device",
     "version": 2,
     "name": "L 130 nm, no halo, V_D 1.2 V",
     "Lx": 360.0,

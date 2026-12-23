@@ -1,4 +1,4 @@
-# Debugging Simulatoriusz runs
+# Debugging SemiDevice3D runs
 
 Start with `python3 semiagent.py diagnose DEVICE [--sweep]`: it runs the physics check,
 then the bias point as it is, then one remedy at a time (smaller steps, gates first, each

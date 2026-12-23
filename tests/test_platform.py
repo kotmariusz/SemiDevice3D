@@ -34,7 +34,7 @@ def check(name, ok, detail=""):
 
 
 print("1. source hash and line endings")
-tmp = tempfile.mkdtemp(prefix="simulatoriusz_plat_")
+tmp = tempfile.mkdtemp(prefix="semidevice3d_plat_")
 with open(B.SRC, "rb") as f:
     raw = f.read()
 lf, crlf = os.path.join(tmp, "lf.c"), os.path.join(tmp, "crlf.c")
@@ -64,8 +64,8 @@ check("a MinGW gcc with the win32 thread model is rejected, posix and unknown ar
 check("any target is fine off Windows", B.target_ok("x86_64-linux-gnu", win=False) is None)
 old = os.environ.get("LOCALAPPDATA")
 os.environ["LOCALAPPDATA"] = os.path.join(tmp, "AppData", "Local")
-check("cache folder on Windows is %LOCALAPPDATA%\\Simulatoriusz",
-      B.cache_dir(win=True) == os.path.join(tmp, "AppData", "Local", "Simulatoriusz"))
+check("cache folder on Windows is %LOCALAPPDATA%\\SemiDevice3D",
+      B.cache_dir(win=True) == os.path.join(tmp, "AppData", "Local", "SemiDevice3D"))
 if old is None:
     del os.environ["LOCALAPPDATA"]
 else:
@@ -121,7 +121,7 @@ else:
             pass
 
 print("4. the core on this computer")
-os.environ["SIMULATORIUSZ_AAM"] = "3"          # a knob read by api3_init: Anderson depth
+os.environ["SEMIDEVICE3D_AAM"] = "3"          # a knob read by api3_init: Anderson depth
 try:
     lib, path = B.load_core(verbose=False)
     check("the core loads", hasattr(lib, B.SENTINEL), os.path.basename(path))
@@ -130,12 +130,12 @@ try:
     lib.api3_set_grid(6, 6, 2, 1e-6, 1e-6, 1e-7)
     lib.api3_get_aa_depth.restype = ctypes.c_int
     d = lib.api3_get_aa_depth()
-    check("an environment knob set from Python reaches the core (SIMULATORIUSZ_AAM=3)", d == 3, f"depth {d}")
+    check("an environment knob set from Python reaches the core (SEMIDEVICE3D_AAM=3)", d == 3, f"depth {d}")
     lib.api3_get_stat.restype = ctypes.c_longlong
     lib.api3_get_stat.argtypes = [ctypes.c_int]
     check("the iteration counter is a 64-bit integer", lib.api3_get_stat(3) >= 0)
 finally:
-    del os.environ["SIMULATORIUSZ_AAM"]
+    del os.environ["SEMIDEVICE3D_AAM"]
 if B.IS_WIN:
     r = subprocess.run([sys.executable, os.path.join(HERE, "semibuild.py"), "--check"],
                        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)

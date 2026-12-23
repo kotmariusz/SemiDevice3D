@@ -1011,23 +1011,26 @@ def t_040():
 
 
 def t_old_name():
-    section("Files saved under the old name (SemiSim 3D, up to 0.3.4)")
+    section("Files saved under an earlier name (SemiSim 3D, up to 0.3.4)")
     d = json.loads(json.dumps(M.template_device_json("PN Diode", M.TEMPLATES["PN Diode"]())))
-    old = dict(d, format="semisim3d-device"); p = os.path.join(TMP, "old_name.json")
-    with open(p, "w", encoding="utf-8") as f:
-        json.dump(old, f)
-    try:
-        got = SA.load_device(p); got = got[0] if isinstance(got, tuple) else got
-        ok = got["regs"] == d["regs"]; info = f"{len(got['regs'])} regions"
-    except Exception as e:
-        ok = False; info = str(e)[:100]
+    p = os.path.join(TMP, "old_name.json")
+    ok = True; info = ""
+    for name in M.OLD_NAMES:
+        old = dict(d, format=name + "-device")
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(old, f)
+        try:
+            got = SA.load_device(p); got = got[0] if isinstance(got, tuple) else got
+            ok = ok and got["regs"] == d["regs"] and M.cmp_device_hash(old) == M.cmp_device_hash(d); info += f"{name}: {len(got['regs'])} regions "
+        except Exception as e:
+            ok = False; info = f"{name}: {str(e)[:100]}"
     check("a device file of 0.3.4 opens", ok, info)
     try:
         SA.load_device(dict(d, format="another-device")); ok = False
     except SA.AgentError:
         ok = True
     check("another program's file does not", ok)
-    check("new files carry the new name", d["format"] == "simulatoriusz-device" and M.cmp_new()["format"] == "simulatoriusz-comparison")
+    check("new files carry the new name", d["format"] == "semidevice3d-device" and M.cmp_new()["format"] == "semidevice3d-comparison")
     check("a device keeps its fingerprint (grids computed before stay valid)", M.cmp_device_hash(d) == M.cmp_device_hash(old))
 
 

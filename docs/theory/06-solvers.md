@@ -32,7 +32,7 @@ nodes is 600,000. Two things make the system hard:
 * **It is badly scaled.** Densities run from 10⁻²⁰ to 10²⁰ cm⁻³ in one
   device, potentials from millivolts to kilovolts.
 
-Simulatoriusz has two solvers. The **coupled Newton method** solves all three
+SemiDevice3D has two solvers. The **coupled Newton method** solves all three
 equations at once; it is the default (`auto`) wherever a direct linear
 solver fits the mesh. The **Gummel map** solves one equation at a time; it
 takes large 3-D meshes and prism meshes, and it finishes any step the
@@ -139,7 +139,7 @@ factorises in ~2·10⁸ operations, 14 MB and 30 ms. In a 3-D mesh of
 46 × 46 × 46 nodes (97,000) the first cutting plane alone has 2,116 nodes,
 6,348 unknowns, and its dense front costs $`\tfrac23\,6348^3 \approx 1.7\cdot10^{11}`$
 operations. The core accepts a factorisation up to 2·10¹⁰
-operations and 1.5 GB (`SIMULATORIUSZ_NW_FLOPS`, `SIMULATORIUSZ_NW_MEM`); beyond that
+operations and 1.5 GB (`SEMIDEVICE3D_NW_FLOPS`, `SEMIDEVICE3D_NW_MEM`); beyond that
 the Gummel map takes the mesh.
 
 ## 6.4 The Gummel map
@@ -423,7 +423,7 @@ A step of 50 V takes 2 to 5 rounds. The loop goes first in a wide-gap device
 whose terminal currents lie below their resolution, and gets its turn in any
 blocking device where Newton's method fails (an IGBT or a thyristor in forward
 blocking, whose base floats between two junctions).
-`SIMULATORIUSZ_DIRECT=0` in the environment switches it off. The SiC JBS diode's
+`SEMIDEVICE3D_DIRECT=0` in the environment switches it off. The SiC JBS diode's
 blocking sweep takes half a minute instead of more than six.
 
 ## 6.8 What "converged" means

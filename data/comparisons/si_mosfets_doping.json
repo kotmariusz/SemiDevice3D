@@ -1,5 +1,5 @@
 {
- "format": "simulatoriusz-comparison",
+ "format": "semidevice3d-comparison",
  "version": 1,
  "title": "Si power MOSFETs: drift doping vs blocking voltage and on-resistance",
  "program": "0.2.6",
@@ -19,7 +19,7 @@
    "id": "c001",
    "name": "VDMOS, drift 2.0e15: blocking",
    "device": {
-    "format": "simulatoriusz-device",
+    "format": "semidevice3d-device",
     "version": 1,
     "name": "VDMOS",
     "Lx": 4000.0,
@@ -306,7 +306,7 @@
    "id": "c002",
    "name": "VDMOS, drift 2.0e15: on-state",
    "device": {
-    "format": "simulatoriusz-device",
+    "format": "semidevice3d-device",
     "version": 1,
     "name": "VDMOS",
     "Lx": 4000.0,
@@ -593,7 +593,7 @@
    "id": "c003",
    "name": "VDMOS, drift 5.0e15: blocking",
    "device": {
-    "format": "simulatoriusz-device",
+    "format": "semidevice3d-device",
     "version": 1,
     "name": "VDMOS",
     "Lx": 4000.0,
@@ -880,7 +880,7 @@
    "id": "c004",
    "name": "VDMOS, drift 5.0e15: on-state",
    "device": {
-    "format": "simulatoriusz-device",
+    "format": "semidevice3d-device",
     "version": 1,
     "name": "VDMOS",
     "Lx": 4000.0,
@@ -1167,7 +1167,7 @@
    "id": "c005",
    "name": "VDMOS, drift 1.5e16: blocking",
    "device": {
-    "format": "simulatoriusz-device",
+    "format": "semidevice3d-device",
     "version": 1,
     "name": "VDMOS",
     "Lx": 4000.0,
@@ -1454,7 +1454,7 @@
    "id": "c006",
    "name": "VDMOS, drift 1.5e16: on-state",
    "device": {
-    "format": "simulatoriusz-device",
+    "format": "semidevice3d-device",
     "version": 1,
     "name": "VDMOS",
     "Lx": 4000.0,
@@ -1741,7 +1741,7 @@
    "id": "c007",
    "name": "superjunction 600 V: blocking",
    "device": {
-    "format": "simulatoriusz-device",
+    "format": "semidevice3d-device",
     "version": 1,
     "name": "RW: Si superjunction 600V",
     "Lx": 6000.0,
@@ -1962,7 +1962,7 @@
    "id": "c008",
    "name": "superjunction 600 V: on-state",
    "device": {
-    "format": "simulatoriusz-device",
+    "format": "semidevice3d-device",
     "version": 1,
     "name": "RW: Si superjunction 600V",
     "Lx": 6000.0,

@@ -3,7 +3,7 @@
 [Theory guide](README.md) · previous: [4. Contacts, gates and interfaces](04-contacts-and-interfaces.md) · next: [6. Solvers](06-solvers.md)
 
 Chapters 1-4 give partial differential equations. A computer needs a finite
-set of algebraic equations instead. This chapter shows how Simulatoriusz turns one
+set of algebraic equations instead. This chapter shows how SemiDevice3D turns one
 into the other: the mesh, the box method (a finite-volume method), the
 Scharfetter-Gummel current along an edge, the boundary conditions, and the
 way a terminal current is read off a solution. It also says how fine a
@@ -39,7 +39,7 @@ Scharfetter-Gummel flux answers the other two.
 
 ## 5.2 The meshes
 
-Simulatoriusz has two kinds of mesh. The core runs the same equations on both.
+SemiDevice3D has two kinds of mesh. The core runs the same equations on both.
 
 **The rectangular (tensor) mesh.** Three sorted lists of coordinates,
 $`x_i`$, $`y_j`$, $`z_l`$; the nodes are all their combinations. Each node
@@ -281,7 +281,7 @@ With Fermi-Dirac statistics ([1.5](01-bands-and-statistics.md#15-fermi-dirac-sta
 the density is $`n = N_c\,\gamma_n\,e^{\eta}`$, with the degeneracy factor
 $`\gamma_n = F_{1/2}(\eta)/e^{\eta} \le 1`$. The current is still
 $`-q\mu n\nabla\varphi_n`$, but $`\nabla n`$ now relates to $`\nabla\eta`$
-through the generalised Einstein relation. Simulatoriusz carries
+through the generalised Einstein relation. SemiDevice3D carries
 $`f_n = \ln\gamma_n`$ as one more band parameter in $`\ell_c`$ (the
 variant Koprucki and Gärtner 2013 discuss among other Scharfetter-Gummel
 schemes for Fermi-Dirac statistics). The flux keeps its form, the
@@ -397,7 +397,7 @@ where the second form regroups the sum by nodes and $`r_k`$ is the net
 total current out of a free node's box. In a steady state $`r_k = 0`$
 (electrons and holes are created and destroyed in pairs, and nothing is
 stored), so the weighted sum is the terminal current, for any $`w`$. The
-freedom is the point. Simulatoriusz chooses $`w`$ to solve
+freedom is the point. SemiDevice3D chooses $`w`$ to solve
 $`\nabla\cdot(\sigma\nabla w) = 0`$ with the conductance
 $`\sigma \propto n + p`$ on each edge. In a heavily doped region
 $`\sigma`$ is large, so $`w`$ is almost constant there, $`w_a - w_b \approx 0`$,
