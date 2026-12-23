@@ -75,6 +75,7 @@ class Runner:
 
     def load(self, name):
         self.app._load(name)
+        self.app._banner_hide()                              # the blue note on a new device
         self.pump(0.5)
 
     def grab(self, widget, path, size):
@@ -368,6 +369,31 @@ def export(fig, redraw, size_in, dpi):
     return fig, dpi
 
 
+@shot("ruggedness_uis", size=(1120, 800), window="rug")
+def _ruggedness(r):
+    """0.4: a power MOSFET takes an inductor's energy in avalanche (about a minute)."""
+    a = r.app
+    r.load("Ruggedness: Si power MOSFET, avalanche energy (UIS)")
+    a._rug_win(); r.pump(0.5)
+    a._rug_once(); r.wait()
+    a._rug_top.lift()
+
+
+@shot("gan_field_plates", size=(1600, 900))
+def _gan_plates(r):
+    """0.4: a 650 V GaN HEMT blocks 650 V, the field spread by its two plates."""
+    a = r.app
+    r.load("Field plate: 650 V GaN HEMT (off-state)")
+    next(c for c in a.cons if c.label == "Drain").V = 650.0
+    a._run(); r.wait()
+    a.nb.select(a.tf); a.fi_axis.set("X"); a._upd_fi_axis(); r.pump(0.5)
+    a.fi_p1.set(nearest(coords(a)[1], 482.0))                            # along the channel
+    a.fi_map.set("|E|"); a.fi_show_mob.set(False); a.fi_comp.set(False); a.fi_arrows.set(False)
+    a._upd_fi_plot(); r.pump(0.5)
+    a.ff.axes[0].set_ylim(0, 3e6)                                        # GaN's own critical field, not the contacts'
+    a.ff.axes[-2].set_ylim(1200, 0); a.ff.canvas.draw_idle()             # the top 1.2 um: plates, gate, channel
+
+
 @shot("transient_reverse_recovery", window="fig")
 def _tr_rr(r):
     a = r.app
@@ -431,7 +457,8 @@ def main(argv=None):
                 fig.savefig(os.path.join(a.out, n + ".png"), dpi=dpi, facecolor=M.C["bg"])
             else:
                 r.pump(1.0)
-                w = {"cmp": getattr(r.app, "_cmp_top", None), "lv": getattr(r.app, "_lv_top", None)}.get(window) or r.app
+                w = {"cmp": getattr(r.app, "_cmp_top", None), "lv": getattr(r.app, "_lv_top", None),
+                     "rug": getattr(r.app, "_rug_top", None)}.get(window) or r.app
                 r.grab(w, os.path.join(a.out, n + ".png"), size)
             print(f"{n}: {time.time() - t0:.0f} s" + (f"  (messages: {r.errors[:2]})" if r.errors else ""), flush=True)
         except Exception:
@@ -439,7 +466,7 @@ def main(argv=None):
             print(f"{n}: FAILED\n{traceback.format_exc()}", flush=True)
         finally:
             r.app._ptab_clear()
-            for t in ("_cmp_top", "_ab_top", "_pin_top", "_lv_top"):
+            for t in ("_cmp_top", "_ab_top", "_pin_top", "_lv_top", "_rug_top"):
                 top = getattr(r.app, t, None)
                 try:
                     if top is not None and top.winfo_exists():
