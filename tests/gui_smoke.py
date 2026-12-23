@@ -934,7 +934,8 @@ try:
             assert M._lib.api3_get_careful() == 0, "the careful path is for that run only"
             txt = app.ban_lbl.cget("text")
             if solves:
-                assert "NOT" not in app.sv.get() and app._st_kind is None and not app.banner.winfo_ismapped(), app.sv.get()
+                assert "NOT" not in app.sv.get() and app._st_kind is None, app.sv.get()
+                assert app.banner.winfo_ismapped() and "Solved in small steps" in txt and not app.ban_act.winfo_ismapped(), txt
             else:
                 assert app._st_kind == "fail" and app.banner.winfo_ismapped() and "small steps too" in txt, txt
                 assert not app.ban_act.winfo_ismapped(), app.ban_act.cget("text")
@@ -1120,14 +1121,41 @@ try:
                 fields(pg.inner)
                 if pg.inner.winfo_reqwidth() > pg.canvas.winfo_width() + 6:
                     wide.append((app.txt_scale.get(), app.dnb.tab(i, "text").strip(), pg.inner.winfo_reqwidth(), pg.canvas.winfo_width()))
+        i = 4; app.dnb.select(i); solver = app.nametowidget(app.dnb.tabs()[i]); x0 = app.pw.sashpos(0); got = []
+        def widths(w): return [int(c.cget("width")) for c in all_kids(w) if isinstance(c, M.tk.Entry) and c.winfo_ismapped()]
+        def all_kids(w):
+            for c in w.winfo_children(): yield c; yield from all_kids(c)
+        for x in (x0, 330, x0):                  # a narrow panel cuts the fields; made wide again they are as before
+            app._set_sash(x); pump(0.15); assert settles(); got.append(widths(solver.inner))
         app._text_step(None); app.dnb.select(sel); settles()
+        assert got[0] == got[2] and sum(got[1]) <= sum(got[0]), got
+        x11 = app.tk.call("tk", "windowingsystem") == "x11"; geo = app.geometry(); out = []
+        for big in (0, 4):                       # the toolbar of a small window: every button and the bar in sight
+            for _ in range(big): app._text_step(1)
+            app.geometry("900x700"); pump(0.6); tb = app.toolbar
+            out += [(big, str(w), w.winfo_x(), w.winfo_reqwidth(), tb.winfo_width()) for w in (app.b_run, app.b_swp, app.b_stop, app.cb_reuse, app.pg)
+                    if not w.winfo_ismapped() or w.winfo_x() + w.winfo_reqwidth() > tb.winfo_width()]
+        app._text_step(None); app.geometry(geo.split("+")[0]); pump(0.6)
+        assert not out or not x11, out
         assert not restless, restless
         if app.winfo_width() >= 1500 and app.tk.call("tk", "windowingsystem") == "x11": assert not wide and not short, (wide, short)
         elif wide or short: print("  (other fonts or a small screen: pages too wide, fields too short)", wide, short, flush=True)
         app._banner_show("A long line about what failed and what to try next. " * 12); pump(0.5)
         assert app.ban_lbl.winfo_height() >= app.ban_lbl.winfo_reqheight() - 2 and app.ban_lbl.winfo_reqwidth() <= app.ban_lbl.winfo_width() + 2, \
             (app.ban_lbl.winfo_height(), app.ban_lbl.winfo_reqheight(), app.ban_lbl.winfo_reqwidth(), app.ban_lbl.winfo_width())
-        app._banner_hide(); pump(0.2)
+        app._load("PN Diode"); pump(0.3); app._run(); wait(); geo = app.geometry(); app.geometry("1100x700"); cut = []
+        app._banner_show("A long line about what failed and what to try next. " * 8); pump(0.6)
+        for tab, fig in ((app.tb, app.fb), (app.tf, app.ff), (app.tc, app.fc)):          # little room: titles and axis labels stay whole
+            app.nb.select(tab); pump(0.9); r = fig.canvas.get_renderer(); H = fig.bbox.height
+            for ax in fig.axes:
+                if getattr(ax, "name", "") == "3d" or H < 200: continue
+                for t in (ax.title, ax.xaxis.label):
+                    b = t.get_window_extent(r)
+                    if t.get_text() and (b.y0 < -2 or b.y1 > H + 2): cut.append((t.get_text(), round(b.y0), round(b.y1), round(H)))
+        assert not cut or not x11, cut
+        cv = app.fd.canvas; cv._chain = (6, time.monotonic()); cv._chain_late = -99.; app._redraw_soon(cv)
+        assert cv._redraw_job is not None, "what the last of six chained drawings moved is drawn later"
+        app._banner_hide(); app.geometry(geo.split("+")[0]); pump(0.6)
     step("0.4 the editor's pages fit the drawer and come to rest, also with larger text; the red strip shows all of its lines", layout040)
 
     def lit040():                        # 0.4: the ideality of a lit cell; a field that is the same everywhere

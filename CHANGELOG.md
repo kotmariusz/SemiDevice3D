@@ -240,7 +240,8 @@ names of their time.
     verdict "FAILED" for a test that had not run; it says "NO VERDICT". AC runs
     and the state before t = 0 show their progress. A triangular mesh of more
     than 40,000 points per cross-section, which froze the window for minutes,
-    is refused with the numbers to reduce.
+    is refused with the numbers to reduce. A sweep stopped before its first
+    point says so, instead of `0 of 0 points converged`.
   - A new device takes nothing from the one before: its line cuts, AC and
     transient curves, results in the Analysis windows and the status line.
   - Files. Templates with a "/" in their name could not be saved under the
@@ -249,14 +250,19 @@ names of their time.
     itself are in the run log, not only in a terminal.
   - Plots. A field that is the same everywhere is one colour, not stripes of
     round-off. Titles, axis labels and legends keep clear of each other in the
-    I-V, Transient, AC, Field, Compare and Analysis plots. The Analysis windows
-    follow the theme and the text size, and open inside the screen.
+    I-V, Transient, AC, Field, Compare and Analysis plots, and are not cut off
+    when a window or a strip leaves the plots little room. The 3-D view of a
+    device loaded right after the start stays clear of the map beside it. The
+    Analysis windows follow the theme and the text size, and open inside the
+    screen.
   - Pages. All of them fit the editor panel, also with larger text: Defects
-    and Solver ran past its edge, and fields shrank to three characters. Rows of
-    controls above the plots wrap in a small window. Tables are as wide as
+    and Solver ran past its edge, and fields shrank to three characters, or
+    stayed short after the panel was made wider. Rows of controls above the
+    plots wrap in a small window; the toolbar keeps all its buttons and the
+    progress in sight (the device's name gets shorter). Tables are as wide as
     their texts. The red strip of a failed run shows all its lines. Ctrl+A
     selects all on Linux. Tk's own dialogs and the text under the mouse can be
-    read in the dark theme.
+    read in the dark theme, and the bright frames round some fields are gone.
   - `tests/gui_smoke.py`: five steps for these.
 
 ## 0.3.4 (2026-12-21) - the heat in time (electro-thermal transient, layers below a heat sink, Z_th); grains, process defects and statistical variability with a Monte-Carlo over seeds; runs that repeat bit for bit

@@ -182,9 +182,9 @@ View → `WSL: turn maximise into fill screen` switches this off.
   path - the other terminals before the gates (the normal path ramps the
   gates first), bias steps half as long that grow more slowly, twice the
   Gummel iterations and more patience before a step counts as failed. The
-  status bar then ends in `from equilibrium in small steps`. (The Tunnel
-  FET template with its gates at 1.5 V fails on the normal path and
-  solves on the careful one in about 20 s.)
+  status bar then ends in `from equilibrium in small steps`, and a blue
+  strip says to tick `Continue from last result` before a sweep, a transient
+  or an AC run from there: from equilibrium it could fail as before.
 * A run that fails is hard to miss: the status bar turns red and a red strip
   above the plots says which voltage was asked for, which was reached (the
   last solved state - what every tab then shows), the likely reason and

@@ -613,7 +613,7 @@ def grid_axes(fig,items,hspace=0.55,wspace=0.42):
     n=len(items)
     if n==0: return {}
     nr,nc=(1,n) if n<=3 else ((2,2) if n==4 else (2,3))
-    gs=GridSpec(nr,nc,figure=fig,hspace=hspace,wspace=wspace)
+    gs=GridSpec(nr,nc,figure=fig,hspace=hspace,wspace=wspace); gs._rows=(nr,hspace,0.95)     # (App._tight: more in a small window)
     out={}
     for k,(key,proj) in enumerate(items):
         r,c=divmod(k,nc)
@@ -634,15 +634,17 @@ def regrid(fig,gs,**kw):
         sp=getattr(ax,"get_subplotspec",lambda:None)()             # (a colour bar's axes have none before Matplotlib 3.7)
         if sp is not None and sp.get_gridspec() is gs: ax.set_position(sp.get_position(fig))
 
+def col_space(fig,n,wspace,gap,left=None,right=None):
+    """GridSpec's wspace that leaves gap inches between two of n panels side by side, and at least wspace."""
+    if gap<=0. or n<2: return wspace
+    p=fig.subplotpars; W=fig.get_size_inches()[0]*((right or p.right)-(left or p.left)); a=(W-(n-1)*gap)/n
+    return max(wspace,min(gap/a,1.2) if a>0 else 1.2)
 def row_axes(fig,items,wspace=0.35,gap=0.):
     """One row of panels: items = [(key, width ratio, projection or None)].  gap: at least this
     many inches between two of them (the right axis of one and the left axis of the next)."""
     if not items: return {}
-    n=len(items)
-    if gap>0. and n>1:
-        W=fig.get_size_inches()[0]*(fig.subplotpars.right-fig.subplotpars.left); a=(W-(n-1)*gap)/n
-        wspace=max(wspace,min(gap/a,1.2) if a>0 else 1.2)
-    gs=GridSpec(1,len(items),figure=fig,wspace=wspace,width_ratios=[w for _,w,_ in items])
+    n=len(items); cols=(n,wspace,gap)
+    gs=GridSpec(1,n,figure=fig,wspace=col_space(fig,*cols),width_ratios=[w for _,w,_ in items]); gs._cols=cols
     return {key:(fig.add_subplot(gs[k],projection=proj) if proj else fig.add_subplot(gs[k]))
             for k,(key,_,proj) in enumerate(items)}
 
@@ -17252,6 +17254,9 @@ class App(tk.Tk):
                    # (Tk's own small dialogs, such as Rename: they stayed light around dark labels)
                    ("*Toplevel.background",C["deep"]),("*Frame.background",C["deep"]),("*Button.highlightBackground",C["deep"]),
                    ("*Checkbutton.highlightBackground",C["deep"]),
+                   # (Tk's own light grey frame round these was the brightest thing in a dark window)
+                   ("*Radiobutton.highlightBackground",C["panel"]),("*Entry.highlightBackground",C["border"]),
+                   ("*Radiobutton.highlightColor",C["accent"]),("*Entry.highlightColor",C["accent"]),
                    # (under the mouse: Tk's own black text on these dark grounds could not be read)
                    ("*Checkbutton.activeBackground",C["panel"]),("*Checkbutton.activeForeground",C["text"]),
                    ("*Radiobutton.activeBackground",C["panel"]),("*Radiobutton.activeForeground",C["text"]),
@@ -17701,7 +17706,7 @@ class App(tk.Tk):
             except Exception: pass
         ls=self.F["monos"].metrics("linespace")
         ttk.Style(self).configure("Treeview",rowheight=int(ls*1.3)+2)
-        self.after_idle(self._fit_trees); self.after(120,self._fit_drawer)
+        self.after_idle(self._fit_trees); self.after_idle(self._fit_toolbar); self.after(120,self._fit_drawer)
         for fig in getattr(self,"_figs",[]):
             self._scale_fig(fig,sc)
         for fig in self._open_win_figs():
@@ -17728,7 +17733,60 @@ class App(tk.Tk):
         """The figure of an Analysis window: its text follows View → Text size as the main window's plots do,
         and again() draws it anew after a change of the theme, the plot colours or the text size."""
         fig,cv=mfig(pf); self._scale_fig(fig,self.txt_scale.get()); self._win_figs.append(weakref.ref(fig))
-        fig._again=again or fig.canvas.draw_idle; return fig,cv
+        fig._again=again or fig.canvas.draw_idle; self._tight_on_resize(fig,cv); return fig,cv
+    def _tight(self,fig,pad=1.08):
+        """The margins of fig's plots: Matplotlib's tight_layout, or where it does not work (row_axes sets the
+        space between the panels itself) the usual ones, wider where titles and labels need more: in a small
+        window they were cut off.  Done again when the figure changes its size (_tight_on_resize)."""
+        fig._tight=pad
+        try:
+            ss=[a.get_subplotspec() for a in fig.axes if a.get_visible() and hasattr(a,"get_subplotspec")]
+            gs={id(g):g for g in (q.get_topmost_subplotspec().get_gridspec() for q in ss if q is not None)}
+            own=[g for g in gs.values() if g.locally_modified_subplot_params()]
+            if not own: fig.tight_layout(pad=pad); return
+            if any(getattr(g,k,None) is not None for g in own for k in ("left","right","top","bottom")): return
+            W,H=fig.bbox.width,fig.bbox.height; pt=fig.dpi/72.; q=plt.rcParams; m=[0.,0.,0.,0.]; g=4.*pad*pt
+            new={k:q["figure.subplot."+k] for k in ("left","right","bottom","top")}
+            # (points a title with two rows of region names, an axis with its label need: the usual margins have them in
+            #  all but small windows, and measuring takes a third of the time of the drawing)
+            if W*new["left"]<64.*pt or W*(1.-new["right"])<56.*pt or H*new["bottom"]<40.*pt or H*(1.-new["top"])<48.*pt:
+                r=fig.canvas.get_renderer(); flat=[a for a in fig.axes if a.get_visible() and getattr(a,"name","")!="3d"]
+                box=[(a.get_window_extent(r),a.get_tightbbox(r)) for a in flat]; box=[b for b in box if b[1] is not None]
+                if not box: return
+                x0,x1=min(b.x0 for b,_ in box),max(b.x1 for b,_ in box); y0,y1=min(b.y0 for b,_ in box),max(b.y1 for b,_ in box)
+                for b,t in box:                                    # what stands out past the outermost panels
+                    m=[max(m[0],x0-t.x0),max(m[1],t.x1-x1),max(m[2],y0-t.y0),max(m[3],t.y1-y1)]
+                new=dict(left=max(new["left"],min(0.2,(m[0]+g)/W)),right=min(new["right"],max(0.82,1.-(m[1]+g)/W)),   # (a wide
+                         bottom=max(new["bottom"],(m[2]+g)/H),top=min(new["top"],1.-(m[3]+g)/H))      # legend takes no more)
+            if new["top"]-new["bottom"]<0.3: return
+            far=any(abs(v-getattr(fig.subplotpars,k))>0.004 for k,v in new.items())
+            for q in own:                                          # rows: a title clear of the axis label above it; columns likewise
+                rows,cols=getattr(q,"_rows",None),getattr(q,"_cols",None)
+                if rows and rows[0]>1:
+                    h=row_space(fig,rows[0],new["top"],new["bottom"],*rows[1:])
+                    if abs(h-q.hspace)>0.02: q.hspace=h; far=True
+                if cols:                                           # (drawn before its tab was ever shown: for another width)
+                    w=col_space(fig,*cols,new["left"],new["right"])
+                    if abs(w-q.wspace)>0.02: q.wspace=w; far=True
+            if far:
+                fig.subplots_adjust(**new)
+                for a in fig.axes:                                 # (_clear_3d_on_draw starts from the new places)
+                    if hasattr(a,"_clr_pos0"): a._clr_pos0=None; a._clr_key=None
+        except Exception: pass
+    def _tight_on_resize(self,fig,cv):
+        """Set fig's margins again a moment after its canvas got another size (a smaller window, the red strip)."""
+        job=[None]
+        def go():
+            job[0]=None
+            if getattr(fig,"_tight",None) is None or not fig.axes: return
+            try: self._tight(fig,fig._tight); fig.canvas.draw_idle()
+            except Exception: pass
+        def later(e):
+            if job[0] is not None:
+                try: self.after_cancel(job[0])
+                except Exception: pass
+            job[0]=self.after(140,go)
+        cv.mpl_connect("resize_event",later)
     def _text_step(self,d):
         L=self.TEXT_SCALES; cur=self.txt_scale.get()
         i=min(range(len(L)),key=lambda k:abs(L[k]-cur))
@@ -17837,7 +17895,7 @@ class App(tk.Tk):
         fig,cv=mfig(p,fs)
         cv.get_tk_widget().wheel_native=True
         cv.mpl_connect("draw_event",self._clear_3d_on_draw)
-        self._scale_fig(fig,self.txt_scale.get())
+        self._scale_fig(fig,self.txt_scale.get()); self._tight_on_resize(fig,cv)
         self._figs=getattr(self,"_figs",[])+[fig]
         return fig,cv
 
@@ -17985,7 +18043,7 @@ class App(tk.Tk):
         self.toolbar=tb
         b=self._btn(tb,"☰",self._toggle_drawer,bg=C["border"],font=self.F["big"]); b.pack(side=tk.LEFT,padx=(4,2),pady=3)
         Tip(b,f"Show / hide the editor panel ({MOD}+E)",self.F["small"])
-        tk.Label(tb,text="Device",bg=C["panel"],fg=C["sub"],font=self.F["ui"]).pack(side=tk.LEFT,padx=(8,2))
+        dl=tk.Label(tb,text="Device",bg=C["panel"],fg=C["sub"],font=self.F["ui"]); dl.pack(side=tk.LEFT,padx=(8,2))
         self.tmpl_btn=ttk.Menubutton(tb,text="—",style="TMenubutton",width=26)
         mkw=dict(tearoff=0,bg=C["panel"],fg=C["text"],activebackground=C["accent"],
                  activeforeground="white",font=self.F["ui"])
@@ -18014,16 +18072,31 @@ class App(tk.Tk):
         self.pg=ttk.Progressbar(tb,mode="determinate",maximum=100.,length=150)
         self.pg.pack(side=tk.LEFT,padx=(10,4),pady=3)
         self.pg_txt=tk.StringVar(value="")
-        tk.Label(tb,textvariable=self.pg_txt,bg=C["panel"],fg=C["yellow"],font=self.F["small"],
-                 anchor="w").pack(side=tk.LEFT,fill=tk.X,expand=True,padx=4)
-        def fit(e=None):          # a narrow window: the tick's text in short, then a shorter bar - the progress text keeps its room
-            wd=self.F["ui"].measure; full,short="Continue from last result","Continue"
-            room=lambda txt:tb.winfo_width()-self.cb_reuse.winfo_x()-wd(txt)-hb.winfo_reqwidth()-60
-            txt=full if room(full)>=self.F["small"].measure("0"*12)+60 else short
-            if str(self.cb_reuse.cget("text"))!=txt: self.cb_reuse.configure(text=txt)
-            n=int(min(150,max(40,room(txt)-self.F["small"].measure("0"*22))))
+        self._pg_lbl=tk.Label(tb,textvariable=self.pg_txt,bg=C["panel"],fg=C["yellow"],font=self.F["small"],anchor="w")
+        self._pg_lbl.pack(side=tk.LEFT,fill=tk.X,expand=True,padx=4)
+        def fit(e=None):
+            """A narrow window or large text: the tick's text in short, then a shorter device button (its label goes
+            last), then a shorter bar - the buttons stay in sight and the progress text keeps its room."""
+            W=tb.winfo_width()-4
+            if W<100: return
+            def pads(w):
+                p=w.pack_info()["padx"]; return sum(p) if isinstance(p,tuple) else 2*int(p)
+            ui=self.F["ui"].measure; c=self.F["uib"].measure("0"); tx=self.F["small"].measure
+            cb,mb=self.cb_reuse,self.tmpl_btn; full,short="Continue from last result","Continue"
+            rest=sum(w.winfo_reqwidth()+pads(w) for w in tb.pack_slaves() if w not in (dl,mb,cb,self.pg,self._pg_lbl))
+            cb0=cb.winfo_reqwidth()+pads(cb)-ui(str(cb.cget("text"))); mb0=mb.winfo_reqwidth()+pads(mb)-int(mb.cget("width"))*c
+            for t,n,l in ((full,26,1),(short,26,1),(short,20,1),(short,14,1),(short,14,0),(short,8,0)):
+                room=W-rest-cb0-ui(t)-mb0-n*c-l*(dl.winfo_reqwidth()+10)-22          # for the bar and its text
+                if room>=60+tx("0"*12): break
+            if str(cb.cget("text"))!=t: cb.configure(text=t)
+            if int(mb.cget("width"))!=n: mb.configure(width=n)
+            if bool(dl.winfo_manager())!=bool(l):
+                if l: dl.pack(side=tk.LEFT,padx=(8,2),before=mb)
+                else: dl.pack_forget()
+            n=int(min(150,max(40,room-tx("0"*22))))
             if int(float(str(self.pg.cget("length"))))!=n: self.pg.configure(length=n)
-        tb.bind("<Configure>",fit,add="+")
+        self._fit_toolbar=fit
+        for w in (tb,self.b_swp): w.bind("<Configure>",fit,add="+")   # (its text: Sweep, Transient, AC)
 
     def _acc_cmd(self,key,fn):
         """Menu command of an entry that has a keyboard shortcut (see _once)."""
@@ -18155,6 +18228,13 @@ class App(tk.Tk):
                 out.append((str(w),w.winfo_rootx()-x0,w.winfo_width(),w.winfo_reqwidth(),w.winfo_reqheight(),
                             str(w.cget("wraplength")) if type(w) is tk.Label else ""))
             return out
+        def forms():                                               # the frames that hold entries or lists
+            fs={}
+            for w in walk(sf.inner):
+                if isinstance(w,(tk.Entry,tk.Text)) and w.winfo_ismapped() and w.winfo_manager() in ("grid","pack"):
+                    if not hasattr(w,"_w0"): w._w0=int(w.cget("width"))
+                    fs.setdefault(str(w.winfo_parent()),[]).append(w)
+            return fs
         try:
             self.update_idletasks(); was=state(); key=(str(sf),cv.winfo_width(),self.txt_scale.get()); now=time.monotonic()
             k0,n,t,still=getattr(self,"_fit_last",(None,0,0.,None))
@@ -18184,13 +18264,11 @@ class App(tk.Tk):
                     if int(float(str(w.cget("wraplength")) or 0))!=wl: w.configure(wraplength=wl,justify="left")
                 except Exception: pass
         try:
-            notes(); self.update_idletasks()
-            forms={}                                               # the frames that hold entries or lists
-            for w in walk(sf.inner):
-                if isinstance(w,(tk.Entry,tk.Text)) and w.winfo_ismapped() and w.winfo_manager() in ("grid","pack"):
-                    if not hasattr(w,"_w0"): w._w0=int(w.cget("width"))
-                    forms.setdefault(str(w.winfo_parent()),[]).append(w)
-            for ents in forms.values():
+            for ents in forms().values():                          # (fields cut at an earlier width let the notes beside
+                for w in ents:                                     # them take the room, and stayed cut to the least)
+                    if int(w.cget("width"))!=w._w0: w.configure(width=w._w0)
+            self.update_idletasks(); notes(); self.update_idletasks()
+            for ents in forms().values():
                 fm=ents[0].nametowidget(ents[0].winfo_parent())
                 def fits():
                     self.update_idletasks()
@@ -20501,8 +20579,8 @@ class App(tk.Tk):
             self.sv.set(f"Small-signal AC: no result - {why}"); self._log(f"AC: no result - {why}")
             if not r["stopped"]:
                 self._status_state("fail")
-                self._banner_show(f"Small-signal AC: no result - {why}."+(" Run the bias point first (Run) and make it "
-                                  "converge." if not r["dcok"] else ""),"fail")
+                self._banner_show(f"Small-signal AC: no result - {why}."+(" Run the bias point first (Run), make it "
+                                  "converge and tick 'Continue from last result': the AC run then goes on from it." if not r["dcok"] else ""),"fail")
             else: self._status_state("warn")
             self.acd=None; self._plot_ac(); return
         self.acd=dict(R=R,inkey=r["inkey"],outkey=r["outkey"],vapp=r["vapp"],labels=[c.label for c in r["cons"]],
@@ -20592,7 +20670,7 @@ class App(tk.Tk):
                 else:
                     ax.loglog(f,np.abs(m["G"]),color=C["accent"],lw=1.5,label="G = Re Y")
                 ax.set_ylabel("|G| (S per simulated cell; dashed: negative)",fontsize=8); ax.legend(fontsize=7)
-        fig.tight_layout(); cv.draw_idle()
+        self._tight(fig); cv.draw_idle()
 
     def _init_tr_tab(self):
         cf=self._strip(self.tt)
@@ -20735,7 +20813,7 @@ class App(tk.Tk):
             if span>=f_*0.999 or u=="ps": tu,tf=u,f_; break
         tt=t/tf
         cols=2 if n>1 else 1; rows=(n+1)//2
-        gs=GridSpec(rows,cols,figure=fig,hspace=row_space(fig,rows),wspace=0.28,left=0.07,right=0.97,top=0.9,bottom=0.1)
+        gs=GridSpec(rows,cols,figure=fig,hspace=row_space(fig,rows,gap=1.0),wspace=0.28,left=0.07,right=0.97,top=0.9,bottom=0.1)
         cur=None
         if d and not live and R.get("snaps"):
             k=max(0,min(d.get("k",0),len(R["snaps"])-1)); cur=R["snaps"][k][0]/tf
@@ -21884,7 +21962,7 @@ class App(tk.Tk):
             bx.loglog(tt,[1e3*q["meas"] for q in Cf["rows"]],"o",color=C["accent"],label="measured")
             bx.loglog(tt,[1e3*q["fit"] for q in Cf["rows"]],"-",color=C["red"],label="simulated with the fit")
             bx.legend(fontsize=7,loc="upper left")
-        fig.tight_layout(); self._hot_cv.draw_idle()
+        self._tight(fig); self._hot_cv.draw_idle()
     def _hot_now(self):
         import semihot as HC
         if self.busy: return
@@ -22161,7 +22239,7 @@ class App(tk.Tk):
             ax.semilogx([r["t"] for r in R["rows"]],[r["Vth"] for r in R["rows"]],"o-",color=C["accent"],ms=3)
             lo,hi=ax.get_ylim()                       # (a cell that keeps its charge: not nanovolts over the whole axis)
             if hi-lo<0.05: ax.set_ylim(0.5*(lo+hi)-0.05,0.5*(lo+hi)+0.05)
-        fig.tight_layout(); self._mem_cv.draw_idle()
+        self._tight(fig); self._mem_cv.draw_idle()
     def _ron_here(self):
         s=self._solved_here("On-resistance by region")
         if s is None: return
@@ -22252,7 +22330,7 @@ class App(tk.Tk):
             ax.set_xlabel("pulse length t (s)"); ax.set_ylabel("Z_th (K/W"+(", die)" if m!=1. else ", cell)"))
             ax.legend(loc="lower right",fontsize=8,framealpha=0.5)
             ax.set_title("Transient thermal impedance (single pulse)",fontsize=10,color=C["text"])
-            fig.tight_layout(); cv.draw_idle()
+            self._tight(fig); cv.draw_idle()
         fig,cv=self._win_fig(pf,draw)
         self._fit_window(top)
         draw(); self._zth_fig=fig
@@ -22516,7 +22594,7 @@ class App(tk.Tk):
                 for a in (ax,bx): a.axvline(abs(b["BV"]),color=C["orange"],lw=1.1,ls=":")
                 bx.text(abs(b["BV"]),0.98,f" {abs(b['BV']):.4g} V",transform=bx.get_xaxis_transform(),ha="right",va="top",
                         rotation=90,fontsize=8,color=C["orange"])
-            fig.tight_layout(); self._rug_cv.draw_idle(); return
+            self._tight(fig); self._rug_cv.draw_idle(); return
         sel=self._rug_tv.selection(); n=int(sel[0]) if sel and sel[0].isdigit() else len(rows)-1
         x,mt,w=rows[min(n,len(rows)-1)]; many=len(rows)>1 or k=="tlp"
         gs=fig.add_gridspec(2,2 if many else 1,height_ratios=(3,2),width_ratios=(3,2) if many else (1,))
@@ -22544,7 +22622,7 @@ class App(tk.Tk):
             if o.get("Vt1"): bx.axvline(o["Vt1"],color=C["orange"],ls=":",lw=1.,label=f"trigger {o['Vt1']:.3g} V")
             if o.get("Vh"): bx.axvline(o["Vh"],color=C["green"],ls=":",lw=1.,label=f"holding {o['Vh']:.3g} V")
             if o.get("Vt1") or o.get("Vh"): bx.legend(fontsize=7)
-        fig.tight_layout(); self._rug_cv.draw_idle()
+        self._tight(fig); self._rug_cv.draw_idle()
     def _rug_csv(self):
         res=getattr(self,"_rug_res",None) or {}; k=res.get("kind")
         if k=="bv" and res.get("bv"): txt=bv_csv(res["bv"])
@@ -22817,6 +22895,9 @@ class App(tk.Tk):
         if r["stopped"] or not ok:
             self._status_state("warn" if r["stopped"] else "fail")
             self._fail_banner_run(r)
+        elif r.get("careful"):                                     # (the next run would fail as the first one did)
+            self._banner_show("Solved in small steps. A sweep, transient or AC run starts from equilibrium again and may fail as "
+                              "before: tick 'Continue from last result' in the toolbar to go on from this solution.","info")
         self._fill_results(s,r["cons"],r["vapp"],r["flt"],r.get("Vx"),sh=r.get("sh"))
         shi=r.get("sh")
         if shi:
@@ -22984,10 +23065,11 @@ class App(tk.Tk):
         if r.get("retry") is not None:
             self._log(f"Sweep {self.tname}: going on from the last result, its start failed after {r['retry']:.1f} s "
                       "- swept from equilibrium instead")
-        self.cv2.set(f"sweep {nc}/{n} converged · {r['dt']:.1f} s"+(" · from equilibrium (continuing failed)"
+        self.cv2.set((f"sweep {nc}/{n} converged" if n else "sweep: no point")+f" · {r['dt']:.1f} s"+(" · from equilibrium (continuing failed)"
                                                                     if r.get("retry") is not None else
                                                                     "" if r["fresh"] else " · continued"))
-        self.sv.set(f"Sweep {state}: {nc} of {n} points converged in {r['dt']:.1f} s (fields show the last point)")
+        self.sv.set(f"Sweep {state}: {nc} of {n} points converged in {r['dt']:.1f} s (fields show the last point)" if n else
+                    f"Sweep {state} after {r['dt']:.1f} s, before its first point")
         self._log(f"Sweep {state}: {nc}/{n} converged, {r['dt']:.1f} s")
         bd=bool((m.get("models") or 0)&M_GEN)
         last_ok=bool(R["conv"][-1]) if n else False
@@ -22995,8 +23077,8 @@ class App(tk.Tk):
         if r["stopped"]: self._status_state("warn")
         elif n and nc==0:
             self._status_state("fail")
-            self._banner_show("No sweep point converged. Run the bias point at the sweep's start first (Run), then sweep "
-                              "in smaller steps; switch models off one at a time (Solver page) to find the one that stalls.",
+            self._banner_show("No sweep point converged. Run the bias point at the sweep's start first (Run), tick "
+                              "'Continue from last result' and sweep on from it in smaller steps; switch models off one at a time (Solver page) to find the one that stalls.",
                               "fail")
         elif fo==fo and last_ok:
             self._status_state()
@@ -23602,8 +23684,7 @@ class App(tk.Tk):
             a3.set_xlim(0,Lx); a3.set_ylim(0,Lz); a3.set_zlim(-Ly,ht); self._aspect3(a3,Lx,Ly+ht,Lz)
             sax3(a3,"x (nm)","z (nm)","depth y (nm)","3-D view")
             _depth_axis(a3)
-        try: fig.tight_layout(pad=0.6)
-        except Exception: pass
+        self._tight(fig,0.6)
         self.cvd.draw_idle()
 
     # ─── LAYERS (show / hide parts of the Structure view) ───────
@@ -24555,17 +24636,21 @@ class App(tk.Tk):
         """One more draw once this one is over (TkAgg ignores draw_idle()
         from inside its own draw).  Requests are merged, and a canvas gets at
         most 6 chained re-draws in 3 s, so the draw handlers can never keep
-        it redrawing (and the window busy) for ever."""
-        t=time.monotonic(); n,t0=getattr(cv,"_chain",(0,0.))
+        it redrawing (and the window busy) for ever.  What the last one moved is
+        drawn after these 3 s (once in 10 s): without it the 3-D view of a device
+        loaded right after the start stayed over the map's axis."""
+        t=time.monotonic(); n,t0=getattr(cv,"_chain",(0,0.)); ms=20
         if t-t0>3.: n,t0=0,t
-        if n>=6: return
-        cv._chain=(n+1,t0)
+        if n>=6:
+            if t-getattr(cv,"_chain_late",-99.)<10.: return
+            cv._chain_late=t; ms=int(1000*(3.1-(t-t0)))
+        else: cv._chain=(n+1,t0)
         if getattr(cv,"_redraw_job",None) is None:
             def go():
                 cv._redraw_job=None
                 try: cv.draw_idle()
                 except Exception: pass
-            cv._redraw_job=self.after(20,go)
+            cv._redraw_job=self.after(ms,go)
 
     def _labels_on_draw(self,ev):
         """draw_event: a map or a line plot drawn at another size than its labels
@@ -24743,8 +24828,7 @@ class App(tk.Tk):
                     ax3.plot(x,np.full_like(x,.25),Efn,color=C["Efn"],lw=2,ls="--")
                     ax3.plot(x,np.full_like(x,.25),Efp,color=C["Efp"],lw=2,ls="--")
             sax3(ax3,xl,"","E (eV)","Band ribbon along the path" if A=="Path" else f"Band ribbon along {A}"); ax3.set_yticks([])
-        try: fig.tight_layout(pad=1.)
-        except Exception: pass
+        self._tight(fig,1.)
         self._flush_labels(fig); self._nc_mark(fig)
         self.cvb.draw_idle()
 
@@ -24933,8 +25017,7 @@ class App(tk.Tk):
             sax3(aQ3,"x","z","depth y",f"3-D {what} field ({'particles' if moving else 'arrows off'}){dtag}"); _depth_axis(aQ3)
         if aQ3 is not None and self._anim_on and self.cur_anim3.get():
             self._anim3_build(aQ3,FX,FY,FZ,s["x"],s["y"],s["z"],thr)
-        try: fig.tight_layout(pad=1.)
-        except Exception: pass
+        self._tight(fig,1.)
         self._flush_labels(fig); self._nc_mark(fig)
         self.cvc.draw_idle()
 
@@ -25271,8 +25354,7 @@ class App(tk.Tk):
             self._ov_line(aE,cx,ownl,regs); self._ov_line(aM,cx,ownl,regs)
             self._ov_line_marks(aE,cx,Nl,nl_,pl_,kl); self._ov_line_marks(aM,cx,Nl,nl_,pl_,kl)
         if aQ is not None: self._fi_map(aQ,s,A,p1,p2,Ex,Ey,Ez,Em)
-        try: fig.tight_layout(pad=1.)
-        except Exception: pass
+        self._tight(fig,1.)
         self._flush_labels(fig); self._nc_mark(fig)
         self.cvf.draw_idle()
 
@@ -25432,7 +25514,7 @@ class App(tk.Tk):
         if not vis: self._no_panels(fig,self.cvsl); return
         flat=[k for k in vis if k!="3d"]; a3=None; A2={}
         if "3d" in vis and flat:
-            gs=GridSpec(len(flat),2,figure=fig,width_ratios=[1.35,1.0],hspace=0.55,wspace=0.18)
+            gs=GridSpec(len(flat),2,figure=fig,width_ratios=[1.35,1.0],hspace=0.55,wspace=0.18); gs._rows=(len(flat),0.55,0.62)
             a3=fig.add_subplot(gs[:,0],projection="3d")
             for i_,k in enumerate(flat): A2[k]=fig.add_subplot(gs[i_,1])
         elif "3d" in vis: a3=fig.add_subplot(111,projection="3d")
@@ -25509,7 +25591,7 @@ class App(tk.Tk):
         if axz is not None:
             pmap(axz,x,z,Zxz,f"XZ @ y = {y[sy]:.1f} nm","x (nm)","z (nm)",x[sx],z[sz],False,
                  own[:,sy,:] if own is not None else None,("x","z","y"),y[sy],lambda F:np.asarray(F)[:,sy,:])
-        self._flush_labels(fig); self._nc_mark(fig)
+        self._tight(fig,1.); self._flush_labels(fig); self._nc_mark(fig)
         self.cvsl.draw_idle()
 
 
@@ -25607,8 +25689,7 @@ class App(tk.Tk):
             if not vis: self._no_panels(fig,self.cviv); return
             fig.clear()
             self._plot_ivc(fig,P,[p for p in pins if not self._iv_prep(p["d"])["vtc"]],par,vis)
-        try: fig.tight_layout(pad=1.)
-        except Exception: pass
+        self._tight(fig,1.)
         self.cviv.draw_idle()
         if not live:
             if P is not None:
