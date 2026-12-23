@@ -281,7 +281,8 @@ typedef struct {
     /* graph (CSR) levels, unstructured mode: pattern with the reverse entry of
        every entry, off-diagonal values, diagonal; towards the next level the
        aggregate of every node, its member lists and the entry map */
-    int *rp,*cj,*rv; int nnz;
+    int *rp,*cj,*rv; int nnz;     /* (every row's columns ascend) */
+    int *pd;                      /* the row's first entry above the diagonal */
     double *va,*dg;
     int *agg,*mrp,*mem,*emap;
     double *wg;                   /* geometric coupling of every entry (aggregation strength) */
@@ -398,6 +399,8 @@ typedef struct {
     double ii_err;                /* impact ionisation: estimated remaining change of the generated
                                      current at the last accepted Gummel iterate (A) */
     double cont_atol_f;                     /* factor on CONT_ATOL (lowered when a metal-contact current stalls) */
+    int    creeps;                          /* a terminal current of this device creeps: tight continuity solves once
+                                               the potentials have settled (gummel) */
     int    nthreads;
     double ii_lam[2];             /* 0.3.3: non-local impact ionisation - the energy-relaxation
                                      length (m) of electrons, holes (0: local); tensor mesh */
@@ -1515,6 +1518,11 @@ static int alloc_dev_graph(Dev *d, int N, int E, const int *rp, const int *cj, c
     if(!ok){ free_dev(d); return 0; }
     memcpy(d->grp,rp,(size_t)(N+1)*sizeof(int)); memcpy(d->gcol,cj,(size_t)E*sizeof(int));
     memcpy(d->gh,h,(size_t)E*8); memcpy(d->ga,ar,(size_t)E*8);
+    if(ok) for(int k=0;k<N;k++) for(int e=rp[k]+1;e<rp[k+1];e++)       /* (every row's neighbours ascending: gilu_*) */
+        for(int q=e;q>rp[k] && d->gcol[q-1]>d->gcol[q];q--){
+            int c=d->gcol[q]; d->gcol[q]=d->gcol[q-1]; d->gcol[q-1]=c;
+            double a=d->gh[q]; d->gh[q]=d->gh[q-1]; d->gh[q-1]=a; a=d->ga[q]; d->ga[q]=d->ga[q-1]; d->ga[q-1]=a;
+        }
     memcpy(d->gvol,vol,(size_t)N*8); memcpy(d->gpos,pos,(size_t)3*N*8);
     for(int k=0;k<N;k++){
         if(rp[k+1]<rp[k] || !(vol[k]>0.)) ok=0;
@@ -1525,13 +1533,13 @@ static int alloc_dev_graph(Dev *d, int N, int E, const int *rp, const int *cj, c
     /* reverse edges and undirected ids */
     int nue=0;
     for(int k=0;k<N && ok;k++) for(int e=rp[k];e<rp[k+1];e++){
-        int j=cj[e], r=-1;
-        for(int t=rp[j];t<rp[j+1];t++) if(cj[t]==k){ r=t; break; }
+        int j=d->gcol[e], r=-1;
+        for(int t=rp[j];t<rp[j+1];t++) if(d->gcol[t]==k){ r=t; break; }
         if(r<0){ ok=0; break; }
         d->grev[e]=r;
         if(k<j) d->gue[e]=nue++;
     }
-    if(ok) for(int k=0;k<N;k++) for(int e=rp[k];e<rp[k+1];e++) if(cj[e]<k) d->gue[e]=d->gue[d->grev[e]];
+    if(ok) for(int k=0;k<N;k++) for(int e=rp[k];e<rp[k+1];e++) if(d->gcol[e]<k) d->gue[e]=d->gue[d->grev[e]];
     if(!ok){ free_dev(d); return 0; }
     d->nE=E; d->nUE=nue;
     d->gmu[0]=calloc((size_t)(nue>0?nue:1),sizeof(mu_t)); d->gmu[1]=calloc((size_t)(nue>0?nue:1),sizeof(mu_t));
@@ -2532,18 +2540,24 @@ static void mg_free(Dev *d){
         if(v->own){ sten_free(&v->A); free(v->ilu); free(v->x); free(v->b); free(v->ph);
                     free(v->rp); free(v->cj); free(v->rv); free(v->va); free(v->dg); }
         free(v->r); free(v->pw); free(v->LU); free(v->piv);
-        free(v->agg); free(v->mrp); free(v->mem); free(v->emap); free(v->wg);
+        free(v->agg); free(v->mrp); free(v->mem); free(v->emap); free(v->wg); free(v->pd);
         memset(v,0,sizeof(*v));
     }
     d->nlev=0;
 }
 
+/* zeros: what a line of nodes sees across the mesh's faces (ilu_*_L) */
+static double *g_zline=NULL; static int g_nzline=0;
+static int zline_alloc(int n){
+    if(n<=g_nzline) return 1;
+    free(g_zline); g_zline=calloc((size_t)n,sizeof(double)); g_nzline= g_zline ? n : 0; return g_zline!=NULL;
+}
 static int mg_alloc(Dev *d){
     mg_free(d);
     Lev *f=&d->lev[0];
     f->Nx=d->Nx; f->Ny=d->Ny; f->Nz=d->Nz; f->N=NN(d);
     f->A=d->A; f->ilu=d->ilu; f->r=calloc(f->N,8); f->pw=calloc(f->N,8);
-    if(!f->r||!f->pw) return 0;
+    if(!f->r||!f->pw||!zline_alloc(d->Nx)) return 0;
     int nl=1;
     while(nl<MAXLEV){
         f=&d->lev[nl-1];
@@ -2567,76 +2581,128 @@ static int mg_alloc(Dev *d){
     return 1;
 }
 
+/* The smoother of a tensor level, as on a graph (gilu_*): M = (D + L) D^-1
+   (D + U) within chunks of whole x-lines, v->ilu = 1/D.  The coefficients
+   across the mesh's faces are 0; a line without a neighbour there takes the
+   zeros of g_zline. */
+#define TLINES(c) const int m0=(int)((long)nl_*(c)/nch), m1=(int)((long)nl_*((c)+1)/nch)
+#define TLEV const int Nx=v->Nx,Ny=v->Ny,Nz=v->Nz,nl_=Ny*Nz; const size_t NxNy=(size_t)Nx*Ny; const Sten *A=&v->A; const double *o_=g_zline; int nch=n_chunks_N(d,v->N); (void)Nz
+/* line m = j + l Ny: its first node and the coefficients of its rows */
+#define TROW const size_t k=(size_t)m*Nx; const int j=m%Ny, l=m/Ny; const double *c0=A->c+k,*cxm=A->xm+k,*cxp=A->xp+k,*cym=A->ym+k,*cyp=A->yp+k,*czm=A->zm+k,*czp=A->zp+k; \
+    (void)c0;(void)cxm;(void)cxp;(void)cym;(void)cyp;(void)czm;(void)czp;(void)l
 static void ilu_factor_L(const Dev *d, Lev *v){
-    const int Nx=v->Nx,Ny=v->Ny; const size_t NxNy=(size_t)Nx*Ny, N=v->N;
-    const Sten *A=&v->A; double *D=v->ilu;
-    int nch=n_chunks_N(d,N);
+    TLEV; double *Di=v->ilu; const size_t N=v->N; (void)o_; (void)N;
     #pragma omp parallel for schedule(static,1) if(nch>1)
     for(int c=0;c<nch;c++){
-        size_t k0=N*(size_t)c/nch, k1=N*(size_t)(c+1)/nch;
-        int i=(int)(k0%Nx), j=(int)((k0/Nx)%Ny);
-        for(size_t k=k0;k<k1;k++){
-            double dk=A->c[k];
-            if(i>0 && k>k0)                 dk-=A->xm[k]*A->xp[k-1]   /D[k-1];
-            if(j>0 && k>=k0+(size_t)Nx)     dk-=A->ym[k]*A->yp[k-Nx]  /D[k-Nx];
-            if(k>=k0+NxNy && k>=NxNy)       dk-=A->zm[k]*A->zp[k-NxNy]/D[k-NxNy];
-            if(!(dk>1e-8*fabs(A->c[k]))) dk=A->c[k];
-            if(!(dk!=0.)) dk=1.;
-            D[k]=dk;
-            if(++i==Nx){ i=0; if(++j==Ny) j=0; }
+        TLINES(c);
+        for(int m=m0;m<m1;m++){
+            TROW;
+            const int uy= j>0 && m-1>=m0, uz= l>0 && m-Ny>=m0;
+            for(int i=0;i<Nx;i++){
+                const size_t q=k+i; double dk=c0[i];
+                if(i>0) dk-=cxm[i]*A->xp[q-1]*Di[q-1];
+                if(uy)  dk-=cym[i]*A->yp[q-Nx]*Di[q-Nx];
+                if(uz)  dk-=czm[i]*A->zp[q-NxNy]*Di[q-NxNy];
+                if(!(dk>1e-8*fabs(c0[i]))) dk=c0[i];
+                if(!(dk!=0.)) dk=1.;
+                Di[q]=1./dk;
+            }
         }
     }
 }
-
-/* z = M^-1 r ; in place allowed (z == r) */
+/* the sweeps of the lines m0..m1-1: z = (D + L)^-1 z..., from r */
+static inline void tl_fwd(const Lev *v, int m0, int m1, const double *r, double *z){
+    const int Nx=v->Nx,Ny=v->Ny; const size_t NxNy=(size_t)Nx*Ny; const Sten *A=&v->A;
+    for(int m=m0;m<m1;m++){
+        TROW; const double *Di=v->ilu+k, *b=r+k; double *x=z+k;
+        const double *y= j>0 && m-1>=m0 ? x-Nx : g_zline, *w= l>0 && m-Ny>=m0 ? x-NxNy : g_zline;
+        double p=0.;
+        for(int i=0;i<Nx;i++) x[i]=p=(b[i]-cym[i]*y[i]-czm[i]*w[i]-cxm[i]*p)*Di[i];
+    }
+}
+/* z -= D^-1 U z, from the last row up; w (or NULL): D^-1 U z of each row */
+static inline void tl_bwd(const Lev *v, int m0, int m1, double *z, double *wo){
+    const int Nx=v->Nx,Ny=v->Ny; const size_t NxNy=(size_t)Nx*Ny; const Sten *A=&v->A;
+    for(int m=m1-1;m>=m0;m--){
+        TROW; const double *Di=v->ilu+k; double *x=z+k;
+        const double *y= j<Ny-1 && m+1<m1 ? x+Nx : g_zline, *w= l<v->Nz-1 && m+Ny<m1 ? x+NxNy : g_zline;
+        double p=0.;
+        if(wo) for(int i=Nx-1;i>=0;i--){ const double a=(cxp[i]*p+cyp[i]*y[i]+czp[i]*w[i])*Di[i]; wo[k+i]=a; x[i]=p=x[i]-a; }
+        else for(int i=Nx-1;i>=0;i--) x[i]=p=x[i]-(cxp[i]*p+cyp[i]*y[i]+czp[i]*w[i])*Di[i];
+    }
+}
+/* z = M^-1 r; in place allowed (z == r) */
 static void ilu_apply_L(const Dev *d, const Lev *v, const double *r, double *z){
-    const int Nx=v->Nx,Ny=v->Ny; const size_t NxNy=(size_t)Nx*Ny, N=v->N;
-    const Sten *A=&v->A; const double *D=v->ilu;
-    int nch=n_chunks_N(d,N);
+    const int nl_=v->Ny*v->Nz, nch=n_chunks_N(d,v->N);
     #pragma omp parallel for schedule(static,1) if(nch>1)
+    for(int c=0;c<nch;c++){ TLINES(c); tl_fwd(v,m0,m1,r,z); tl_bwd(v,m0,m1,z,NULL); }
+}
+/* x = M^-1 b and its residual r = b - A x (gilu_pre) */
+static void ilu_pre_L(const Dev *d, const Lev *v, const double *b, double *x, double *r){
+    TLEV;
+    #pragma omp parallel if(nch>1)
+    {
+    #pragma omp for schedule(static,1)
+    for(int c=0;c<nch;c++){ TLINES(c); tl_fwd(v,m0,m1,b,x); tl_bwd(v,m0,m1,x,r); }
+    #pragma omp for schedule(static,1)
     for(int c=0;c<nch;c++){
-        size_t k0=N*(size_t)c/nch, k1=N*(size_t)(c+1)/nch;
-        int i=(int)(k0%Nx), j=(int)((k0/Nx)%Ny);
-        for(size_t k=k0;k<k1;k++){
-            double s=r[k];
-            if(i>0 && k>k0)             s-=A->xm[k]*z[k-1];
-            if(j>0 && k>=k0+(size_t)Nx) s-=A->ym[k]*z[k-Nx];
-            if(k>=k0+NxNy)              s-=A->zm[k]*z[k-NxNy];
-            z[k]=s/D[k];
-            if(++i==Nx){ i=0; if(++j==Ny) j=0; }
+        TLINES(c);
+        for(int m=m1-1;m>=m0;m--){                     /* (downwards: w of the rows below is still there) */
+            TROW; const double *Di=v->ilu+k, *z=x+k; double *w=r+k;
+            const int iy= j>0 && m-1>=m0, iz= l>0 && m-Ny>=m0;
+            const double *wy= iy ? w-Nx : o_, *wz= iz ? w-NxNy : o_;
+            double up=0.; (void)up;
+            for(int i=Nx-1;i>0;i--) w[i]=(1./Di[i]-c0[i])*z[i]+cxm[i]*w[i-1]+cym[i]*wy[i]+czm[i]*wz[i];
+            w[0]=(1./Di[0]-c0[0])*z[0]+cym[0]*wy[0]+czm[0]*wz[0];
+            if(j>0 && !iy)         for(int i=0;i<Nx;i++) w[i]-=cym[i]*z[i-Nx];
+            if(l>0 && !iz)         for(int i=0;i<Nx;i++) w[i]-=czm[i]*z[(long)i-(long)NxNy];
+            if(j<Ny-1 && m+1>=m1)  for(int i=0;i<Nx;i++) w[i]-=cyp[i]*z[i+Nx];
+            if(l<Nz-1 && m+Ny>=m1) for(int i=0;i<Nx;i++) w[i]-=czp[i]*z[i+NxNy];
         }
-        size_t kl=k1-1;
-        i=(int)(kl%Nx); j=(int)((kl/Nx)%Ny);
-        for(size_t kk=k1;kk>k0;kk--){
-            size_t k=kk-1; double s=0.;
-            if(i<Nx-1 && k+1<k1)            s+=A->xp[k]*z[k+1];
-            if(j<Ny-1 && k+(size_t)Nx<k1)   s+=A->yp[k]*z[k+Nx];
-            if(k+NxNy<k1)                   s+=A->zp[k]*z[k+NxNy];
-            z[k]-=s/D[k];
-            if(--i<0){ i=Nx-1; if(--j<0) j=Ny-1; }
+    }
+    }
+}
+/* x += M^-1 (b - A x) (gilu_post) */
+static void ilu_post_L(const Dev *d, const Lev *v, const double *b, double *x, double *t){
+    TLEV;
+    #pragma omp parallel if(nch>1)
+    {
+    #pragma omp for schedule(static,1)
+    for(int c=0;c<nch;c++){
+        TLINES(c);
+        for(int m=m0;m<m1;m++){
+            TROW; const double *Di=v->ilu+k, *z=x+k, *bb=b+k; double *u=t+k;
+            const double *ym= j>0 ? z-Nx : o_, *yp= j<Ny-1 ? z+Nx : o_, *zm= l>0 ? z-NxNy : o_, *zp= l<Nz-1 ? z+NxNy : o_;
+            const double *uy= j>0 && m-1>=m0 ? u-Nx : o_, *uz= l>0 && m-Ny>=m0 ? u-NxNy : o_;
+            double p=0.;
+            for(int i=0;i<Nx;i++){
+                double s=bb[i]-c0[i]*z[i]-cym[i]*(ym[i]+uy[i])-czm[i]*(zm[i]+uz[i])-cyp[i]*yp[i]-czp[i]*zp[i];
+                if(i<Nx-1) s-=cxp[i]*z[i+1];
+                if(i>0)    s-=cxm[i]*z[i-1];
+                u[i]=p=(s-cxm[i]*p)*Di[i];
+            }
         }
+    }
+    #pragma omp for schedule(static,1)
+    for(int c=0;c<nch;c++){
+        TLINES(c); tl_bwd(v,m0,m1,t,NULL);
+        for(size_t k=(size_t)m0*Nx;k<(size_t)m1*Nx;k++) x[k]+=t[k];
+    }
     }
 }
 
 /* y = A x  (res: y = b - A x when b != NULL) */
 static void matvec_L(const Dev *d, const Lev *v, const double *x, const double *b, double *y){
-    const int Nx=v->Nx,Ny=v->Ny,Nz=v->Nz; const size_t NxNy=(size_t)Nx*Ny;
-    const Sten *A=&v->A;
-    #pragma omp parallel for collapse(2) schedule(static) if(v->N>PAR_MIN)
-    for(int l=0;l<Nz;l++) for(int j=0;j<Ny;j++){
-        size_t k=IDX(0,j,l,Nx,Ny);
-        for(int i=0;i<Nx;i++,k++){
-            double s=A->c[k]*x[k];
-            if(i>0)    s+=A->xm[k]*x[k-1];
-            if(i<Nx-1) s+=A->xp[k]*x[k+1];
-            if(j>0)    s+=A->ym[k]*x[k-Nx];
-            if(j<Ny-1) s+=A->yp[k]*x[k+Nx];
-            if(l>0)    s+=A->zm[k]*x[k-NxNy];
-            if(l<Nz-1) s+=A->zp[k]*x[k+NxNy];
-            y[k]= b ? b[k]-s : s;
-        }
+    TLEV; (void)nch;
+    #pragma omp parallel for schedule(static) if(v->N>PAR_MIN)
+    for(int m=0;m<nl_;m++){
+        TROW; const double *z=x+k; double *u=y+k;
+        const double *ym= j>0 ? z-Nx : o_, *yp= j<Ny-1 ? z+Nx : o_, *zm= l>0 ? z-NxNy : o_, *zp= l<Nz-1 ? z+NxNy : o_;
+        u[0]=c0[0]*z[0]+cym[0]*ym[0]+cyp[0]*yp[0]+czm[0]*zm[0]+czp[0]*zp[0]+(Nx>1 ? cxp[0]*z[1] : 0.);
+        for(int i=1;i<Nx-1;i++) u[i]=c0[i]*z[i]+cxm[i]*z[i-1]+cxp[i]*z[i+1]+cym[i]*ym[i]+cyp[i]*yp[i]+czm[i]*zm[i]+czp[i]*zp[i];
+        if(Nx>1){ const int i=Nx-1; u[i]=c0[i]*z[i]+cxm[i]*z[i-1]+cym[i]*ym[i]+cyp[i]*yp[i]+czm[i]*zm[i]+czp[i]*zp[i]; }
+        if(b) for(int i=0;i<Nx;i++) u[i]=b[k+i]-u[i];
     }
-    (void)d;
 }
 
 #define AGG_RANGE(f,I,J,L) \
@@ -2799,16 +2865,12 @@ static void vcycle(Dev *d, int L, const double *b, double *x){
     Lev *v=&d->lev[L];
     if(mg_off && L==0 && d->nlev>1){ ilu_apply_L(d,v,b,x); return; }
     if(L==d->nlev-1){ dense_solve(v,b,x); return; }
-    Lev *c=&d->lev[L+1]; size_t N=v->N;
-    ilu_apply_L(d,v,b,x);                       /* pre-smoothing from x=0 */
-    matvec_L(d,v,x,b,v->r);                     /* r = b - A x           */
+    Lev *c=&d->lev[L+1];
+    ilu_pre_L(d,v,b,x,v->r);                    /* pre-smoothing from x = 0, r = b - A x */
     restrict_sum(v,c,v->r,c->b, L==0 ? d->mg_w : NULL);
     vcycle(d,L+1,c->b,c->x);
     prolong_add(v,c,c->x,x);
-    matvec_L(d,v,x,b,v->r);                     /* post-smoothing        */
-    ilu_apply_L(d,v,v->r,v->r);
-    #pragma omp parallel for schedule(static) if(N>PAR_MIN)
-    for(size_t k=0;k<N;k++) x[k]+=v->r[k];
+    ilu_post_L(d,v,b,x,v->r);                   /* post-smoothing */
 }
 
 static inline void precond(Dev *d, const double *r, double *z){
@@ -3121,9 +3183,11 @@ static int g_coarse_pattern(Lev *f, Lev *c){
                     if(nnz>=cap){ cap*=2; int *t=realloc(cj,(size_t)cap*sizeof(int)); if(!t){ free(mark); free(slot); free(cj); return 0; } cj=t; }
                     mark[J]=I; slot[J]=nnz; cj[nnz++]=J;
                 }
-                f->emap[e]=slot[J];
             }
         }
+        for(int q=c->rp[I]+1;q<nnz;q++) for(int t=q;t>c->rp[I] && cj[t-1]>cj[t];t--){ int a=cj[t]; cj[t]=cj[t-1]; cj[t-1]=a; }
+        for(int q=c->rp[I];q<nnz;q++) slot[cj[q]]=q;
+        for(int q=f->mrp[I];q<f->mrp[I+1];q++) for(int i=f->mem[q],e=f->rp[i];e<f->rp[i+1];e++) if(f->agg[f->cj[e]]!=I) f->emap[e]=slot[f->agg[f->cj[e]]];
         c->rp[I+1]=nnz;
     }
     free(mark); free(slot);
@@ -3141,6 +3205,11 @@ static int g_coarse_pattern(Lev *f, Lev *c){
     return 1;
 }
 
+static int g_diag_pos(Lev *v){
+    v->pd=malloc((v->N>0?v->N:1)*sizeof(int)); if(!v->pd) return 0;
+    for(size_t k=0;k<v->N;k++){ int e=v->rp[k]; while(e<v->rp[k+1] && v->cj[e]<(int)k) e++; v->pd[k]=e; }
+    return 1;
+}
 static int gmg_alloc(Dev *d){
     mg_free(d);
     { const char *e=env_get("SIMULATORIUSZ_GPASS"); if(e) GMG_PASSES=atoi(e);
@@ -3150,7 +3219,7 @@ static int gmg_alloc(Dev *d){
     f->rp=d->grp; f->cj=d->gcol; f->rv=d->grev; f->nnz=d->nE; f->va=d->gval; f->dg=d->A.c;
     f->ilu=d->ilu; f->r=calloc(f->N,8); f->pw=calloc(f->N,8);
     f->wg=malloc((size_t)(d->nE>0?d->nE:1)*sizeof(double));
-    if(!f->r||!f->pw||!f->wg) return 0;
+    if(!f->r||!f->pw||!f->wg||!g_diag_pos(f)) return 0;
     for(int e=0;e<d->nE;e++) f->wg[e]= d->gh[e]>0. ? d->ga[e]/d->gh[e] : 0.;
     int nl=1;
     while(nl<MAXLEV){
@@ -3165,7 +3234,7 @@ static int gmg_alloc(Dev *d){
         c->va=calloc((size_t)(c->nnz>0?c->nnz:1),8); c->dg=calloc(c->N,8);
         c->ilu=calloc(c->N,8); c->x=calloc(c->N,8); c->b=calloc(c->N,8); c->r=calloc(c->N,8);
         c->pw=calloc(c->N,8); c->ph=calloc(c->N,8);
-        if(!c->va||!c->dg||!c->ilu||!c->x||!c->b||!c->r||!c->pw||!c->ph) return 0;
+        if(!c->va||!c->dg||!c->ilu||!c->x||!c->b||!c->r||!c->pw||!c->ph||!g_diag_pos(c)) return 0;
         nl++;
     }
     Lev *z=&d->lev[nl-1];
@@ -3178,40 +3247,106 @@ static int gmg_alloc(Dev *d){
     return 1;
 }
 
+/* The smoother M = (D + L) D^-1 (D + U), L and U the matrix's own triangles
+   within a chunk, D by the incomplete factorisation; v->ilu holds 1/D.  Three
+   kernels, all in ascending rows (lower entries, then upper ones), so that no
+   entry is looked at for nothing:
+     gilu_apply   z = M^-1 r;
+     gilu_pre     x = M^-1 b and r = b - A x: with y = (D + L)^-1 b and w = y - x
+                  = D^-1 U x the residual is (D - A_D) x + L w - (the entries
+                  between chunks) x, half of a product with A;
+     gilu_post    x += M^-1 (b - A x), the residual formed in the forward sweep. */
+#define GCHUNK(c) const int k0=(int)(N*(size_t)(c)/nch), k1=(int)(N*(size_t)((c)+1)/nch)
 static void gilu_factor(const Dev *d, Lev *v){
-    const size_t N=v->N; double *D=v->ilu;
+    const size_t N=v->N; double *Di=v->ilu; const int *rp=v->rp, *cj=v->cj, *pd=v->pd, *rv=v->rv; const double *va=v->va;
     int nch=g_chunks(d,N);
     #pragma omp parallel for schedule(static,1) if(nch>1)
     for(int c=0;c<nch;c++){
-        int k0=(int)(N*(size_t)c/nch), k1=(int)(N*(size_t)(c+1)/nch);
+        GCHUNK(c);
         for(int k=k0;k<k1;k++){
             double dk=v->dg[k];
-            for(int e=v->rp[k];e<v->rp[k+1];e++){
-                int j=v->cj[e];
-                if(j<k && j>=k0 && v->va[e]!=0.) dk-=v->va[e]*v->va[v->rv[e]]/D[j];
-            }
+            for(int e=rp[k];e<pd[k];e++) if(cj[e]>=k0 && va[e]!=0.) dk-=va[e]*va[rv[e]]*Di[cj[e]];
             if(!(dk>1e-8*fabs(v->dg[k]))) dk=v->dg[k];
             if(!(dk!=0.)) dk=1.;
-            D[k]=dk;
+            Di[k]=1./dk;
         }
     }
 }
 static void gilu_apply(const Dev *d, const Lev *v, const double *r, double *z){
-    const size_t N=v->N; const double *D=v->ilu;
+    const size_t N=v->N; const double *Di=v->ilu, *va=v->va; const int *rp=v->rp, *cj=v->cj, *pd=v->pd;
     int nch=g_chunks(d,N);
     #pragma omp parallel for schedule(static,1) if(nch>1)
     for(int c=0;c<nch;c++){
-        int k0=(int)(N*(size_t)c/nch), k1=(int)(N*(size_t)(c+1)/nch);
+        GCHUNK(c);
         for(int k=k0;k<k1;k++){
-            double s=r[k];
-            for(int e=v->rp[k];e<v->rp[k+1];e++){ int j=v->cj[e]; if(j<k && j>=k0) s-=v->va[e]*z[j]; }
-            z[k]=s/D[k];
+            double s=r[k]; int e=rp[k]; const int e1=pd[k]; while(e<e1 && cj[e]<k0) e++;
+            for(;e<e1;e++) s-=va[e]*z[cj[e]];
+            z[k]=s*Di[k];
         }
         for(int k=k1-1;k>=k0;k--){
-            double s=0.;
-            for(int e=v->rp[k];e<v->rp[k+1];e++){ int j=v->cj[e]; if(j>k && j<k1) s+=v->va[e]*z[j]; }
-            z[k]-=s/D[k];
+            double s=0.; const int e1=rp[k+1];
+            for(int e=pd[k];e<e1 && cj[e]<k1;e++) s+=va[e]*z[cj[e]];
+            z[k]-=s*Di[k];
         }
+    }
+}
+static void gilu_pre(const Dev *d, const Lev *v, const double *b, double *x, double *r){
+    const size_t N=v->N; const double *Di=v->ilu, *va=v->va, *dg=v->dg; const int *rp=v->rp, *cj=v->cj, *pd=v->pd;
+    int nch=g_chunks(d,N);
+    #pragma omp parallel if(nch>1)
+    {
+    #pragma omp for schedule(static,1)
+    for(int c=0;c<nch;c++){
+        GCHUNK(c);
+        for(int k=k0;k<k1;k++){
+            double s=b[k]; int e=rp[k]; const int e1=pd[k]; while(e<e1 && cj[e]<k0) e++;
+            for(;e<e1;e++) s-=va[e]*x[cj[e]];
+            x[k]=s*Di[k];
+        }
+        for(int k=k1-1;k>=k0;k--){
+            double s=0.; const int e1=rp[k+1];
+            for(int e=pd[k];e<e1 && cj[e]<k1;e++) s+=va[e]*x[cj[e]];
+            s*=Di[k]; r[k]=s; x[k]-=s;                 /* (r: w for now) */
+        }
+    }
+    #pragma omp for schedule(static,1)
+    for(int c=0;c<nch;c++){
+        GCHUNK(c);
+        for(int k=k1-1;k>=k0;k--){                     /* (downwards: w of the rows below is still there) */
+            double s=(1./Di[k]-dg[k])*x[k]; int e=rp[k]; const int e1=pd[k];
+            for(;e<e1 && cj[e]<k0;e++) s-=va[e]*x[cj[e]];
+            for(;e<e1;e++) s+=va[e]*r[cj[e]];
+            if(k1<(int)N) for(int q=rp[k+1]-1;q>=e1 && cj[q]>=k1;q--) s-=va[q]*x[cj[q]];
+            r[k]=s;
+        }
+    }
+    }
+}
+static void gilu_post(const Dev *d, const Lev *v, const double *b, double *x, double *t){
+    const size_t N=v->N; const double *Di=v->ilu, *va=v->va, *dg=v->dg; const int *rp=v->rp, *cj=v->cj, *pd=v->pd;
+    int nch=g_chunks(d,N);
+    #pragma omp parallel if(nch>1)
+    {
+    #pragma omp for schedule(static,1)
+    for(int c=0;c<nch;c++){
+        GCHUNK(c);
+        for(int k=k0;k<k1;k++){
+            double s=b[k]-dg[k]*x[k]; int e=rp[k]; const int e1=pd[k], e2=rp[k+1];
+            for(;e<e1 && cj[e]<k0;e++) s-=va[e]*x[cj[e]];
+            for(;e<e1;e++) s-=va[e]*(x[cj[e]]+t[cj[e]]);
+            for(;e<e2;e++) s-=va[e]*x[cj[e]];
+            t[k]=s*Di[k];
+        }
+    }
+    #pragma omp for schedule(static,1)
+    for(int c=0;c<nch;c++){
+        GCHUNK(c);
+        for(int k=k1-1;k>=k0;k--){
+            double s=0.; const int e1=rp[k+1];
+            for(int e=pd[k];e<e1 && cj[e]<k1;e++) s+=va[e]*t[cj[e]];
+            t[k]-=s*Di[k]; x[k]+=t[k];
+        }
+    }
     }
 }
 static void gmatvec_L(const Dev *d, const Lev *v, const double *x, const double *b, double *y){
@@ -3330,16 +3465,12 @@ static void gvcycle(Dev *d, int L, const double *b, double *x){
         }
         return;
     }
-    Lev *c=&d->lev[L+1]; size_t N=v->N;
-    gilu_apply(d,v,b,x);
-    gmatvec_L(d,v,x,b,v->r);
+    Lev *c=&d->lev[L+1];
+    gilu_pre(d,v,b,x,v->r);
     g_restrict(v,c,v->r,c->b, L==0 ? d->mg_w : NULL);
     gvcycle(d,L+1,c->b,c->x);
     g_prolong(v,c->x,x);
-    gmatvec_L(d,v,x,b,v->r);
-    gilu_apply(d,v,v->r,v->r);
-    #pragma omp parallel for schedule(static) if(N>PAR_MIN)
-    for(size_t k=0;k<N;k++) x[k]+=v->r[k];
+    gilu_post(d,v,b,x,v->r);
 }
 
 /* ------------------------------------------------ graph geometry helpers
@@ -4710,7 +4841,7 @@ static int gummel(Dev *d, const double *Va, int maxit, double gtol, int last, in
     aa_reset(d);
     /* start from a Poisson-consistent potential for the predicted phi_n,p */
     poisson_newton(d,Va,fmax(nt0,1e-6),100);
-    int it, conv=0, it_mark=0, stall=0, ntight=0, loose=0; double dpsi=1.,dq=1., best=1e300, prev=1., best_mark=1e300;
+    int it, conv=0, it_mark=0, stall=0, ntight=0, loose=0, tight=0; double dpsi=1.,dq=1., best=1e300, prev=1., best_mark=1e300;
     /* Fermi-Dirac (0.3.2): the densities come from the F_1/2 table and its inverse, resolved to
        ~1e-12 rather than the 1e-14 of exp(): the potentials settle at ~1e-12 V and the flux out of a
        degenerate contact region (a small difference of drift and diffusion terms of order S) wanders
@@ -4754,8 +4885,12 @@ static int gummel(Dev *d, const double *Va, int maxit, double gtol, int last, in
         }
         double t1=wtime(); d->t_mob+=t1-t0;
         double dn=0.,dp=0.;
-        if(!solve_cont(d,0,dqn,lo,hi,&dn)) break;
-        if(!solve_cont(d,1,dqp,lo,hi,&dp)) break;
+        const double rt_=d->bicg_rtol, fa_=d->cont_atol_f;
+        if(d->creeps && prev<=1e3*gtol) tight=1;          /* (and so it stays: the two settle at slightly different points) */
+        if(tight){ d->bicg_rtol=fmin(rt_,1e-10); d->cont_atol_f=fmin(fa_,1e-2); }
+        const int cok=solve_cont(d,0,dqn,lo,hi,&dn) && solve_cont(d,1,dqp,lo,hi,&dp);
+        d->bicg_rtol=rt_; d->cont_atol_f=fa_;
+        if(!cok) break;
         double t2=wtime(); d->t_cont+=t2-t1;
         dq=fmax(dn,dp);
         terminal_currents(d,I,S);
@@ -4763,8 +4898,9 @@ static int gummel(Dev *d, const double *Va, int maxit, double gtol, int last, in
         d->t_cur+=wtime()-t2;
         int icv=haveI, icl=haveI;               /* icl: stable to 1e-4 (metal-contact noise floor) */
         dIS=haveI ? 0. : 1.;
-        double Sn[NC_MAX]; net_S(d,S,Sn);
+        double Sn[NC_MAX], creep=0.; net_S(d,S,Sn);
         if(haveI) for(int c=0;c<nc;c++){
+            if(fabs(I[c]-Iold[c])>creep*fabs(I[c]) && fabs(I[c]-Iold[c])>3e-14*Sn[c]) creep=fabs(I[c]-Iold[c])/fmax(fabs(I[c]),1e-300);
             if(Sn[c]>0.){ double e=(fabs(I[c]-Iold[c])-itol*fabs(I[c]))/Sn[c]; if(e>dIS) dIS=e; }
             if(fabs(I[c]-Iold[c])>fmax(itol*fabs(I[c]),3e-14*Sn[c])) icv=0;
             if(fabs(I[c]-Iold[c])>fmax(fmax(itol,1e-4)*fabs(I[c]),3e-14*Sn[c])) icl=0;
@@ -4815,6 +4951,14 @@ static int gummel(Dev *d, const double *Va, int maxit, double gtol, int last, in
            the BiCGSTAB tolerance, a false fixed point.  Tighten that tolerance
            (it stays tight for this device), then the residual floor, and keep
            iterating. */
+        /* no metal contacts: the potentials are there but a small terminal current creeps on by a
+           part of itself per iteration (the 1 nA substrate current of a lateral PNP beside its
+           300 nA collector): the continuity solves leave it short, so the loop does their work, at
+           the price of a Poisson solve and a mobility each time.  Let them finish it. */
+        if(d->n_te==0 && !d->creeps && r<=10.*gtol && !icv && ++stall>=(creep>1e-3 ? 2 : 4)){
+            d->creeps=1; stall=0;
+            if(d->verbose) fprintf(stderr,"simulatoriusz: a terminal current creeps - tight continuity solves\n");
+        } else
         if(d->n_te>0 && r<=1e3*gtol && !icv && haveI){
             if(++stall>=3+3*ntight){
                 int did=0;
@@ -4834,7 +4978,7 @@ static int gummel(Dev *d, const double *Va, int maxit, double gtol, int last, in
                     break;
                 }
             }
-        } else stall=0;
+        } else if(d->n_te>0 || icv) stall=0;
         prev=r;
         /* slow but steady convergence is fine (high-current Gummel); stop
            only on stagnation: best residual not halved within 60 iterations.
@@ -6348,7 +6492,7 @@ void api3_init(void){
     { const char *e=env_get("SIMULATORIUSZ_PCGRTOL"); gdev.pcg_rtol = e? atof(e) : 1e-3;
       const char *f=env_get("SIMULATORIUSZ_NTOLF");   gdev.ntol_fac = f? atof(f) : 0.1;
       const char *g=env_get("SIMULATORIUSZ_BRTOL");   gdev.bicg_rtol = g? atof(g) : 1e-4; }
-    gdev.cont_atol_f=1.;
+    gdev.cont_atol_f=1.; gdev.creeps=0;
     int nt=1;
 #ifdef _OPENMP
     nt=omp_get_max_threads();
