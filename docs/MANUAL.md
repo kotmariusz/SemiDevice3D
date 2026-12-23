@@ -1265,7 +1265,7 @@ avalanche at).
 
 | Template | Result |
 |---|---|
-| `Circuit: switching times, Si power MOSFET` - the IRLZ44N datasheet's resistive-load test (28 V, 25 A, R_G 3.4 Ω, 0/5 V), ~4 min | t_d(on) 1.8 ns, t_r 0.75 ns, t_d(off) 2.2 ns, t_f 1.4 ns (datasheet 11 / 84 / 26 / 15 ns: the cell's gate-drain overlap is smaller than the real die's) |
+| `Circuit: switching times, Si power MOSFET` - the IRLZ44N datasheet's resistive-load test (28 V, 25 A, R_G 3.4 Ω, 0/5 V), ~4 min | t_d(on) 1.9 ns, t_r 1.9 ns, t_d(off) 2.2 ns, t_f 1.4 ns (datasheet 11 / 84 / 26 / 15 ns: the cell's gate-drain overlap is smaller than the real die's) |
 | `Circuit: gate charge, Si power MOSFET` - 1 mA into the gate, 20 A clamped at 28 V, ~2 min | plateau 3.1 V, Q_gs 2.2 nC, Q_gd 0.9 nC (datasheet: Q_gs 8.6 nC, Q_gd 25 nC max) |
 | `Circuit: double-pulse test, Si power MOSFET` - 20 A at 28 V, R_G 10 Ω, 5 nH stray, compact freewheeling diode; external C_GS 1 nF and C_GD 150 pF (gate charge the cell lacks), RC snubbers across the MOSFET and the diode; ~6 min | E_off 7.7 µJ, t_d(off) 14 ns, t_f 23 ns (the snubbers take up to 4 A while V_DS rises; the commutation itself ~7 ns), V_DS peak 42 V (breakdown ~62 V); E_on 7.5 µJ, t_d(on) 14 ns, t_r 10 ns, I_D peak 41 A (the diode's recovery) |
 

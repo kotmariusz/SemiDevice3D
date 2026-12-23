@@ -3727,7 +3727,7 @@ def T_nl_res_mos():
     times (t_d(on) 11 ns, t_r 84 ns, t_d(off) 26 ns, t_f 15 ns).
     Run: Transient (F6) starts the run (600 ns, about 6 minutes).
     Look at: Transient (V_GS, V_DS and I_D against time; the switching times in the title).
-    Expect: 24 A switched: t_d(on) 1.8 ns, t_r 0.75 ns, t_d(off) 2.2 ns, t_f 1.4 ns; E_on 0.11 uJ,
+    Expect: 24 A switched: t_d(on) 1.9 ns, t_r 1.9 ns, t_d(off) 2.2 ns, t_f 1.4 ns; E_on 0.29 uJ,
     E_off 0.20 uJ. About ten times faster than the data sheet: the cell's gate-drain charge is 0.85 nC
     against the real die's 25 nC (the gate-charge template).
     Try: Rg 10 Ohm in the netlist (slower edges); compare with the gate-charge template.
@@ -11056,6 +11056,10 @@ def nl_switching(R,net,cons):
     out=dict(events=[])
     for n,(kind,i) in enumerate(ev):
         i_end=ev[n+1][1] if n+1<len(ev) else len(t)
+        if n+1<len(ev):         # ... up to where V_GS leaves its level: the many short steps of the next edge are not this level's
+            q=i_end
+            while q>i+1 and ((kind=="on" and vgs[q-1]<hi-0.02*(hi-lo)) or (kind=="off" and vgs[q-1]>lo+0.02*(hi-lo))): q-=1
+            if q>i+5: i_end=q
         # (the start of this gate transition: back to where V_GS left its level)
         j=i
         while j>1 and ((kind=="off" and vgs[j-1]<hi-0.02*(hi-lo)) or (kind=="on" and vgs[j-1]>lo+0.02*(hi-lo))): j-=1

@@ -193,6 +193,12 @@ names of their time.
   breakdown, a power MOSFET swept in 4 V steps; 18 checks) and section 53
   (ruggedness: E_AS, a half-space's temperature, delayed breakdown, an HBM
   discharge into a diode, the TLP load line; 9 checks).
+- **Turn-on numbers of a switching run.** Where the gate is turned off again,
+  the on-current was read partly from that turn-off's falling edge, and t_r,
+  t_d(on), di/dt and E_on went with it. `Circuit: switching times, Si power
+  MOSFET` now gives 24.25 A (was 13.7), t_r 1.9 ns (0.77) and E_on 0.29 µJ
+  (0.11), whatever time steps the run took. The double-pulse templates are
+  not affected.
 - **Fixed in the window**, found by clicking through every page, tab, menu
   and template:
   - Numbers. Changing one field of a contact, region, layer or profile rounded

@@ -476,6 +476,24 @@ def t_0210():
     check("... a 42 V peak is below it (ok)", lv.get("physics.overshoot") == "ok" and "physics.overshoot_bv" not in lv,
           str(lv))
 
+    # a resistive load, 25 A from 28 V, as given waveforms: the turn-on's numbers do not depend on how many time steps
+    # the next turn-off took (up to 0.3.4 its falling current was counted as the on-current)
+    d, _ = SA.load_device("NMOS"); cons = SA.unpack(d)[0]["cons"]
+    nl = M.parse_netlist("Vg g 0 1\nVd d 0 1\ndevice Gate=g Drain=d Source=0 Bulk=0")
+    iG, iD = (M.group_of(cons, k)[0] for k in ("Gate", "Drain")); got = []
+    for dense in (8, 40, 400):
+        t = 1e-9 * np.unique(np.concatenate([np.linspace(0, 10, 9), np.linspace(10, 13, 121), np.linspace(13, 100, 30),
+                                             np.linspace(100, 110, dense + 1), np.linspace(110, 200, 20)]))
+        on = np.interp(t, [0, 10.5e-9, 12.5e-9, 102e-9, 106e-9, 1e-6], [0, 0, 1, 1, 0, 0])
+        V = np.zeros((len(t), len(cons))); I = np.zeros_like(V)
+        V[:, iG] = np.interp(t, [0, 10e-9, 11e-9, 100e-9, 110e-9, 1e-6], [0, 0, 5, 5, 0, 0])
+        V[:, iD] = 28. * (1. - on); I[:, iD] = 25. * on
+        got.append(M.nl_switching(dict(t=t, V=V, I=I, m=1.), nl, cons))
+    Eon = 28. * 25. * 2e-9 * ((0.98 ** 2 - 0.1 ** 2) / 2 - (0.98 ** 3 - 0.1 ** 3) / 3)
+    check("switching numbers of given waveforms: I_on, t_r and E_on, however many steps the next turn-off took",
+          all(rel(g["Ion"], 25.) < 1e-9 and rel(g["tr"], 1.6e-9) < 1e-6 and rel(g["Eon"], Eon) < 1e-3 for g in got),
+          "; ".join(f"{g['Ion']:.4g} A, {g['tr'] * 1e9:.4g} ns, {g['Eon'] * 1e9:.4g} nJ" for g in got) + f"; exact {Eon * 1e9:.4g} nJ")
+
 
 def t_ac():
     section("14. Small-signal AC (0.3.0)")
