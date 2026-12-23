@@ -77,6 +77,18 @@ B.IS_WIN = _w
 rep = B.dll_report(B.SRC)            # not a DLL: nothing found, no crash
 check("dll_report on a non-DLL", rep["crt"] is None and rep["bad"] == [])
 
+# Python 3.9 on Windows reads a script in pieces of 512 bytes and stops at a UTF-8 character that a piece
+# cuts in two - unless the script declares its encoding in line 1 or 2 (python/cpython issue 82936)
+import glob, re                                                                  # noqa: E401
+root = os.path.dirname(B.SRC); bare = []
+for p in sorted(glob.glob(os.path.join(root, "*.py")) + glob.glob(os.path.join(root, "*", "*.py"))
+                + glob.glob(os.path.join(root, "docs", "*", "*.py"))):
+    with open(p, "rb") as f:
+        b = f.read()
+    if not b.isascii() and not any(re.match(rb"[ \t\f]*#.*?coding[:=][ \t]*utf-8", x) for x in b.split(b"\n")[:2]):
+        bare.append(os.path.relpath(p, root))
+check("every program file with characters beyond ASCII declares UTF-8 in its first two lines", not bare, ", ".join(bare))
+
 print("3. Windows cross build")
 # On Windows itself the build of section 4 is the real test; a cross build there
 # would pick whichever x86_64-w64-mingw32-gcc comes first on PATH (on GitHub's

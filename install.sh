@@ -166,6 +166,12 @@ if ! "$PYRUN" "$DIR/validate.py" --only 1,3,5; then
     "$PYRUN" "$DIR/semibuild.py" --portable && "$PYRUN" "$DIR/validate.py" --only 1,3,5 || die "self-test failed"
 fi
 
+# the program itself, started the way its launcher does (it needs a display)
+if [ "$OS" = "Darwin" ] || [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+    say "does the window open?  (it shows for a moment)"
+    "$PYRUN" "$DIR/main.py" --check-start || note "the window did not open here (see the message above); without a display that is normal"
+fi
+
 # ──────────────────────────────────────────────────────────── launchers
 # up to 0.3.4 the program was SemiSim 3D: take away the launchers that install.sh
 # made for this folder under that name

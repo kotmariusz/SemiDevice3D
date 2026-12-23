@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 """GUI smoke test: opens the main window, solves two templates, visits every
 tab, changes the arrow density of the Current tab, hides and shows every
 panel, uses the Layers window (per-part opacity) and the structure under the

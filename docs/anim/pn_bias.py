@@ -1,3 +1,4 @@
+# -*- coding: utf-8 -*-
 """A silicon p-n junction from reverse to forward bias, solved by the core:
 the animation of docs/PHYSICS.md (docs/anim/pn_bias.gif).
 

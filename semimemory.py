@@ -1,3 +1,4 @@
+# -*- coding: utf-8 -*-
 """Simulatoriusz 0.3.2 - memory cells: NAND floating gate, charge trap, 6T SRAM.
 
 Floating gate (and the trap layer of a charge-trap cell) on the drift-diffusion

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 """Simulatoriusz agent toolkit - the tools an AI assistant (or you) uses to
 design, check, run and judge devices without the window.
 

@@ -7,7 +7,7 @@
   3. the solver core: keeps a ready-made semiconductor_core.dll that matches
      the sources (the release zip has one), else builds it with a MinGW-w64
      gcc (semibuild.py), else says how to get one;
-  4. a short self-test (validate.py sections 1, 3, 5);
+  4. a short self-test (validate.py sections 1, 3, 5, then the window is opened once);
   5. Simulatoriusz.bat (no console) and "Simulatoriusz (console).bat" (shows error
      messages) in this folder, and shortcuts in the Start menu and on the
      Desktop.
@@ -168,15 +168,26 @@ def self_test(portable):
     say("self-test (a few seconds)")
     v = [VPY, os.path.join(HERE, "validate.py"), "--only", "1,3,5"]
     if run(v):
-        return
+        return start_test()
     sys.path.insert(0, HERE)
     import semibuild as B
     if not portable and B.compilers():
         note("retrying with a portable build of the core")
         if run([VPY, os.path.join(HERE, "semibuild.py"), "--portable"]) and run(v):
-            return
+            return start_test()
     die("the self-test failed - please report it (with the text above) at\n"
         "    https://github.com/kotmariusz/Simulatoriusz/issues")
+
+
+def start_test():
+    """Start the program itself, the way its launcher does, and close it again:
+    a fault that only this shows must not wait for the first double click."""
+    say("does the window open?  (it shows for a moment)")
+    if not run([VPY, os.path.join(HERE, "main.py"), "--check-start"]):
+        die("the self-test passed, but the window does not open - please report it (with the text above) at\n"
+            "    https://github.com/kotmariusz/Simulatoriusz/issues\n"
+            "    A newer Python from https://www.python.org/downloads/windows/ may help: install it, then run\n"
+            "    install.bat again.")
 
 
 def launchers():

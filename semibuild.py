@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 """Build and load the Simulatoriusz solver core (semiconductor_3d.c) on Linux,
 WSL2, macOS and Windows.
 

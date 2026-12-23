@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 """Regenerate the screenshots of the README and the manual (docs/screenshots).
 
 Starts the program, sets up each view as the README shows it, runs what has to

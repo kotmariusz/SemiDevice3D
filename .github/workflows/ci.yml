@@ -137,6 +137,24 @@ jobs:
         run: python install_win.py --no-shortcuts
       - name: Core build info
         run: .venv\Scripts\python.exe semibuild.py --check
+      # the oldest Python that the README allows: it reads program files differently (its own faults)
+      - uses: actions/setup-python@v6
+        id: py39
+        with:
+          python-version: '3.9'
+          update-environment: false
+      - name: The program starts with Python 3.9
+        run: |
+          & '${{ steps.py39.outputs.python-path }}' -m venv "$env:RUNNER_TEMP\py39"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $py = "$env:RUNNER_TEMP\py39\Scripts\python.exe"
+          & $py -m pip install -q -r requirements.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $py main.py --check-start
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $py validate.py --only 1,3,5
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $py semiagent.py --help
       - name: Platform test
         run: .venv\Scripts\python.exe tests\test_platform.py
       - name: Validation (quick on a push, selected sections on a tag)

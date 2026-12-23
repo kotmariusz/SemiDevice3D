@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 """Tests of the agent toolkit (semiagent.py): its material mirror against the
 solver core, its breakdown calculator against the program's own results, the
 physics check on every template, the device families (check, run, assess),

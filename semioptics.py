@@ -1,3 +1,4 @@
+# -*- coding: utf-8 -*-
 """Light for Simulatoriusz: the absorption of the semiconductors, the AM1.5G
 spectrum and the optical generation of a device lit through one face.
 

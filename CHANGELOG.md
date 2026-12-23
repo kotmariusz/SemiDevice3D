@@ -32,6 +32,13 @@ names of their time.
   damaged the program's memory when a run ended, and the window could close by
   itself. WinLibs POSIX and MSYS2's gcc have the other model. The release (with the
   Windows zip) waits for all three systems.
+- **Python 3.9 on Windows** stopped at the start with "SyntaxError: Non-UTF-8
+  code starting with '\xe2' in file main.py". The file is fine: that Python
+  reads a program in pieces and trips over a character that a piece cuts in
+  two. The program files now name their encoding, which avoids it. The
+  installers open the window once at the end of their self-test (`main.py
+  --check-start`), so a program that cannot start shows up there and not at
+  the first double click.
 - **Analysis → Breakdown and ruggedness** (agent `bv` and `rugged`): how much
   voltage a device blocks, and what it takes. Settings are kept with the
   device (`transient.test`), each run can go to the Sweep page, results show

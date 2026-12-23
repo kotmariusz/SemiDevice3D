@@ -1,3 +1,4 @@
+# -*- coding: utf-8 -*-
 """Reverse recovery of a silicon PiN diode, solved by the transient core:
 the animation of docs/PHYSICS.md (docs/anim/reverse_recovery.gif).
 

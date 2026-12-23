@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 """Simulatoriusz — 3-D drift-diffusion semiconductor device simulator.
 Rectangular (graded tensor) or triangular-prism meshes (semimesh.py);
 dense nodes at junctions, interfaces and gates, coarse elsewhere."""
@@ -28328,4 +28329,8 @@ class App(tk.Tk):
 
 
 if __name__=="__main__":
-    App().mainloop()
+    if "--check-start" in sys.argv[1:]:          # the installers: started as a program, does the window come up?
+        _a=App(); _a.update_idletasks(); _a.destroy()
+        print(f"the window opens: Simulatoriusz {VERSION}, Python {platform.python_version()}, "
+              f"Matplotlib {matplotlib.__version__}, core {os.path.basename(_lib._name)}")
+    else: App().mainloop()

@@ -1,3 +1,4 @@
+# -*- coding: utf-8 -*-
 """Simulatoriusz - triangular-prism meshes for the box-method core.
 
 The device cross-section (the plane normal to the prism axis) is covered by a
