@@ -3,7 +3,7 @@ message: "If you use SemiDevice3D in your work, please cite it as below."
 title: "SemiDevice3D: 3D semiconductor device simulator"
 type: software
 version: "0.4.0"
-date-released: "2026-12-23"
+date-released: "2026-12-24"
 authors:
   - family-names: "Kot"
     given-names: "Mariusz"

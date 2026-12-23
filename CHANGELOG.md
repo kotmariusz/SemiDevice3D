@@ -3,7 +3,7 @@
 Up to 0.3.4 the program was called SemiSim 3D. The entries below keep the
 names of their time.
 
-## 0.4.0 (2026-12-23) - breakdown voltage from the avalanche gain, power ruggedness (avalanche energy, short circuit, ESD pulses), a 650 V GaN HEMT with field plates; blocking devices solved directly, avalanche in the time domain
+## 0.4.0 (2026-12-24) - breakdown voltage from the avalanche gain, power ruggedness (avalanche energy, short circuit, ESD pulses), a 650 V GaN HEMT with field plates; blocking devices solved directly, avalanche in the time domain
 
 - **A new name: SemiDevice3D**, 3D semiconductor device simulator. Up to
   0.3.4 the program was called SemiSim 3D. I later found out that
