@@ -3,7 +3,7 @@
 Up to 0.3.4 the program was called SemiSim 3D. The entries below keep the
 names of their time.
 
-## 0.4.0 (2026-12-22) - breakdown voltage from the avalanche gain, power ruggedness (avalanche energy, short circuit, ESD pulses), a 650 V GaN HEMT with field plates; blocking devices solved directly, avalanche in the time domain
+## 0.4.0 (2026-12-23) - breakdown voltage from the avalanche gain, power ruggedness (avalanche energy, short circuit, ESD pulses), a 650 V GaN HEMT with field plates; blocking devices solved directly, avalanche in the time domain
 
 - **A new name: Simulatoriusz**, 3D semiconductor device simulator. Up to
   0.3.4 the program was called SemiSim 3D, and there is another "semisim" on
@@ -23,6 +23,12 @@ names of their time.
 - The README, the sources and the program's Help say whom to write to if your
   work is used here without a citation, if you would rather not have it used,
   or if the name gets in the way of yours.
+- **Windows and macOS again.** The 0.3.x patches were made for Linux and WSL2;
+  0.4 is checked on all three. `SIMULATORIUSZ_WCUR` set from Python now reaches
+  the core on Windows as well. A core that `semiagent.py` has to build first (the
+  first call after an update) no longer writes its messages into the JSON
+  on standard output; they go to standard error. The release (with the
+  Windows zip) waits for all three systems.
 - **Analysis → Breakdown and ruggedness** (agent `bv` and `rugged`): how much
   voltage a device blocks, and what it takes. Settings are kept with the
   device (`transient.test`), each run can go to the Sweep page, results show

@@ -384,8 +384,9 @@ def _replace(src, dst):
 
 
 # ───────────────────────────────────────────────────────── build
-def build(native=True, out=None, verbose=True):
-    """Compile semiconductor_3d.c.  Returns the stamp dict, or None."""
+def build(native=True, out=None, verbose=True, stream=None):
+    """Compile semiconductor_3d.c.  Returns the stamp dict, or None.
+    stream: where the messages go (None: stdout)."""
     out = os.path.abspath(out or lib_path())
     if not os.path.isfile(SRC):
         raise CoreError(f"{SRC} is missing")
@@ -394,7 +395,7 @@ def build(native=True, out=None, verbose=True):
     if why:
         raise CoreError(f"No solver core can be built: {why}.")
     logp = os.path.join(out_dir(), "build.log")
-    say = (lambda *a: print(*a, flush=True)) if verbose else (lambda *a: None)
+    say = (lambda *a: print(*a, file=stream or sys.stdout, flush=True)) if verbose else (lambda *a: None)
     tmp = tempfile.mkdtemp(prefix="simulatoriusz_build_")
     try:
         with open(logp, "w", encoding="utf-8", errors="replace") as log:
@@ -544,20 +545,21 @@ def load_core(verbose=True, progress=None):
             reason = f"the core cannot be loaded on this computer ({e})"
     if have_src and compilers():
         if verbose:
+            # (stderr: the agent toolkit's stdout is JSON)
             print(f"Simulatoriusz: building the solver core - {reason}.\n"
-                  f"   This takes 10-60 s and happens once.", flush=True)
+                  f"   This takes 10-60 s and happens once.", file=sys.stderr, flush=True)
         if progress is not None:
             try:
                 progress(f"Building the solver core ({reason}).\nThis takes 10-60 s and happens once.")
             except Exception:
                 pass
-        st = build(native=True, verbose=verbose)
+        st = build(native=True, verbose=verbose, stream=sys.stderr)
         if st:
             if verbose:
                 print("   done" + ("" if st["openmp"] else
                                    " (single-threaded: " + ("brew install libomp, then python3 semibuild.py"
                                                             if IS_MAC else "no OpenMP in this compiler") + ")"),
-                      flush=True)
+                      file=sys.stderr, flush=True)
             if loaded:             # the old file may still be mapped: load a private copy
                 fd, cp = tempfile.mkstemp(suffix=os.path.splitext(NAME)[1], prefix="simulatoriusz_core_"); os.close(fd)
                 shutil.copyfile(path, cp)

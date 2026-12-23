@@ -200,7 +200,10 @@ fi
 
 echo
 say "done. Start Simulatoriusz with:"
-note "$PYRUN $DIR/main.py"
+case "$PYRUN $DIR" in   # quoted where a path has a space, so that the line can be pasted
+    *" "*" "*) note "\"$PYRUN\" \"$DIR/main.py\"" ;;
+    *) note "$PYRUN $DIR/main.py" ;;
+esac
 case ":$PATH:" in
     *":$HOME/.local/bin:"*) note "or just:  simulatoriusz" ;;
     *) if [ "$OS" = "Linux" ] && grep -qs '.local/bin' "$HOME/.profile"; then

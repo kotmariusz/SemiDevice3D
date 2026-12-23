@@ -679,6 +679,7 @@ try:
     step("themes (dark ↔ light, live) and plot colours", themes)
 
     def oldname():                       # the settings of SemiSim 3D (up to 0.3.4) on the first start under the new name
+        import json
         keep = M.SETTINGS_FILE, M.OLD_SETTINGS
         M.SETTINGS_FILE, M.OLD_SETTINGS = os.path.join(TMP, "new.json"), os.path.join(TMP, "old.json")
         try:

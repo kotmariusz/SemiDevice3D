@@ -5535,7 +5535,7 @@ static int weighted_currents(Dev *d, double *Iw, double *Sw){
             A->zm[k]=off[4]; A->zp[k]=off[5]; d->sc[k]=dg;
         }
     }
-    double *mgw=d->mg_w; int mgq=d->mg_qsign;
+    const double *mgw=d->mg_w; int mgq=d->mg_qsign;
     d->mg_w=NULL; d->mg_qsign=0;
     int ok=1, first=1;
     for(int c=0;c<nc && ok;c++){
