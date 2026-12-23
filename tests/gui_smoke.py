@@ -302,7 +302,7 @@ try:
         app._run(); wait()
         assert app.banner.winfo_ismapped() and "runaway" in app.ban_lbl.cget("text").lower(), app.ban_lbl.cget("text")
         app._load("PN Diode"); pump(0.4)                          # another device: the red strip goes
-        assert app._st_kind is None and app.banner.cget("bg") == app.ST_BG["info"], (app._st_kind, app.ban_lbl.cget("text"))
+        assert app._st_kind is None and not app.banner.winfo_ismapped(), (app._st_kind, app.ban_lbl.cget("text"))
     step("failed run: the red strip and status bar, Trace breakdown through avalanche, a thermal runaway", failed_run)
 
     def panels():
@@ -428,8 +428,9 @@ try:
         assert app.tname.startswith("NMOS") and app.ivd is not None and len(app.ivd["R"]["V"]) == n_iv
         assert np.allclose(app.sol["I"], I_before, rtol=1e-3, atol=1e-18), (app.sol["I"], I_before)
         for tab in (app.tb, app.ti): app.nb.select(tab); pump(0.5)
-        app._run(); wait()                                          # continues from the opened solution
-        assert "continued" in app.cv2.get(), app.cv2.get()
+        assert not app.reuse_sol.get() and app.banner.winfo_ismapped() and "Continue from last result" in app.ban_lbl.cget("text")
+        app.cb_reuse.invoke(); app._run(); wait()                   # continues from the opened solution
+        assert "continued" in app.cv2.get() and not app.banner.winfo_ismapped(), app.cv2.get()
     step("results files: save, open without solving, continue", results_files)
 
     def short_channel():                 # the grid in Compare devices: one cell computed, every view, PNG, GIF, opened
@@ -883,7 +884,7 @@ try:
          "the thyristor's gate swept by arc length through latching", cmos033)
 
     def stale033():                      # 0.3.3: a run that goes on from a state that does not fit
-        app._load("PN Diode"); pump(0.4); app._run(); wait()
+        app._load("PN Diode"); pump(0.4); app._run(); wait(); app.reuse_sol.set(True)
         st = M.get_state(); st[0][:] = np.nan; assert M.set_state(st)      # a broken state the next run goes on from
         app._run(); wait()
         assert "CONVERGED" in app.sv.get() and "NOT" not in app.sv.get(), app.sv.get()
@@ -900,17 +901,24 @@ try:
     step("0.3.3 a run going on from a state that does not fit: solved again from equilibrium; a sweep's start; "
          "another device left in the core", stale033)
 
-    def fresh033():                      # 0.3.3: a new device starts from equilibrium; Run again from equilibrium
+    def fresh033():                      # 0.4: every run starts from equilibrium until the tick says otherwise; Run again in small steps
         app._load("PN Diode"); pump(0.4)
-        txt = app.ban_lbl.cget("text")
-        assert app.banner.winfo_ismapped() and app.banner.cget("bg") == app.ST_BG["info"], txt
-        assert "next run starts from equilibrium" in txt and not app.ban_act.winfo_ismapped(), txt
-        app._run(); wait()
-        assert not app.banner.winfo_ismapped(), app.ban_lbl.cget("text")         # the run took the strip away
-        assert app.cv2.get().endswith("· from equilibrium"), app.cv2.get()
+        assert not app.reuse_sol.get() and not app.banner.winfo_ismapped() and app.cb_reuse.winfo_ismapped()
+        its = []
+        for _ in range(2):                                                       # the same run twice: the same work and result
+            app._run(); wait(); its.append((M.api_stat(3), list(app.sol["I"])))
+            assert app.cv2.get().endswith("· from equilibrium"), app.cv2.get()
+        assert its[0] == its[1], its
+        app._sweep(); wait(); a = np.asarray(app.ivd["R"]["I"]); assert "continued" not in app.cv2.get(), app.cv2.get()
+        app.cb_reuse.invoke(); assert app.reuse_sol.get()                        # ticked: from the last result
         app._run(); wait()
         assert app.cv2.get().endswith("· continued"), app.cv2.get()
-        app._load("PN Diode"); pump(0.4); app._run(); wait()                     # the same template again: afresh
+        app._sweep(); wait(); assert app.cv2.get().endswith("· continued"), app.cv2.get()
+        app.cb_reuse.invoke(); app._sweep(); wait()                              # off again: the first sweep's numbers
+        assert np.array_equal(a, np.asarray(app.ivd["R"]["I"])) and "continued" not in app.cv2.get(), app.cv2.get()
+        app.reuse_sol.set(True)
+        app._load("PN Diode"); pump(0.4); assert not app.reuse_sol.get()         # the same template again: afresh
+        app._run(); wait()
         assert app.cv2.get().endswith("· from equilibrium"), app.cv2.get()
         app.dc_method.set("gummel")
         for mg, solves in ((1, False), (2, True)):     # 1 (careful: 2) Gummel iterations never do; 2 (careful: 4) do
@@ -920,7 +928,7 @@ try:
             app.max_g.set(mg); app._run(); wait()
             txt = app.ban_lbl.cget("text")
             assert app._st_kind == "fail" and app.banner.winfo_ismapped() and app.ban_act.winfo_ismapped(), txt
-            assert app.ban_act.cget("text") == "Run again from equilibrium" and "another path" in txt, txt
+            assert app.ban_act.cget("text") == "Run again in small steps" and "another path" in txt, txt
             app.ban_act.invoke(); wait()
             assert app.cv2.get().endswith("· from equilibrium in small steps"), app.cv2.get()
             assert M._lib.api3_get_careful() == 0, "the careful path is for that run only"
@@ -931,7 +939,7 @@ try:
                 assert app._st_kind == "fail" and app.banner.winfo_ismapped() and "small steps too" in txt, txt
                 assert not app.ban_act.winfo_ismapped(), app.ban_act.cget("text")
         M.api_nwset(6, 1.); app.dc_method.set("auto"); app.max_g.set(500)
-    step("0.3.3 a new device starts from equilibrium (the blue strip); Run again from equilibrium on the red bar",
+    step("0.4 every run starts from equilibrium, unless Continue from last result is ticked; Run again in small steps on the red bar",
          fresh033)
 
     def heat034():                       # 0.3.4: the heat in time, layers below a heat sink, Z_th

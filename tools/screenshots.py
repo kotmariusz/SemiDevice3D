@@ -76,7 +76,7 @@ class Runner:
 
     def load(self, name):
         self.app._load(name)
-        self.app._banner_hide()                              # the blue note on a new device
+        self.app._banner_hide()                              # a note left from the device before
         self.pump(0.5)
 
     def grab(self, widget, path, size):

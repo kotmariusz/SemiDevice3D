@@ -153,26 +153,31 @@ View → `WSL: turn maximise into fill screen` switches this off.
   shows the full description of each device. Loading a template also sets
   the Solver page and the sweep options back to the defaults every template
   is made and checked with (300 K, the iteration limits and tolerances, the
-  automatic solver, C-V and mesh refinement off, continue from the previous
-  solution on); the Results log lists any it changed (0.3.2: a setting left
+  automatic solver, C-V and mesh refinement off, `Continue from last result`
+  off); the Results log lists any it changed (0.3.2: a setting left
   from the device before could stop a template from converging).
 * `▶ Run` (F5) solves at the contact voltages. `↔ Sweep` (F6) runs the sweep.
   `■ Stop` (Esc) stops within one Gummel iteration and keeps the last
   converged bias point.
-* A run continues from the previous solution when only voltages changed
-  (Solver page). If such a run fails, it is solved once more from
-  equilibrium by itself, as Run → Forget solution would: the status bar
-  then ends in `from equilibrium (continuing failed)`, and the log says so.
-  A sweep or an AC run that continues checks its start the same way, and a
-  run goes on only while the solver still holds this device's mesh and
-  contacts.
-* A new device starts from equilibrium: after start-up, after loading a
-  template (also the same one again), a variant or a device file. A blue
-  strip above the plots says so until the next run starts.
+* Every run - also a sweep, a transient or an AC run - starts from
+  equilibrium (all contacts at 0 V), whatever was solved before. The points
+  of one sweep still follow each other.
+* `☐ Continue from last result`, next to the Stop button (also in the Run
+  menu and on the Solver page), starts a run from the last result instead, as
+  long as only voltages changed. It is off until you tick it. It is faster
+  for a small change of a voltage, and it keeps a state that depends on the
+  history: a thyristor that has latched stays on when the gate goes back to
+  0 V. The status bar then ends in `continued`. If such a run fails, it is
+  solved once more from equilibrium by itself: the status bar ends in `from
+  equilibrium (continuing failed)`, and the log says so. A sweep or an AC run
+  checks its start the same way, and a run goes on only while the solver
+  still holds this device's mesh and contacts.
+* A new device - a template (also the same one again), a variant or a device
+  file - starts from equilibrium and switches the tick off.
 * The same run gives the same result every time, with any number of
   threads (a device above 16 384 nodes: with the same thread count). A run
-  that failed from equilibrium fails the same way when run again, so the
-  red strip of a failed Run has a **Run again from equilibrium** button: it
+  that failed fails the same way when run again, so the
+  red strip of a failed Run has a **Run again in small steps** button: it
   solves the bias point once more from equilibrium on another, careful
   path - the other terminals before the gates (the normal path ramps the
   gates first), bias steps half as long that grow more slowly, twice the
@@ -870,9 +875,9 @@ one `.npz` file: the device file, the solver state of every node (potential
 and both quasi-Fermi levels) with the contact voltages it solves, the last
 sweep and the pinned sweeps. File → **Open results…** rebuilds the mesh from
 the device, checks it against the fingerprint stored in the file and puts the
-solution back: every tab shows it, the I-V tab its sweeps, and ▶ Run
-continues from it. Nothing is solved again - opening takes seconds, however
-long the run was.
+solution back: every tab shows it, and the I-V tab its sweeps. Nothing is
+solved again - opening takes seconds, however long the run was. To go on from
+the opened solution, tick `Continue from last result` before the next run.
 
 That is the way to use a computer that would otherwise sit idle: load a
 device, make the mesh fine, start the sweep in the evening, and save the
@@ -976,6 +981,8 @@ eight minutes on two cores, most of it the breakdown row). Two views:
 (a map of the inside); ★ marks the best design of each row.
 
 ![BJT design grid](screenshots/bjt_design_grid.png)
+
+![The same twelve devices from the inside](screenshots/bjt_design_maps.png)
 
 | Effect (figure of merit) | Plain | Fix 1 | Fix 2 |
 |---|---|---|---|

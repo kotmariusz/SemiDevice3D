@@ -1,4 +1,4 @@
-"""SemiDevice3D 0.3.3 - hot carriers in a MOSFET: gate current and ageing.
+"""SemiDevice3D - hot carriers in a MOSFET: gate current and ageing.
 
 Drift-diffusion gives the field, not the carriers' energy; the lucky-electron
 model turns the lateral field along the channel into the share of carriers

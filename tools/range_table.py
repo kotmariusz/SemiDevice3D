@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SemiDevice3D 0.3.3 - the implant range table (RANGE_SI in main.py) from a
+"""SemiDevice3D - the implant range table (RANGE_SI in main.py) from a
 binary-collision Monte Carlo of ions stopping in amorphous silicon.
 
     python3 tools/range_table.py                    # every ion, every energy (~10 min)

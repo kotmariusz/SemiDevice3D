@@ -1,5 +1,5 @@
 /*
- * semiconductor_3d.c - SemiDevice3D 0.1 core: 3D drift-diffusion on non-uniform
+ * semiconductor_3d.c - SemiDevice3D core: 3D drift-diffusion on non-uniform
  * tensor grids and triangular-prism meshes (box method)
  *
  * Transport core:
@@ -4801,7 +4801,7 @@ static void net_S(const Dev *d, const double *S, double *Sn){
         Sn[c]=s;
     }
 }
-/* A careful solve (api3_set_careful; the GUI's "Run again from equilibrium" on the red bar of a
+/* A careful solve (api3_set_careful; the GUI's "Run again in small steps" on the red bar of a
    failed run): another path for a device whose normal solve failed - the normal path is the same
    every run, so running it again would fail the same way.  When gates and carrier terminals both
    change, the terminals are ramped first, then the gates (run_continuation); the sub-steps start

@@ -34,6 +34,18 @@ names of their time.
   damaged the program's memory when a run ended, and the window could close by
   itself. WinLibs POSIX and MSYS2's gcc have the other model. The release (with the
   Windows zip) waits for all three systems.
+- **Every run starts from equilibrium.** Run, Sweep, transient and AC runs used
+  to go on from the last result whenever only voltages had changed; now they
+  start from all contacts at 0 V, so the same settings give the same result
+  whatever was run before. `Continue from last result`, a tick next to the
+  Stop button (also in the Run menu and on the Solver page), brings the old
+  way back for the device in the editor: faster for small voltage steps, and
+  the way to keep a state that depends on the history (a thyristor that has
+  latched). It is off at every start and for every new device. The points of
+  one sweep follow each other as before. The status bar says `continued`
+  also after a sweep, a transient or an AC run that went on from the last
+  result. The button on the red strip of a failed run is now called
+  `Run again in small steps`, which is what it does.
 - **Python 3.9 on Windows** stopped at the start with "SyntaxError: Non-UTF-8
   code starting with '\xe2' in file main.py". The file is fine: that Python
   reads a program in pieces and trips over a character that a piece cuts in

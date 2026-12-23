@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""SemiDevice3D 0.3.3 - mechanical stress in a device and what it does to silicon.
+"""SemiDevice3D - mechanical stress in a device and what it does to silicon.
 
 Strain engineering: a SiGe source/drain (its larger lattice squeezes the
 channel along it), a stress liner over the transistor (a tensile nitride for
