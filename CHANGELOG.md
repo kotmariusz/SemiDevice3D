@@ -27,7 +27,10 @@ names of their time.
   0.4 is checked on all three. `SIMULATORIUSZ_WCUR` set from Python now reaches
   the core on Windows as well. A core that `semiagent.py` has to build first (the
   first call after an update) no longer writes its messages into the JSON
-  on standard output; they go to standard error. The release (with the
+  on standard output; they go to standard error. A gcc with the `win32` thread
+  model (conda-forge's, for example) is no longer used: a core built with it
+  damaged the program's memory when a run ended, and the window could close by
+  itself. WinLibs POSIX and MSYS2's gcc have the other model. The release (with the
   Windows zip) waits for all three systems.
 - **Analysis → Breakdown and ruggedness** (agent `bv` and `rugged`): how much
   voltage a device blocks, and what it takes. Settings are kept with the

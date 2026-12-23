@@ -57,6 +57,10 @@ for m, want in cases.items():
     got = B.target_ok(m, win=True)
     ok = (got is None) if want is None else (got is not None and want.lower() in got.lower())
     check(f"compiler target '{m or '(none)'}' {'accepted' if want is None else 'rejected'}", ok, got or "")
+M64 = "x86_64-w64-mingw32"
+check("a MinGW gcc with the win32 thread model is rejected, posix and unknown are not",
+      "posix" in (B.target_ok(M64, win=True, threads="win32") or "")
+      and all(B.target_ok(M64, win=True, threads=x) is None for x in ("posix", "mcf", "", None)))
 check("any target is fine off Windows", B.target_ok("x86_64-linux-gnu", win=False) is None)
 old = os.environ.get("LOCALAPPDATA")
 os.environ["LOCALAPPDATA"] = os.path.join(tmp, "AppData", "Local")

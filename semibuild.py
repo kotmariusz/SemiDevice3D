@@ -21,7 +21,7 @@ release zip.  OpenMP (multi-core solving) comes with gcc; on macOS it needs
 Homebrew's libomp (brew install libomp) - without it the core is built
 single-threaded.
 """
-import os, sys, json, time, ctypes, struct, hashlib, platform, shutil, subprocess, tempfile
+import os, re, sys, json, time, ctypes, struct, hashlib, platform, shutil, subprocess, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(HERE, "semiconductor_3d.c")
@@ -156,9 +156,9 @@ def _win_dirs():
     return d
 
 
-def target_ok(machine, win=None):
-    """None when a compiler's target (gcc -dumpmachine) can build a core for
-    this Python, else the reason it cannot."""
+def target_ok(machine, win=None, threads=None):
+    """None when a compiler's target (gcc -dumpmachine) and thread model
+    (gcc -v) can build a core for this Python, else the reason it cannot."""
     m = (machine or "").strip().lower()
     if not (IS_WIN if win is None else win):
         return None
@@ -171,6 +171,11 @@ def target_ok(machine, win=None):
     if "windows-msvc" in m:
         return f"it targets the MSVC libraries ({m}) - use a MinGW-w64 gcc or clang"
     if "mingw" in m or "windows-gnu" in m:
+        if (threads or "").strip().lower() == "win32":
+            # libgcc then frees a thread's variables before libgomp's own clean-up reads
+            # them: the heap is damaged each time a thread that ran the solver ends
+            return ("its thread model is win32: with it OpenMP damages the program's memory when a run ends - "
+                    "use a gcc with the posix model (WinLibs POSIX, MSYS2's UCRT64)")
         return None
     return f"unknown target {m}"
 
@@ -179,6 +184,18 @@ def _dumpmachine(cc):
     try:
         return subprocess.run([cc, "-dumpmachine"], capture_output=True, text=True, timeout=30,
                               **_run_kw(cc)).stdout.strip()
+    except Exception:
+        return ""
+
+
+def _thread_model(cc):
+    """'posix', 'win32', ... (from gcc -v), '' when it does not say."""
+    try:
+        kw = _run_kw(cc)
+        kw["env"] = dict(kw.get("env") or os.environ, LC_ALL="C", LANGUAGE="C")      # (the line is translated)
+        r = subprocess.run([cc, "-v"], capture_output=True, text=True, errors="replace", timeout=30, **kw)
+        m = re.search(r"(?im)^thread model:[ \t]*(\S+)", r.stderr + "\n" + r.stdout)
+        return m[1].lower() if m else ""
     except Exception:
         return ""
 
@@ -210,7 +227,7 @@ def compilers():
                     found.append(p)
         out = []
         for p in found:
-            why = target_ok(_dumpmachine(p))
+            why = target_ok(_dumpmachine(p), threads=_thread_model(p))
             if why is None:
                 out.append(p)
             else:
@@ -457,7 +474,7 @@ def cross_build(cc, out, verbose=True):
     load test: the host cannot run it) and write its stamp next to it."""
     if not os.path.isfile(SRC):
         raise CoreError(f"{SRC} is missing")
-    why = target_ok(_dumpmachine(cc), win=True)
+    why = target_ok(_dumpmachine(cc), win=True, threads=_thread_model(cc))
     if why:
         raise CoreError(f"{cc} cannot build a Windows core: {why}")
     out = os.path.abspath(out)

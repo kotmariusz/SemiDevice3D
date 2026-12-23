@@ -56,7 +56,8 @@ compiler first - `winget install BrechtSanders.WinLibs.POSIX.UCRT` (then open
 a new terminal), or MSYS2's `mingw-w64-ucrt-x86_64-gcc` (found in
 `C:\msys64\ucrt64\bin` without a PATH change). `py semibuild.py --check` shows
 which compilers were found and why one was not used (an MSYS/Cygwin gcc, a
-32-bit one or MSVC's clang cannot build the core). A core for Windows can also
+32-bit one, MSVC's clang, or a gcc whose thread model is `win32` - conda-forge's,
+for example - cannot build the core). A core for Windows can also
 be built from Linux or WSL: `python3 semibuild.py --cross
 x86_64-w64-mingw32-gcc-posix -o dist/semiconductor_core.dll` (Ubuntu: `sudo apt
 install gcc-mingw-w64-x86-64-posix`); copy it and its `.core_build.json` next
