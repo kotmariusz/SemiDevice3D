@@ -7159,39 +7159,45 @@ static void tr_push(Dev *d, double t){
    the same unknowns' real and imaginary parts (S->bs; 7 B^2 entries per
    node). */
 static int SP_LEAF = 16;     /* nodes in a box that is not cut further (env SIMULATORIUSZ_SP_LEAF) */
-#define SP_NB 48             /* panel width of the dense LU */
-#define SP_CB 512            /* column chunk of the trailing update (cache) */
 #define SP_TINY 1e-11        /* relative size below which a pivot is perturbed */
+#define SP_TASK 5e5          /* flops of a subtree that is a task of its own */
+#define SP_TASKW 4e4         /* ... stored doubles, in a substitution */
+#define SP_PARF 3e6          /* flops of a factorisation, stored doubles of a substitution, from which threads share it */
+#define SP_PARW 2e5
 typedef struct {
     int parent, nown, nbnd, nch, ch0;   /* children: chl[ch0 .. ch0+nch-1] */
-    size_t *own, *bnd;                  /* grid nodes: own (separator or leaf box), then the face layers */
-    int *pmap;                          /* each boundary node's slot in the parent's front */
-    double *LU;                         /* m x f: own rows after factorisation (unit L11 below, U11, U12) */
-    double *L21;                        /* b x m */
+    size_t *own, *bnd;                  /* grid nodes: own (separator or leaf box), then the face layers in the order of their elimination */
+    int *pmap;                          /* each boundary node's slot in the parent's front (rising) */
+    double *L;                          /* f x m, by columns: the own columns after factorisation (unit L11 below the diagonal, U11, L21) */
+    double *W;                          /* b x m, by columns: U12 transposed */
     double *S;                          /* b x b: update matrix waiting for the parent */
     int *piv;                           /* m: row interchanges among the own rows */
+    int as0, as1, rn0, nrn, nro;        /* its matrix blocks (as); the runs of pmap (rn), the first nro among the parent's own nodes */
+    int nt;                             /* perturbed pivots */
+    double sub, wsub;                   /* flops, stored doubles of its subtree */
+    size_t wk;                          /* its vector in a substitution */
 } SpF;
+typedef struct { int k, kb, r, c, st; } SpA;   /* the block (k, st) of the matrix, column node kb, at slots r, c of a front */
+typedef struct { int s, d, n; } SpR;           /* n boundary nodes from s on are the parent's slots from d on */
 typedef struct {
     int nf, cap, *post, *chl; SpF *f;
-    int *slot;                          /* scratch: grid node -> slot in the front being built (-1) */
     size_t N; int nx, ny, nz, ok, ntiny;
     double tiny;                        /* the pivot perturbation threshold (0: SP_TINY) */
-    int bs;                             /* unknowns per node: 3 (psi, n, p), 6 (the same, real and imaginary: AC) */
+    int bs, ex;                         /* unknowns per node: 3 (psi, n, p), 6 (the same, real and imaginary: AC), 1; ex 1: a row of losses more (sp_factor_cons) */
     double flops, words;                /* predicted factorisation flops and stored doubles */
     double *rhs2, *res;                 /* refinement scratch (3N) */
+    SpA *as; SpR *rn; double *wk;       /* the blocks of every front, the runs, the substitutions' vectors */
+    double *ar; int *ip;                /* the factors' storage */
 } Sp;
 static Sp g_sp, g_sp2;              /* the whole mesh; one layer (z-invariant devices) */
 static void sp_free_factors(Sp *S){
-    for(int t=0;t<S->nf;t++){
-        SpF *F=&S->f[t];
-        free(F->LU); free(F->L21); free(F->S); free(F->piv);
-        F->LU=F->L21=F->S=NULL; F->piv=NULL;
-    }
+    for(int t=0;t<S->nf;t++){ SpF *F=&S->f[t]; free(F->S); F->S=F->L=F->W=NULL; F->piv=NULL; }
+    free(S->ar); free(S->ip); S->ar=NULL; S->ip=NULL;
 }
 static void sp_free(Sp *S){
     sp_free_factors(S);
     for(int t=0;t<S->nf;t++){ free(S->f[t].own); free(S->f[t].bnd); free(S->f[t].pmap); }
-    free(S->f); free(S->post); free(S->chl); free(S->slot); free(S->rhs2); free(S->res);
+    free(S->f); free(S->post); free(S->chl); free(S->rhs2); free(S->res); free(S->as); free(S->rn); free(S->wk);
     memset(S,0,sizeof(*S));
 }
 static int sp_new(Sp *S){
@@ -7260,208 +7266,498 @@ static int sp_nd(Sp *S, const int *lo, const int *hi, int parent, int *npost){
     S->post[(*npost)++]=t;
     return t;
 }
+static const int *g_spo;                         /* (sp_cmp: the elimination order of the grid nodes) */
+static int sp_cmp(const void *a, const void *b){
+    const int x=g_spo[*(const size_t*)a], y=g_spo[*(const size_t*)b]; return x<y ? -1 : x>y;
+}
 /* Ordering and symbolic data of an nx x ny x nz grid (kept while it stays):
    1 = done; S->flops, S->words: the predicted cost of one factorisation */
 static int sp_analyse_b(Sp *S, int nx, int ny, int nz, int bs){
     size_t N=(size_t)nx*(size_t)ny*(size_t)nz;
     if(S->ok && S->N==N && S->nx==nx && S->ny==ny && S->nz==nz && S->bs==bs) return 1;
     sp_free(S);
-    S->N=N; S->nx=nx; S->ny=ny; S->nz=nz; S->bs=bs;
+    S->N=N; S->nx=nx; S->ny=ny; S->nz=nz; S->bs=bs; S->ex = bs==1;
     size_t maxf=4*N/(size_t)(SP_LEAF>4?SP_LEAF:4)+64;   /* fronts: at most about 4 N / SP_LEAF */
-    S->post=(int*)malloc(maxf*sizeof(int)); S->slot=(int*)malloc(N*sizeof(int));
+    int *slot=(int*)malloc(N*sizeof(int)), *ord=(int*)malloc(N*sizeof(int));
+    S->post=(int*)malloc(maxf*sizeof(int));
     S->rhs2=(double*)malloc((size_t)bs*N*sizeof(double)); S->res=(double*)malloc((size_t)bs*N*sizeof(double));
-    if(!S->post || !S->slot || !S->rhs2 || !S->res){ sp_free(S); return 0; }
-    for(size_t k=0;k<N;k++) S->slot[k]=-1;
     int lo[3]={0,0,0}, hi[3]={nx,ny,nz}, np=0;
-    if(sp_nd(S,lo,hi,-1,&np)<0 || np!=S->nf || (size_t)np>maxf){ sp_free(S); return 0; }
-    S->chl=(int*)malloc((size_t)(S->nf+1)*sizeof(int)); if(!S->chl){ sp_free(S); return 0; }
+    if(!S->post || !slot || !ord || !S->rhs2 || !S->res) goto fail;
+    for(size_t k=0;k<N;k++) slot[k]=-1;
+    if(sp_nd(S,lo,hi,-1,&np)<0 || np!=S->nf || (size_t)np>maxf) goto fail;
+    S->chl=(int*)malloc((size_t)(S->nf+1)*sizeof(int)); if(!S->chl) goto fail;
     for(int t=0;t<S->nf;t++){ SpF *F=&S->f[t]; if(F->parent>=0) S->f[F->parent].nch++; }
     int acc=0; for(int t=0;t<S->nf;t++){ S->f[t].ch0=acc; acc+=S->f[t].nch; S->f[t].nch=0; }
     for(int t=0;t<S->nf;t++){ int p=S->f[t].parent; if(p>=0){ SpF *P=&S->f[p]; S->chl[P->ch0+P->nch++]=t; } }
+    /* every boundary in the order of elimination: the slots in the parent's front rise, in long runs */
+    { int q=0; for(int o=0;o<S->nf;o++){ const SpF *F=&S->f[S->post[o]]; for(int s=0;s<F->nown;s++) ord[F->own[s]]=q++; } }
+    g_spo=ord;
+    size_t nrn=0, nas=0, nwk=0;
     double fl=0., wd=0.;
-    for(int t=0;t<S->nf;t++){
-        SpF *F=&S->f[t];
+    for(int o=0;o<S->nf;o++){
+        SpF *F=&S->f[S->post[o]];
+        qsort(F->bnd,(size_t)F->nbnd,sizeof(size_t),sp_cmp);
         double m=(double)bs*F->nown, f=(double)bs*(F->nown+F->nbnd), b=(double)bs*F->nbnd;
-        fl+=2.*m*(f*f-m*f+m*m/3.); wd+=m*f+b*m;
-        if(F->parent<0) continue;
-        SpF *P=&S->f[F->parent];
-        for(int q=0;q<P->nown;q++) S->slot[P->own[q]]=q;
-        for(int q=0;q<P->nbnd;q++) S->slot[P->bnd[q]]=P->nown+q;
-        F->pmap=(int*)malloc((size_t)(F->nbnd?F->nbnd:1)*sizeof(int));
-        int bad=!F->pmap;
-        for(int q=0;q<F->nbnd && !bad;q++){ F->pmap[q]=S->slot[F->bnd[q]]; if(F->pmap[q]<0) bad=1; }
-        for(int q=0;q<P->nown;q++) S->slot[P->own[q]]=-1;
-        for(int q=0;q<P->nbnd;q++) S->slot[P->bnd[q]]=-1;
-        if(bad){ sp_free(S); return 0; }      /* (cannot happen for a box tree) */
+        const double fo=2.*m*(f*f-m*f+m*m/3.), wo=m*f+b*m;
+        fl+=fo; wd+=wo; F->sub+=fo; F->wsub+=wo;
+        if(F->parent>=0){ S->f[F->parent].sub+=F->sub; S->f[F->parent].wsub+=F->wsub; }
+        F->wk=nwk; nwk+=(size_t)bs*(size_t)(F->nown+F->nbnd); nrn+=(size_t)F->nbnd;
     }
+    S->rn=(SpR*)malloc((nrn?nrn:1)*sizeof(SpR)); S->as=(SpA*)malloc(7*N*sizeof(SpA)); S->wk=(double*)malloc(nwk*sizeof(double));
+    if(!S->rn || !S->as || !S->wk) goto fail;
+    nrn=0;
+    for(int t=0;t<S->nf;t++){
+        SpF *F=&S->f[t]; const int no=F->nown;
+        for(int q=0;q<no;q++) slot[F->own[q]]=q;
+        for(int q=0;q<F->nbnd;q++) slot[F->bnd[q]]=no+q;
+        /* the matrix blocks of its own rows and columns (the others: in its children) */
+        F->as0=(int)nas;
+        for(int s=0;s<no+F->nbnd;s++){
+            const size_t k = s<no ? F->own[s] : F->bnd[s-no];
+            for(int st=0;st<7;st++){
+                size_t kb=k; if(st && !sp_nbr(S,k,st-1,&kb)) continue;
+                const int sb=slot[kb]; if(sb<0 || (s>=no && sb>=no)) continue;
+                if(nas>=7*N) goto fail;
+                S->as[nas++]=(SpA){(int)k,(int)kb,s,sb,st};
+            }
+        }
+        F->as1=(int)nas;
+        for(int c=0;c<F->nch;c++){                     /* its children's boundaries in its slots */
+            SpF *C=&S->f[S->chl[F->ch0+c]];
+            C->pmap=(int*)malloc((size_t)(C->nbnd?C->nbnd:1)*sizeof(int)); if(!C->pmap) goto fail;
+            C->rn0=(int)nrn; C->nrn=C->nro=0;
+            for(int q=0;q<C->nbnd;q++){
+                const int d=C->pmap[q]=slot[C->bnd[q]]; if(d<0 || (q && d<=C->pmap[q-1])) goto fail;   /* (cannot happen for a box tree) */
+                if(q && d==C->pmap[q-1]+1 && d!=no) S->rn[nrn-1].n++;
+                else { S->rn[nrn++]=(SpR){q,d,1}; C->nrn++; if(d<no) C->nro++; }
+            }
+        }
+        for(int q=0;q<no;q++) slot[F->own[q]]=-1;
+        for(int q=0;q<F->nbnd;q++) slot[F->bnd[q]]=-1;
+    }
+    free(slot); free(ord); g_spo=NULL;
     S->flops=fl; S->words=wd; S->ok=1;
     return 1;
+fail:
+    free(slot); free(ord); g_spo=NULL; sp_free(S);
+    return 0;
 }
 static int sp_analyse(Sp *S, int nx, int ny, int nz){ return sp_analyse_b(S,nx,ny,nz,3); }
-/* C[r][c] -= sum_k A[r][k] B[k][c] for the trailing part of a front
-   (row-major, leading dimension f): rows r0..rows-1, columns c0..f-1, k over
-   the panel kk..kk+kb-1 */
-static void sp_gemm(double *F, int f, int rows, int r0, int c0, int kk, int kb){
-    int nr=rows-r0; if(nr<=0 || c0>=f) return;
-    int par = !omp_in_parallel() && (double)nr*(double)(f-c0)*(double)kb>4e6;
-    for(int cc=c0;cc<f;cc+=SP_CB){
-        int ce=cc+SP_CB<f?cc+SP_CB:f, nc=ce-cc;
-        #pragma omp parallel for schedule(static) if(par)
-        for(int r=r0;r<rows;r++){
-            double *Cr=F+(size_t)r*f+cc; const double *Ar=F+(size_t)r*f+kk;
-            for(int k=0;k<kb;k++){
-                double a=Ar[k]; if(a==0.) continue;
-                const double *Bk=F+(size_t)(kk+k)*f+cc;
-                #pragma omp simd
-                for(int c=0;c<nc;c++) Cr[c]-=a*Bk[c];
+/* ---------------- dense kernels of the sparse solver (column-major)
+   C -= A B in blocks that fit the caches, with a register-blocked inner
+   kernel (Goto and van de Geijn 2008): the vectors are GCC / clang vector
+   types, so one text serves AVX-512, AVX2, SSE2 and NEON.  Every element of
+   C gets the same operations in the same order wherever a tile begins, so a
+   result does not depend on how the work is shared between threads.
+   On Windows gcc cannot align the stack to more than 16 bytes, and a wide
+   vector it keeps there faults (gcc bug 54412): KV_16 stays with 16. */
+#if defined(_WIN32) && !defined(KV_16)
+#define KV_16
+#endif
+#if defined(KV_16)
+#define KV 2
+#define KNV 3
+#define KNR 4
+#elif defined(__AVX512F__)
+#define KV 8                 /* doubles in a vector */
+#define KNV 3                /* vectors in a column of the kernel */
+#define KNR 8                /* columns of the kernel */
+#elif defined(__AVX__)
+#define KV 4
+#define KNV 3
+#define KNR 4
+#elif defined(__aarch64__)
+#define KV 2
+#define KNV 4
+#define KNR 4
+#else
+#define KV 2
+#define KNV 2
+#define KNR 4
+#endif
+#define KMR (KV*KNV)
+#define KKC 128              /* depth of a block */
+#define KMC 240              /* rows of a packed block (a multiple of every KMR) */
+#define KNC 480              /* columns of a packed block (a multiple of every KNR) */
+typedef double kvec __attribute__((vector_size(KV*8)));
+typedef double kvecu __attribute__((vector_size(KV*8),aligned(8),may_alias));
+static inline __attribute__((always_inline)) void kern(int kb, const double *restrict A, const double *restrict B,
+                                                       double *restrict C, size_t ldc, const int nr){
+    kvec c[KNR][KNV];
+    #pragma GCC unroll 8
+    for(int j=0;j<nr;j++)
+        #pragma GCC unroll 8
+        for(int v=0;v<KNV;v++) c[j][v]=(kvec){0.};
+    for(int k=0;k<kb;k++){
+        #pragma GCC unroll 8
+        for(int j=0;j<nr;j++){
+            const double b=B[j];
+            #pragma GCC unroll 8
+            for(int v=0;v<KNV;v++) c[j][v]+=*(const kvecu*)(A+v*KV)*b;
+        }
+        A+=KMR; B+=KNR;
+    }
+    #pragma GCC unroll 8
+    for(int j=0;j<nr;j++)
+        #pragma GCC unroll 8
+        for(int v=0;v<KNV;v++) *(kvecu*)(C+(size_t)j*ldc+v*KV)-=c[j][v];
+}
+static void __attribute__((noinline)) kern_full(int kb, const double *A, const double *B, double *C, size_t ldc){ kern(kb,A,B,C,ldc,KNR); }
+static void __attribute__((noinline)) kern_one(int kb, const double *A, const double *B, double *C, size_t ldc){ kern(kb,A,B,C,ldc,1); }
+/* C (nr x nc, leading dimension ldc) -= A (nr x kb) B, B(k,j) = B[k + j ldb], or B[j + k ldb] when bt */
+static void dg_serial(double *C, size_t ldc, int nr, int nc, int kb, const double *A, size_t lda, const double *B, size_t ldb, int bt){
+    if(nr<=0 || nc<=0 || kb<=0) return;
+    const int kc0=kb<KKC?kb:KKC, mc0=nr<KMC?nr:KMC, nc0=nc<KNC?nc:KNC;
+    const size_t na=(size_t)((mc0+KMR-1)/KMR*KMR)*(size_t)kc0, nbp=(size_t)((nc0+KNR-1)/KNR*KNR)*(size_t)kc0;
+    double stk[1032], *raw=NULL, *buf;
+    if(na+nbp+8<=1032) buf=stk;
+    else {
+        raw=(double*)malloc((na+nbp+8)*sizeof(double)); buf=raw;
+        if(!raw){                                       /* (no memory for the packing: plain loops) */
+            for(int j=0;j<nc;j++) for(int k=0;k<kb;k++){ const double b = bt ? B[(size_t)k*ldb+j] : B[(size_t)j*ldb+k];
+                for(int i=0;i<nr;i++) C[(size_t)j*ldc+i]-=A[(size_t)k*lda+i]*b; }
+            return;
+        }
+    }
+    double *Ap=(double*)(((size_t)buf+63)&~(size_t)63), *Bp=Ap+na;
+    for(int jc=0;jc<nc;jc+=KNC){ const int ncb = nc-jc<KNC ? nc-jc : KNC;
+    for(int kc=0;kc<kb;kc+=KKC){ const int kcb = kb-kc<KKC ? kb-kc : KKC;
+        for(int j=0;j<ncb;j+=KNR){                      /* B in strips of KNR columns */
+            double *q=Bp+(size_t)j*kcb; const int w = ncb-j<KNR ? ncb-j : KNR;
+            if(bt) for(int k=0;k<kcb;k++,q+=KNR){ const double *s=B+(size_t)(kc+k)*ldb+jc+j; int c=0; for(;c<w;c++) q[c]=s[c]; for(;c<KNR;c++) q[c]=0.; }
+            else for(int k=0;k<kcb;k++,q+=KNR){ const double *s=B+(size_t)(jc+j)*ldb+kc+k; int c=0; for(;c<w;c++) q[c]=s[(size_t)c*ldb]; for(;c<KNR;c++) q[c]=0.; }
+        }
+        for(int ic=0;ic<nr;ic+=KMC){ const int mcb = nr-ic<KMC ? nr-ic : KMC;
+            for(int i=0;i<mcb;i+=KMR){                  /* A in strips of KMR rows */
+                double *q=Ap+(size_t)i*kcb; const int w = mcb-i<KMR ? mcb-i : KMR; const double *s=A+(size_t)kc*lda+ic+i;
+                if(w==KMR) for(int k=0;k<kcb;k++,q+=KMR,s+=lda) memcpy(q,s,KMR*sizeof(double));
+                else for(int k=0;k<kcb;k++,q+=KMR,s+=lda){ int c=0; for(;c<w;c++) q[c]=s[c]; for(;c<KMR;c++) q[c]=0.; }
+            }
+            for(int j=0;j<ncb;j+=KNR){
+                const int wc = ncb-j<KNR ? ncb-j : KNR; const double *bq=Bp+(size_t)j*kcb;
+                for(int i=0;i<mcb;i+=KMR){
+                    const int wr = mcb-i<KMR ? mcb-i : KMR; const double *aq=Ap+(size_t)i*kcb;
+                    double *c=C+(size_t)(jc+j)*ldc+ic+i;
+                    if(wr==KMR && wc==KNR) kern_full(kcb,aq,bq,c,ldc);
+                    else if(wr==KMR) for(int q=0;q<wc;q++) kern_one(kcb,aq,bq+q,c+(size_t)q*ldc,ldc);
+                    else {
+                        double T[KMR*KNR];
+                        memset(T,0,sizeof(T));
+                        if(wc==KNR) kern_full(kcb,aq,bq,T,KMR); else for(int q=0;q<wc;q++) kern_one(kcb,aq,bq+q,T+q*KMR,KMR);
+                        for(int q=0;q<wc;q++) for(int r=0;r<wr;r++) c[(size_t)q*ldc+r]+=T[q*KMR+r];
+                    }
+                }
             }
         }
+    }}
+    free(raw);
+}
+#define KT_R 480             /* a task's tile: rows (a multiple of KMC), columns (of KNR) */
+#define KT_C 96
+/* the same, a large one as tasks of the running team */
+static void dg_sub(double *C, size_t ldc, int nr, int nc, int kb, const double *A, size_t lda, const double *B, size_t ldb, int bt){
+    if(2.*(double)nr*(double)nc*(double)kb<2e7 || (nr<=KT_R && nc<=KT_C) || !omp_in_parallel()){
+        dg_serial(C,ldc,nr,nc,kb,A,lda,B,ldb,bt); return;
+    }
+    for(int j=0;j<nc;j+=KT_C) for(int i=0;i<nr;i+=KT_R){
+        #pragma omp task firstprivate(i,j)
+        dg_serial(C+(size_t)j*ldc+i,ldc,nr-i<KT_R?nr-i:KT_R,nc-j<KT_C?nc-j:KT_C,kb,A+i,lda,bt?B+j:B+(size_t)j*ldb,ldb,bt);
+    }
+    #pragma omp taskwait
+}
+#ifndef KV_16
+typedef double kv8 __attribute__((vector_size(64)));
+#endif
+/* A (n x nc) <- L^-1 A, L unit lower (n x n) */
+static void dg_trsml(const double *L, size_t ldl, int n, double *A, size_t lda, int nc){
+    if(nc<=0) return;
+    if(n>8){
+        const int n1=(n/2+7)/8*8<n ? (n/2+7)/8*8 : n/2;
+        dg_trsml(L,ldl,n1,A,lda,nc);
+        dg_sub(A+n1,lda,n-n1,nc,n1,L+n1,ldl,A,lda,0);
+        dg_trsml(L+(size_t)n1*ldl+n1,ldl,n-n1,A+n1,lda,nc);
+        return;
+    }
+#ifdef KV_16
+    double Lk[8][8]; for(int k=0;k<n;k++) for(int r=0;r<8;r++) Lk[k][r] = r>k && r<n ? L[(size_t)k*ldl+r] : 0.;
+    for(int c=0;c<nc;c++){
+        double *a=A+(size_t)c*lda, v[8]={0.}; memcpy(v,a,(size_t)n*sizeof(double));
+        for(int k=0;k+1<n;k++){ const double u=v[k]; for(int r=0;r<8;r++) v[r]-=Lk[k][r]*u; }
+        memcpy(a,v,(size_t)n*sizeof(double));
+    }
+#else
+    kv8 Lk[8]; for(int k=0;k<n;k++) for(int r=0;r<8;r++) Lk[k][r] = r>k && r<n ? L[(size_t)k*ldl+r] : 0.;
+    for(int c=0;c<nc;c++){
+        double *a=A+(size_t)c*lda; kv8 v={0.}; memcpy(&v,a,(size_t)n*sizeof(double));
+        for(int k=0;k+1<n;k++) v-=Lk[k]*v[k];
+        memcpy(a,&v,(size_t)n*sizeof(double));
+    }
+#endif
+}
+/* W (b x n) <- W L^-T, L unit lower (n x n): the rows of U12, kept as columns */
+static void dg_trsmr(const double *L, size_t ldl, int n, double *W, size_t ldw, int b){
+    if(b<=0) return;
+    if(n>8){
+        const int n1=(n/2+7)/8*8<n ? (n/2+7)/8*8 : n/2;
+        dg_trsmr(L,ldl,n1,W,ldw,b);
+        dg_sub(W+(size_t)n1*ldw,ldw,b,n-n1,n1,W,ldw,L+n1,ldl,1);
+        dg_trsmr(L+(size_t)n1*ldl+n1,ldl,n-n1,W+(size_t)n1*ldw,ldw,b);
+        return;
+    }
+    for(int j=1;j<n;j++){
+        double *restrict w=W+(size_t)j*ldw; int k=0;
+        for(;k+4<=j;k+=4){
+            const double *a=W+(size_t)k*ldw, l0=L[(size_t)k*ldl+j], l1=L[(size_t)(k+1)*ldl+j], l2=L[(size_t)(k+2)*ldl+j], l3=L[(size_t)(k+3)*ldl+j];
+            #pragma omp simd
+            for(int i=0;i<b;i++) w[i]-=l0*a[i]+l1*a[ldw+i]+l2*a[2*ldw+i]+l3*a[3*ldw+i];
+        }
+        for(;k<j;k++){ const double *a=W+(size_t)k*ldw, l0=L[(size_t)k*ldl+j];
+            #pragma omp simd
+            for(int i=0;i<b;i++) w[i]-=l0*a[i]; }
     }
 }
-/* LU of the first m columns of the f x f front F with partial pivoting among
-   rows 0..m-1; the trailing (f-m) x (f-m) block becomes the Schur complement */
-static void sp_lu_front(double *F, int f, int m, int *piv, int *ntiny, double tiny){
-    for(int j0=0;j0<m;j0+=SP_NB){
-        int jb=m-j0<SP_NB?m-j0:SP_NB, je=j0+jb;
-        for(int j=j0;j<je;j++){
-            int p=j; double best=fabs(F[(size_t)j*f+j]);
-            for(int r=j+1;r<m;r++){ double v=fabs(F[(size_t)r*f+j]); if(v>best){ best=v; p=r; } }
-            double cm=best; for(int r=m;r<f;r++){ double v=fabs(F[(size_t)r*f+j]); if(v>cm) cm=v; }
-            piv[j]=p;
-            if(p!=j){
-                double *a=F+(size_t)j*f, *b=F+(size_t)p*f;
-                for(int c=0;c<f;c++){ double t=a[c]; a[c]=b[c]; b[c]=t; }
-            }
-            double pv=F[(size_t)j*f+j];
-            if(!(fabs(pv)>tiny*fmax(cm,1.))){           /* near-singular own block: perturb, refine later */
-                pv = pv<0. ? -tiny*fmax(cm,1.) : tiny*fmax(cm,1.);
-                F[(size_t)j*f+j]=pv; (*ntiny)++;
-            }
-            double ip=1./pv;
-            const double *Uj=F+(size_t)j*f;
-            for(int r=j+1;r<f;r++){
-                double *Fr=F+(size_t)r*f;
-                double l=Fr[j]*ip; Fr[j]=l;
-                if(l!=0.) for(int c=j+1;c<je;c++) Fr[c]-=l*Uj[c];
-            }
+/* LU of the panel A (nr rows, n columns) with partial pivoting among its
+   first mp rows; cons: no pivoting, the pivot minus the sum of the column's
+   entries below it (sp_factor_cons).  piv: relative to the panel's top row.
+   Returns the number of perturbed pivots. */
+static int dg_panel(double *A, size_t lda, int nr, int mp, int n, int *piv, double tiny, int cons){
+    if(n>8){
+        const int n1=(n/2+7)/8*8<n ? (n/2+7)/8*8 : n/2, n2=n-n1; double *R=A+(size_t)n1*lda;
+        int nt=dg_panel(A,lda,nr,mp,n1,piv,tiny,cons);
+        if(!cons) for(int j=0;j<n1;j++) if(piv[j]!=j) for(int c=0;c<n2;c++){ double *a=R+(size_t)c*lda, t=a[j]; a[j]=a[piv[j]]; a[piv[j]]=t; }
+        dg_trsml(A,lda,n1,R,lda,n2);
+        dg_sub(R+n1,lda,nr-n1,n2,n1,A+n1,lda,R,lda,0);
+        nt+=dg_panel(R+n1,lda,nr-n1,mp-n1,n2,piv+n1,tiny,cons);
+        for(int j=n1;j<n;j++){
+            piv[j]+=n1;
+            if(piv[j]!=j) for(int c=0;c<n1;c++){ double *a=A+(size_t)c*lda, t=a[j]; a[j]=a[piv[j]]; a[piv[j]]=t; }
         }
-        /* U12 of the panel rows: unit-lower solve */
-        for(int j=j0;j<je;j++){
-            const double *Uj=F+(size_t)j*f;
-            for(int r=j+1;r<je;r++){
-                double *Fr=F+(size_t)r*f; double l=Fr[j]; if(l==0.) continue;
-                #pragma omp simd
-                for(int c=je;c<f;c++) Fr[c]-=l*Uj[c];
-            }
-        }
-        sp_gemm(F,f,f,je,je,j0,jb);
+        return nt;
     }
+    int nt=0;
+    for(int j=0;j<n;j++){
+        double *restrict a=A+(size_t)j*lda;
+        if(j){                                          /* the columns before it */
+            double u[8]; const double *l0=A;
+            for(int k=0;k<j;k++){ double s=a[k]; for(int q=0;q<k;q++) s-=l0[(size_t)q*lda+k]*u[q]; u[k]=s; a[k]=s; }
+            int r=j;
+#ifdef KV_16
+            for(;r+8<=nr;r+=8) for(int k=0;k<j;k++){ const double *l=l0+(size_t)k*lda+r, w=u[k]; for(int q=0;q<8;q++) a[r+q]-=l[q]*w; }
+#else
+            for(;r+8<=nr;r+=8){ kv8 v; memcpy(&v,a+r,64); for(int k=0;k<j;k++){ kv8 l; memcpy(&l,l0+(size_t)k*lda+r,64); v-=l*u[k]; } memcpy(a+r,&v,64); }
+#endif
+            for(;r<nr;r++){ double s=a[r]; for(int k=0;k<j;k++) s-=l0[(size_t)k*lda+r]*u[k]; a[r]=s; }
+        }
+        double pv;
+        if(cons){
+            double s=0.;
+            #pragma omp simd reduction(-:s)
+            for(int r=j+1;r<nr;r++) s-=a[r];
+            if(!(s>1e-290)) s=1e-290;                   /* (no way out at all) */
+            pv=s; piv[j]=j;
+        } else {
+            double best=0., cm=0.; int p=j;
+            #pragma omp simd reduction(max:best)
+            for(int r=j;r<mp;r++){ const double v=fabs(a[r]); best = v>best ? v : best; }
+            for(int r=j;r<mp;r++) if(fabs(a[r])==best){ p=r; break; }
+            #pragma omp simd reduction(max:cm)
+            for(int r=mp;r<nr;r++){ const double v=fabs(a[r]); cm = v>cm ? v : cm; }
+            if(best>cm) cm=best;
+            piv[j]=p;
+            if(p!=j) for(int c=0;c<n;c++){ double *q=A+(size_t)c*lda, t=q[j]; q[j]=q[p]; q[p]=t; }
+            pv=a[j];
+            if(!(fabs(pv)>tiny*fmax(cm,1.))){           /* near-singular own block: perturb, refine later */
+                pv = pv<0. ? -tiny*fmax(cm,1.) : tiny*fmax(cm,1.); nt++;
+            }
+        }
+        a[j]=pv; const double ip=1./pv;
+        #pragma omp simd
+        for(int r=j+1;r<nr;r++) a[r]*=ip;
+    }
+    return nt;
+}
+
+/* the numbers that a factorisation takes: the scaled blocks J (column scales
+   cs, row scales rs), or one conservation law (A, loss) */
+typedef struct { const double *J, *cs, *rs, *loss; int cons, fail; } SpIn;
+/* One front: assembled, factorised, its update matrix left for the parent */
+static void sp_front(Sp *S, int t, SpIn *in){
+    SpF *T=&S->f[t]; const int B=S->bs, ex=in->cons?1:0, no=T->nown, m=B*no, b=B*T->nbnd, f=m+b, ls=b+ex;
+    const size_t fr=(size_t)f+ex; double *L=T->L, *W=T->W;
+    memset(L,0,fr*(size_t)m*sizeof(double)); if(b) memset(W,0,(size_t)b*(size_t)m*sizeof(double));
+    double *Sm=NULL;
+    if(T->parent>=0){ Sm=(double*)calloc((size_t)ls*(size_t)(b?b:1),sizeof(double)); if(!Sm){ in->fail=1; return; } }
+    T->S=Sm;
+    if(in->cons){
+        for(int q=T->as0;q<T->as1;q++){
+            const SpA *e=&S->as[q]; if(!e->st) continue;
+            const double v=in->J[7*(size_t)e->k+e->st];
+            if(e->c<no) L[(size_t)e->c*fr+e->r]+=v; else W[(size_t)e->r*b+(e->c-no)]+=v;
+        }
+        for(int s=0;s<no;s++) L[(size_t)s*fr+f]-=in->loss[T->own[s]];
+    } else {
+        const size_t BB=(size_t)B*B, BW=7*BB;
+        for(int q=T->as0;q<T->as1;q++){
+            const SpA *e=&S->as[q]; const double *v=in->J+BW*e->k+BB*e->st, *cs=in->cs+(size_t)B*e->kb, *rs=in->rs+(size_t)B*e->k;
+            if(e->c<no){
+                double *d=L+(size_t)B*e->c*fr+(size_t)B*e->r;
+                for(int r=0;r<B;r++){ const double ir=1./rs[r]; for(int c=0;c<B;c++) d[(size_t)c*fr+r]+=v[B*r+c]*cs[c]*ir; }
+            } else {
+                double *d=W+(size_t)B*e->r*b+(size_t)B*(e->c-no);
+                for(int r=0;r<B;r++){ const double ir=1./rs[r]; for(int c=0;c<B;c++) d[(size_t)r*b+c]+=v[B*r+c]*cs[c]*ir; }
+            }
+        }
+    }
+    for(int c=0;c<T->nch;c++){                          /* the children's update matrices */
+        SpF *C=&S->f[S->chl[T->ch0+c]]; const int nb=C->nbnd, bc=B*nb; const size_t lc=(size_t)bc+ex; const double *Sc=C->S; if(!Sc) continue;
+        const SpR *R=S->rn+C->rn0; const int nr=C->nrn, nro=C->nro; const int *pm=C->pmap;
+        for(int v=0;v<nb;v++) for(int e=0;e<B;e++){
+            const double *s=Sc+(size_t)(B*v+e)*lc; const int pv=pm[v];
+            if(pv<no){
+                double *d=L+(size_t)(B*pv+e)*fr;
+                for(int q=0;q<nr;q++){ const double *sq=s+B*R[q].s; double *dq=d+B*R[q].d; const int n=B*R[q].n; for(int i=0;i<n;i++) dq[i]+=sq[i]; }
+                if(ex) d[f]+=s[bc];
+            } else {
+                double *d=Sm+(size_t)(B*(pv-no)+e)*ls-m;
+                for(int q=nro;q<nr;q++){ const double *sq=s+B*R[q].s; double *dq=d+B*R[q].d; const int n=B*R[q].n; for(int i=0;i<n;i++) dq[i]+=sq[i]; }
+                if(ex) d[f]+=s[bc];
+            }
+        }
+        for(int u=0;u<nb && pm[u]<no;u++) for(int r=0;r<B;r++){            /* own rows of the parent, its boundary columns */
+            const double *s=Sc+B*u+r; double *d=W+(size_t)(B*pm[u]+r)*b-m;
+            for(int q=nro;q<nr;q++){ const double *sq=s+(size_t)B*R[q].s*lc; double *dq=d+B*R[q].d; const int n=B*R[q].n; for(int i=0;i<n;i++) dq[i]+=sq[(size_t)i*lc]; }
+        }
+        free(C->S); C->S=NULL;
+    }
+    T->nt=dg_panel(L,fr,(int)fr,m,m,T->piv,in->cons?0.:S->tiny>0.?S->tiny:SP_TINY,in->cons);
+    if(!b) return;
+    for(int j=0;j<m;j++) if(T->piv[j]!=j){ double *x=W+(size_t)j*b, *y=W+(size_t)T->piv[j]*b; for(int c=0;c<b;c++){ double q=x[c]; x[c]=y[c]; y[c]=q; } }
+    dg_trsmr(L,fr,m,W,b,b);
+    if(Sm) dg_sub(Sm,ls,ls,b,m,L+m,fr,W,b,1);
+}
+/* a front after its children, large subtrees as tasks */
+static void sp_tree(Sp *S, int t, SpIn *in){
+    const SpF *T=&S->f[t]; int nt=0;
+    for(int c=0;c<T->nch;c++){
+        const int q=S->chl[T->ch0+c];
+        if(S->f[q].sub>SP_TASK && c+1<T->nch && omp_in_parallel()){
+            nt++;
+            #pragma omp task firstprivate(q)
+            sp_tree(S,q,in);
+        } else sp_tree(S,q,in);
+    }
+    if(nt){
+        #pragma omp taskwait
+    }
+    if(!in->fail) sp_front(S,t,in);
+}
+static int sp_run(Sp *S, SpIn *in){
+    if(!S->ok) return 0;
+    S->ntiny=0;
+    const int ex=in->cons?1:0; const size_t B=(size_t)S->bs;
+    if(!S->ar){                                         /* the factors' storage, kept until sp_free_factors */
+        size_t nd=0, ni=0;
+        for(int t=0;t<S->nf;t++){ SpF *T=&S->f[t]; const size_t m=B*T->nown, b=B*T->nbnd; nd+=(((m+b+ex)*m+7)&~(size_t)7)+((b*m+7)&~(size_t)7); ni+=m; }
+        S->ar=(double*)malloc((nd+8)*sizeof(double)); S->ip=(int*)malloc((ni?ni:1)*sizeof(int));
+        if(!S->ar || !S->ip){ sp_free_factors(S); return 0; }
+        double *q=(double*)(((size_t)S->ar+63)&~(size_t)63); int *p=S->ip;
+        for(int o=0;o<S->nf;o++){
+            SpF *T=&S->f[S->post[o]]; const size_t m=B*T->nown, b=B*T->nbnd;
+            T->L=q; q+=((m+b+ex)*m+7)&~(size_t)7; T->W=q; q+=(b*m+7)&~(size_t)7; T->piv=p; p+=m; T->S=NULL;
+        }
+    }
+    const int root=S->post[S->nf-1];
+    #pragma omp parallel if(S->flops>SP_PARF && !omp_in_parallel())
+    #pragma omp single
+    sp_tree(S,root,in);
+    for(int t=0;t<S->nf;t++){ S->ntiny+=S->f[t].nt; if(S->f[t].S){ free(S->f[t].S); S->f[t].S=NULL; } }
+    return !in->fail;
 }
 /* Factorise the scaled matrix (63 block entries per grid node as in
    nw_assemble, column scales cs, row scales rs).  1 = done (S->ntiny pivots
    perturbed). */
 static int sp_factor(Sp *S, const double *J, const double *cs, const double *rs){
-    if(!S->ok) return 0;
-    sp_free_factors(S); S->ntiny=0;
-    int *slot=S->slot; const int B=S->bs; const size_t BB=(size_t)B*B, BW=7*BB;
-    for(int q=0;q<S->nf;q++){
-        int t=S->post[q]; SpF *T=&S->f[t];
-        int no=T->nown, nb=T->nbnd, f=B*(no+nb), m=B*no, b=B*nb;
-        double *F=(double*)calloc((size_t)f*(size_t)f,sizeof(double));
-        T->piv=(int*)malloc((size_t)(m?m:1)*sizeof(int));
-        if(!F || !T->piv){ free(F); return 0; }
-        for(int s=0;s<no;s++) slot[T->own[s]]=s;
-        for(int s=0;s<nb;s++) slot[T->bnd[s]]=no+s;
-        /* rows of the own nodes: every stencil entry whose column is in the front */
-        for(int s=0;s<no;s++){
-            size_t k=T->own[s];
-            for(int st=0;st<7;st++){
-                size_t kb=k;
-                if(st && !sp_nbr(S,k,st-1,&kb)) continue;
-                int sb=slot[kb]; if(sb<0) continue;            /* a node of a child box: assembled there */
-                for(int r=0;r<B;r++){
-                    double *Fr=F+(size_t)(B*s+r)*f+B*sb; double ir=1./rs[B*k+r];
-                    for(int c=0;c<B;c++) Fr[c]+=J[BW*k+BB*st+B*r+c]*cs[B*kb+c]*ir;
-                }
-            }
-        }
-        /* rows of the boundary nodes: their entries in the own columns */
-        for(int s=0;s<nb;s++){
-            size_t k=T->bnd[s];
-            for(int dir=0;dir<6;dir++){
-                size_t kb;
-                if(!sp_nbr(S,k,dir,&kb)) continue;
-                int sb=slot[kb]; if(sb<0 || sb>=no) continue;
-                for(int r=0;r<B;r++){
-                    double *Fr=F+(size_t)(B*(no+s)+r)*f+B*sb; double ir=1./rs[B*k+r];
-                    for(int c=0;c<B;c++) Fr[c]+=J[BW*k+BB*(1+dir)+B*r+c]*cs[B*kb+c]*ir;
-                }
-            }
-        }
-        for(int s=0;s<no;s++) slot[T->own[s]]=-1;
-        for(int s=0;s<nb;s++) slot[T->bnd[s]]=-1;
-        /* the children's update matrices */
-        for(int c=0;c<T->nch;c++){
-            SpF *C=&S->f[S->chl[T->ch0+c]]; int cb=B*C->nbnd;
-            for(int u=0;u<C->nbnd;u++) for(int r=0;r<B;r++){
-                const double *Sr=C->S+(size_t)(B*u+r)*cb;
-                double *Fr=F+(size_t)(B*C->pmap[u]+r)*f;
-                for(int v=0;v<C->nbnd;v++){
-                    double *Fc=Fr+B*C->pmap[v]; const double *Sc=Sr+B*v;
-                    for(int e=0;e<B;e++) Fc[e]+=Sc[e];
-                }
-            }
-            free(C->S); C->S=NULL;
-        }
-        sp_lu_front(F,f,m,T->piv,&S->ntiny,S->tiny>0.?S->tiny:SP_TINY);
-        T->LU=(double*)malloc((size_t)(m?m:1)*(size_t)f*sizeof(double));
-        T->L21=(double*)malloc((size_t)(b?b:1)*(size_t)(m?m:1)*sizeof(double));
-        T->S=(double*)malloc((size_t)(b?b:1)*(size_t)(b?b:1)*sizeof(double));
-        if(!T->LU || !T->L21 || !T->S){ free(F); return 0; }
-        memcpy(T->LU,F,(size_t)m*(size_t)f*sizeof(double));
-        for(int r=0;r<b;r++){
-            memcpy(T->L21+(size_t)r*m,F+(size_t)(m+r)*f,(size_t)m*sizeof(double));
-            memcpy(T->S+(size_t)r*b,F+(size_t)(m+r)*f+m,(size_t)b*sizeof(double));
-        }
-        free(F);
-        if(T->parent<0){ free(T->S); T->S=NULL; }
-    }
-    return 1;
+    SpIn in={J,cs,rs,NULL,0,0}; return sp_run(S,&in);
 }
-/* x <- A^-1 x for the factorised scaled matrix (x: 3 per node, node order) */
+/* y[j..n) -= (columns 0..nc of L) v, y and L contiguous: four columns at a time */
+static inline void sp_axpys(double *restrict y, int n, const double *L, size_t ldl, const double *v, int nc){
+    int k=0;
+    for(;k+4<=nc;k+=4){
+        const double *a=L+(size_t)k*ldl, v0=v[k], v1=v[k+1], v2=v[k+2], v3=v[k+3];
+        #pragma omp simd
+        for(int i=0;i<n;i++) y[i]-=v0*a[i]+v1*a[ldl+i]+v2*a[2*ldl+i]+v3*a[3*ldl+i];
+    }
+    for(;k<nc;k++){ const double *a=L+(size_t)k*ldl, v0=v[k];
+        #pragma omp simd
+        for(int i=0;i<n;i++) y[i]-=v0*a[i]; }
+}
+/* the forward (L) and backward (U) substitution of one front; its vector y:
+   own unknowns, then what it adds to (forward) or takes from (backward) its
+   ancestors' */
+static void sp_fwd(Sp *S, int t, const double *x){
+    SpF *T=&S->f[t]; const int B=S->bs, no=T->nown, m=B*no, b=B*T->nbnd, f=m+b; const size_t fr=(size_t)f+S->ex;
+    double *y=S->wk+T->wk; const double *L=T->L;
+    for(int s=0;s<no;s++) for(int r=0;r<B;r++) y[B*s+r]=x[B*T->own[s]+r];
+    memset(y+m,0,(size_t)b*sizeof(double));
+    for(int c=0;c<T->nch;c++){
+        const SpF *C=&S->f[S->chl[T->ch0+c]]; const double *yc=S->wk+C->wk+B*C->nown; const SpR *R=S->rn+C->rn0;
+        for(int q=0;q<C->nrn;q++){ const double *a=yc+B*R[q].s; double *d=y+B*R[q].d; const int n=B*R[q].n; for(int i=0;i<n;i++) d[i]+=a[i]; }
+    }
+    for(int j=0;j<m;j++){ const int p=T->piv[j]; if(p!=j){ const double q=y[j]; y[j]=y[p]; y[p]=q; } }
+    for(int j=0;j<m;j+=8){
+        const int je=j+8<m?j+8:m;
+        for(int k=j;k<je;k++){ const double v=y[k], *a=L+(size_t)k*fr; for(int r=k+1;r<je;r++) y[r]-=a[r]*v; }
+        sp_axpys(y+je,f-je,L+(size_t)j*fr+je,fr,y+j,je-j);
+    }
+}
+static void sp_bwd(Sp *S, int t, double *x){
+    SpF *T=&S->f[t]; const int B=S->bs, no=T->nown, m=B*no, b=B*T->nbnd; const size_t fr=(size_t)(m+b)+S->ex;
+    double *y=S->wk+T->wk, *yb=y+m; const double *L=T->L, *W=T->W;
+    if(T->parent>=0){
+        const double *yp=S->wk+S->f[T->parent].wk; const SpR *R=S->rn+T->rn0;
+        for(int q=0;q<T->nrn;q++) memcpy(yb+B*R[q].s,yp+B*R[q].d,(size_t)(B*R[q].n)*sizeof(double));
+    }
+    int j=0;
+    for(;j+4<=m;j+=4){
+        const double *w=W+(size_t)j*b; double a0=0.,a1=0.,a2=0.,a3=0.;
+        #pragma omp simd reduction(+:a0,a1,a2,a3)
+        for(int i=0;i<b;i++){ a0+=w[i]*yb[i]; a1+=w[(size_t)b+i]*yb[i]; a2+=w[2*(size_t)b+i]*yb[i]; a3+=w[3*(size_t)b+i]*yb[i]; }
+        y[j]-=a0; y[j+1]-=a1; y[j+2]-=a2; y[j+3]-=a3;
+    }
+    for(;j<m;j++){ const double *w=W+(size_t)j*b; double a0=0.;
+        #pragma omp simd reduction(+:a0)
+        for(int i=0;i<b;i++) a0+=w[i]*yb[i];
+        y[j]-=a0; }
+    for(int je=m;je>0;){
+        const int j0=je>8?je-8:0;
+        for(int k=je-1;k>=j0;k--){ const double *a=L+(size_t)k*fr, v=(y[k]/=a[k]); for(int r=j0;r<k;r++) y[r]-=a[r]*v; }
+        sp_axpys(y,j0,L+(size_t)j0*fr,fr,y+j0,je-j0);
+        je=j0;
+    }
+    for(int s=0;s<no;s++) for(int r=0;r<B;r++) x[B*T->own[s]+r]=y[B*s+r];
+}
+static void sp_solve_tree(Sp *S, int t, double *x, int back){
+    const SpF *T=&S->f[t]; int nt=0;
+    if(back) sp_bwd(S,t,x);
+    for(int c=0;c<T->nch;c++){
+        const int q=S->chl[T->ch0+c];
+        if(S->f[q].wsub>SP_TASKW && c+1<T->nch && omp_in_parallel()){
+            nt++;
+            #pragma omp task firstprivate(q)
+            sp_solve_tree(S,q,x,back);
+        } else sp_solve_tree(S,q,x,back);
+    }
+    if(nt){
+        #pragma omp taskwait
+    }
+    if(!back) sp_fwd(S,t,x);
+}
+/* x <- A^-1 x for the factorised scaled matrix (x: bs per node, node order) */
 static void sp_solve1(Sp *S, double *x){
-    double *y=S->res;                       /* (scratch while solving) */
-    const int B=S->bs;
-    for(int q=0;q<S->nf;q++){               /* forward: L */
-        SpF *T=&S->f[S->post[q]]; int no=T->nown, nb=T->nbnd, m=B*no, f=B*(no+nb);
-        for(int s=0;s<no;s++) for(int r=0;r<B;r++) y[B*s+r]=x[B*T->own[s]+r];
-        for(int j=0;j<m;j++){ int p=T->piv[j]; if(p!=j){ double t=y[j]; y[j]=y[p]; y[p]=t; } }
-        for(int j=0;j<m;j++){
-            double v=y[j]; if(v==0.) continue;
-            for(int r=j+1;r<m;r++) y[r]-=T->LU[(size_t)r*f+j]*v;
-        }
-        for(int s=0;s<no;s++) for(int r=0;r<B;r++) x[B*T->own[s]+r]=y[B*s+r];
-        for(int u=0;u<B*nb;u++){
-            const double *Lr=T->L21+(size_t)u*m; double a=0.;
-            for(int j=0;j<m;j++) a+=Lr[j]*y[j];
-            x[B*T->bnd[u/B]+u%B]-=a;
-        }
-    }
-    for(int q=S->nf-1;q>=0;q--){            /* backward: U */
-        SpF *T=&S->f[S->post[q]]; int no=T->nown, nb=T->nbnd, m=B*no, f=B*(no+nb);
-        for(int s=0;s<no;s++) for(int r=0;r<B;r++) y[B*s+r]=x[B*T->own[s]+r];
-        for(int r=0;r<m;r++){
-            const double *Ur=T->LU+(size_t)r*f+m; double a=0.;
-            for(int u=0;u<B*nb;u++) a+=Ur[u]*x[B*T->bnd[u/B]+u%B];
-            y[r]-=a;
-        }
-        for(int r=m-1;r>=0;r--){
-            const double *Ur=T->LU+(size_t)r*f; double a=y[r];
-            for(int c=r+1;c<m;c++) a-=Ur[c]*y[c];
-            y[r]=a/Ur[r];
-        }
-        for(int s=0;s<no;s++) for(int r=0;r<B;r++) x[B*T->own[s]+r]=y[B*s+r];
-    }
+    const int root=S->post[S->nf-1];
+    #pragma omp parallel if(S->words>SP_PARW && !omp_in_parallel())
+    #pragma omp single
+    { sp_solve_tree(S,root,x,0); sp_solve_tree(S,root,x,1); }
 }
 /* y <- A x of the scaled matrix (blocks J, scales cs, rs) */
 static void sp_matvec(const Sp *S, const double *J, const double *cs, const double *rs, const double *x, double *y){
@@ -7516,76 +7812,9 @@ static double sp_solve(Sp *S, const double *J, const double *cs, const double *r
    A: 7 per node as the stencil (0 not used, 1+dir the inflow from that
    neighbour, <= 0), loss: per node, >= 0.  The block size is 1; the losses
    are carried as one more row of every front (negative, like the inflows). */
-static void sp_lu_cons(double *F, int f, int m){
-    const int R=f+1;
-    for(int j0=0;j0<m;j0+=SP_NB){
-        int jb=m-j0<SP_NB?m-j0:SP_NB, je=j0+jb;
-        for(int j=j0;j<je;j++){
-            double s=0.; for(int r=j+1;r<R;r++) s-=F[(size_t)r*f+j];
-            if(!(s>1e-290)) s=1e-290;                   /* (no way out at all) */
-            double *Uj=F+(size_t)j*f; Uj[j]=s;
-            const double ip=1./s;
-            for(int r=j+1;r<R;r++){
-                double *Fr=F+(size_t)r*f, l=Fr[j]*ip; Fr[j]=l;
-                if(l!=0.) for(int c=j+1;c<je;c++) Fr[c]-=l*Uj[c];
-            }
-        }
-        for(int j=j0;j<je;j++){
-            const double *Uj=F+(size_t)j*f;
-            for(int r=j+1;r<je;r++){
-                double *Fr=F+(size_t)r*f; double l=Fr[j]; if(l==0.) continue;
-                #pragma omp simd
-                for(int c=je;c<f;c++) Fr[c]-=l*Uj[c];
-            }
-        }
-        sp_gemm(F,f,R,je,je,j0,jb);
-    }
-}
 static int sp_factor_cons(Sp *S, const double *A, const double *loss){
-    if(!S->ok || S->bs!=1) return 0;
-    sp_free_factors(S); S->ntiny=0;
-    int *slot=S->slot;
-    for(int q=0;q<S->nf;q++){
-        SpF *T=&S->f[S->post[q]];
-        const int no=T->nown, nb=T->nbnd, f=no+nb;
-        double *F=(double*)calloc((size_t)(f+1)*(size_t)f,sizeof(double)), *L=F+(size_t)f*f;
-        T->piv=(int*)malloc((size_t)(no?no:1)*sizeof(int));
-        if(!F || !T->piv){ free(F); return 0; }
-        for(int s=0;s<no;s++){ slot[T->own[s]]=s; T->piv[s]=s; }
-        for(int s=0;s<nb;s++) slot[T->bnd[s]]=no+s;
-        for(int s=0;s<f;s++){                          /* own rows: every column of the front; the others: the own columns */
-            const size_t k = s<no ? T->own[s] : T->bnd[s-no]; double *Fr=F+(size_t)s*f;
-            for(int dir=0;dir<6;dir++){
-                size_t kb; if(!sp_nbr(S,k,dir,&kb)) continue;
-                const int sb=slot[kb]; if(sb<0 || (s>=no && sb>=no)) continue;
-                Fr[sb]+=A[7*k+1+dir];
-            }
-            if(s<no) L[s]-=loss[k];
-        }
-        for(int s=0;s<no;s++) slot[T->own[s]]=-1;
-        for(int s=0;s<nb;s++) slot[T->bnd[s]]=-1;
-        for(int c=0;c<T->nch;c++){                     /* the children's update matrices, each with its row of losses */
-            SpF *C=&S->f[S->chl[T->ch0+c]]; const int cb=C->nbnd;
-            for(int u=0;u<=cb;u++){
-                const double *Sr=C->S+(size_t)u*cb; double *Fr = u<cb ? F+(size_t)C->pmap[u]*f : L;
-                for(int v=0;v<cb;v++) Fr[C->pmap[v]]+=Sr[v];
-            }
-            free(C->S); C->S=NULL;
-        }
-        sp_lu_cons(F,f,no);
-        T->LU=(double*)malloc((size_t)(no?no:1)*(size_t)f*sizeof(double));
-        T->L21=(double*)malloc((size_t)(nb?nb:1)*(size_t)(no?no:1)*sizeof(double));
-        T->S=(double*)malloc((size_t)(nb+1)*(size_t)(nb?nb:1)*sizeof(double));
-        if(!T->LU || !T->L21 || !T->S){ free(F); return 0; }
-        memcpy(T->LU,F,(size_t)no*(size_t)f*sizeof(double));
-        for(int r=0;r<=nb;r++){
-            if(r<nb) memcpy(T->L21+(size_t)r*no,F+(size_t)(no+r)*f,(size_t)no*sizeof(double));
-            memcpy(T->S+(size_t)r*nb,F+(size_t)(no+r)*f+no,(size_t)nb*sizeof(double));
-        }
-        free(F);
-        if(T->parent<0){ free(T->S); T->S=NULL; }
-    }
-    return 1;
+    if(S->bs!=1) return 0;
+    SpIn in={A,NULL,NULL,loss,1,0}; return sp_run(S,&in);
 }
 
 typedef struct {

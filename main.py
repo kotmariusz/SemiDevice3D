@@ -1406,31 +1406,33 @@ def implant_lines(t):
         n0,semi=_region_net(regs,P); nd,na=implant_conc(ims,P,L3)
         v=n0+nd-na; v[~semi]=np.nan
         return v
-    def roots(axis, P0, n=1601):
-        """Sign changes of the net doping along the line through P0 parallel to axis."""
-        s_=np.linspace(0.,L3[axis],n); P=np.repeat(np.asarray(P0,float)[None,:],n,0); P[:,axis]=s_
-        v=net(P); found=[]
-        for k in range(n-1):
-            a,b=v[k],v[k+1]
-            if not (np.isfinite(a) and np.isfinite(b)) or a==0. or b==0. or (a>0.)==(b>0.): continue
-            lo,hi,fa=s_[k],s_[k+1],a
-            for _ in range(48):
-                mid=0.5*(lo+hi); Q=np.asarray(P0,float).copy(); Q[axis]=mid; fm=net(Q)[0]
-                if not np.isfinite(fm): break
-                if (fm>0.)==(fa>0.): lo,fa=mid,fm
-                else: hi=mid
-            found.append(0.5*(lo+hi))
-        return found
+    lines=[]                                             # (axis, a point): the lines searched, all at once below
     for im in ims:
         q,ia,ib=im.axes(); (a0,a1),(b0,b1)=im.window(L3)
         c=[0.,0.,0.]; c[ia]=0.5*(a0+a1); c[ib]=0.5*(b0+b1)
-        out[q].extend(roots(q,c))
+        lines.append((q,c))
         for depth in {0.5,im.Rp} if im.kind!="erfc" and im.Rp>1. else {0.5}:
             dpos=depth if im.face[1]=="0" else L3[q]-depth
             for ax,(lo,hi) in ((ia,(im.a0,im.a1)),(ib,(im.b0,im.b1))):
                 if lo<=0. and hi>=L3[ax]: continue
                 P0=list(c); P0[q]=dpos
-                out[ax].extend(roots(ax,P0))
+                lines.append((ax,P0))
+    # Sign changes of the net doping along each line: a scan of n points, then bisection.  Every bracket of every
+    # line in one call per step (one point at a time took 5-20 s for a CMOS cell's halo and LDD implants).
+    n=1601; P=np.concatenate([np.repeat(np.asarray(P0,float)[None,:],n,0) for _,P0 in lines])
+    for q,(ax,_) in enumerate(lines): P[q*n:(q+1)*n,ax]=np.linspace(0.,L3[ax],n)
+    v=net(P).reshape(-1,n); a,b=v[:,:-1],v[:,1:]
+    li,k=np.nonzero(np.isfinite(a)&np.isfinite(b)&(a!=0.)&(b!=0.)&((a>0.)!=(b>0.)))
+    if not len(li): return out
+    ax=np.array([l[0] for l in lines])[li]; Q=P[li*n+k].copy(); r=np.arange(len(li))
+    lo=Q[r,ax].copy(); hi=P[li*n+k+1][r,ax].copy(); pos=a[li,k]>0.; on=np.ones(len(li),bool)
+    for _ in range(48):
+        w=np.nonzero(on)[0]
+        if not len(w): break
+        mid=0.5*(lo[w]+hi[w]); Q[w,ax[w]]=mid; fm=net(Q[w]); fin=np.isfinite(fm); on[w[~fin]]=False
+        same=fin&((fm>0.)==pos[w]); lo[w[same]]=mid[same]
+        flip=fin&~same; hi[w[flip]]=mid[flip]
+    for q in r: out[ax[q]].append(0.5*(lo[q]+hi[q]))
     return tuple(sorted(set(round(v,6) for v in o)) for o in out)
 
 # Each template returns a dict with:
