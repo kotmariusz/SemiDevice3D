@@ -1072,26 +1072,39 @@ try:
 
     def layout040():                     # 0.4: the editor's pages fit their drawer, the red strip shows all its lines
         app._load("Defects: leaky p-n junction (particle, void, dislocation)"); pump(0.5)
-        sel = app.dnb.index("current"); wide = []; short = []
+        sel = app.dnb.index("current"); wide = []; short = []; restless = []
+        def settles(limit=8.):                   # the page stops arranging itself: 0.6 s without another run
+            t0 = time.time(); last = [t0]; f = app._fit_page
+            def g(*a): f(*a); last[0] = time.time()
+            app._fit_page = g
+            try:
+                while time.time() - t0 < limit:
+                    if not app.tk.dooneevent(2): time.sleep(0.005)
+                    if time.time() - last[0] > 0.6: return True
+                return False
+            finally: del app._fit_page
         def fields(w):
             for c in w.winfo_children():
                 if isinstance(c, M.tk.Entry) and c.winfo_ismapped() and getattr(c, "_w0", 0) >= 14 and int(c.cget("width")) < 9:
                     short.append((app.txt_scale.get(), app.dnb.tab(i, "text").strip(), c._w0, int(c.cget("width"))))
                 fields(c)
         for big in (0, 2):                       # ... at the normal text size and two steps larger
-            for _ in range(big): app._text_step(1); pump(0.4)
+            for _ in range(big): app._text_step(1); settles()
             for i in range(app.dnb.index("end")):
-                app.dnb.select(i); pump(0.4); pg = app.nametowidget(app.dnb.tabs()[i]); fields(pg.inner)
+                app.dnb.select(i); pg = app.nametowidget(app.dnb.tabs()[i])
+                if not settles(): restless.append((app.txt_scale.get(), app.dnb.tab(i, "text").strip()))
+                fields(pg.inner)
                 if pg.inner.winfo_reqwidth() > pg.canvas.winfo_width() + 6:
                     wide.append((app.txt_scale.get(), app.dnb.tab(i, "text").strip(), pg.inner.winfo_reqwidth(), pg.canvas.winfo_width()))
-        app._text_step(None); app.dnb.select(sel); pump(0.4)
+        app._text_step(None); app.dnb.select(sel); settles()
+        assert not restless, restless
         if app.winfo_width() >= 1500 and app.tk.call("tk", "windowingsystem") == "x11": assert not wide and not short, (wide, short)
         elif wide or short: print("  (other fonts or a small screen: pages too wide, fields too short)", wide, short, flush=True)
         app._banner_show("A long line about what failed and what to try next. " * 12); pump(0.5)
         assert app.ban_lbl.winfo_height() >= app.ban_lbl.winfo_reqheight() - 2 and app.ban_lbl.winfo_reqwidth() <= app.ban_lbl.winfo_width() + 2, \
             (app.ban_lbl.winfo_height(), app.ban_lbl.winfo_reqheight(), app.ban_lbl.winfo_reqwidth(), app.ban_lbl.winfo_width())
         app._banner_hide(); pump(0.2)
-    step("0.4 the editor's pages fit the drawer, also with larger text; the red strip shows all of its lines", layout040)
+    step("0.4 the editor's pages fit the drawer and come to rest, also with larger text; the red strip shows all of its lines", layout040)
 
     def lit040():                        # 0.4: the ideality of a lit cell; a field that is the same everywhere
         app._load("Si Solar"); pump(0.3); app._sweep(); wait(300)

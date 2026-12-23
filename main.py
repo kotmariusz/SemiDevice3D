@@ -18125,6 +18125,25 @@ class App(tk.Tk):
             if cv.winfo_width()<=50: return
             right=cv.winfo_rootx()+cv.winfo_width()-12            # the sections' right margin
         except Exception: return
+        def walk(w):
+            for c in w.winfo_children():
+                yield c; yield from walk(c)
+        # The sizes tried below make Tk report changes of the page, and each report asks for one more run.
+        # A page that the last run left as it was needs none, and one that never settles gets 6 in a row.
+        def state():
+            x0=cv.winfo_rootx(); out=[str(sf),cv.winfo_width(),sf.inner.winfo_width()]
+            for w in walk(sf.inner):
+                if not w.winfo_ismapped(): continue
+                out.append((str(w),w.winfo_rootx()-x0,w.winfo_width(),w.winfo_reqwidth(),w.winfo_reqheight(),
+                            str(w.cget("wraplength")) if type(w) is tk.Label else ""))
+            return out
+        try:
+            self.update_idletasks(); was=state(); key=(str(sf),cv.winfo_width(),self.txt_scale.get()); now=time.monotonic()
+            k0,n,t,still=getattr(self,"_fit_last",(None,0,0.,None))
+            if was==still: return
+            n=n+1 if k0==key and now-t<1. else 1
+            if n>6: self._fit_last=(k0,n,now,still); return
+        except Exception: was=None; n=1; key=None
         try:
             cw=max(160,cv.winfo_width()-62)                        # the text of a check box (its indicator,
             if getattr(self,"_cbwrap",None)!=cw:                   # the section's margins)
@@ -18133,9 +18152,6 @@ class App(tk.Tk):
                 st.configure("Sub.TCheckbutton",wraplength=cw-20)      # (an option of the one above it: set in)
         except Exception: pass
         for fl in getattr(self,"_flows",[]): fl()
-        def walk(w):
-            for c in w.winfo_children():
-                yield c; yield from walk(c)
         def notes():                                               # labels beside entries (grid column 2 on)
             for w in walk(sf.inner):
                 try:
@@ -18166,31 +18182,36 @@ class App(tk.Tk):
                         lo=20 if isinstance(w,tk.Text) else 4
                         nw=max(min(lo,w._w0),w._w0-r)
                         if int(w.cget("width"))!=nw: w.configure(width=nw)
-                r=getattr(fm,"_cut",0); top=max(w._w0 for w in ents)-4
-                if fits():
-                    while r>0:                                     # room again: give characters back
-                        cut(r-1)
-                        if not fits(): cut(r); break
-                        r-=1
-                else:
-                    while r<top:
-                        r+=1; cut(r)
-                        if fits(): break
-                fm._cut=r
-                if r:                                              # a long field in a row of its own (Heat sinks) need not
+                top=max(w._w0 for w in ents)-4; r=min(top,getattr(fm,"_cut",0))
+                def ok(k): cut(k); return fits()
+                # the least cut that fits, between lo (does not fit) and hi (fits, or there is no more to take)
+                lo,hi=(-1,r) if ok(r) else (r,top); k=hi-1 if lo<0 else lo+1
+                while hi-lo>1:
+                    if ok(k): hi=k
+                    else: lo=k
+                    k=(lo+hi)//2
+                cut(hi); fm._cut=hi; self.update_idletasks()       # (else the form's width is still the one tried last: a long
+                                                                   # field grew past the edge, was cut, grew again, without end)
+                if hi:                                             # a long field in a row of its own (Heat sinks) need not
                     most=max(fm.winfo_reqwidth(),right-fm.winfo_rootx())       # lose as much as those that share one
                     for w in ents:
-                        n=int(w.cget("width"))
-                        if n>=w._w0 or w._w0<12: continue
-                        for k in range(w._w0,n-1,-2):
-                            w.configure(width=max(k,n)); self.update_idletasks()
-                            if fm.winfo_reqwidth()<=most: break
-                        else: w.configure(width=n)
+                        n0=int(w.cget("width"))
+                        if n0>=w._w0 or w._w0<12: continue
+                        a,b=n0,w._w0+1; k=w._w0                    # a is not too wide, b is
+                        while b-a>1:
+                            w.configure(width=k); self.update_idletasks()
+                            if fm.winfo_reqwidth()<=most: a=k
+                            else: b=k
+                            k=(a+b)//2
+                        w.configure(width=a)
+                    self.update_idletasks()
             notes()
         except Exception: pass
         try:                                                       # (0.3.2) the page's width follows what
             self.update_idletasks(); sf._sync()                    # it now needs: a page left as wide as an
-        except Exception: pass                                     # earlier, wider layout pushed rows past the edge
+            self.update_idletasks()                                # earlier, wider layout pushed rows past the edge
+            end=state(); self._fit_last=(key,n,time.monotonic(),end if end==was else None)
+        except Exception: pass
 
     @staticmethod
     def _avail(fr):

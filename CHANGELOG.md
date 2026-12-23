@@ -39,6 +39,11 @@ names of their time.
   installers open the window once at the end of their self-test (`main.py
   --check-start`), so a program that cannot start shows up there and not at
   the first double click.
+- **The editor's pages come to rest**: at some drawer widths and text sizes a
+  page (Defects, Solver, Sweep, Contacts) made one of its fields wider, then
+  narrower, then wider again without end, which kept a processor core busy
+  and could hold up the window. A width is also found in fewer tries now, so
+  a page opens faster in a narrow drawer.
 - **Analysis → Breakdown and ruggedness** (agent `bv` and `rugged`): how much
   voltage a device blocks, and what it takes. Settings are kept with the
   device (`transient.test`), each run can go to the Sweep page, results show
