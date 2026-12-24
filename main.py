@@ -15793,7 +15793,7 @@ Typical workflow for a new design: load the closest template, change regions and
 ("Status and terms", f"""
 # Status and terms
 SemiDevice3D {VERSION} is an early public version - a test version: it is still being tested, so read its results with care.
-- The physics is checked against textbook theory (`validate.py`, 587 checks), not yet against measurements of real devices. How the simulator works - the equations, the numerics, the checks - is explained with animations in `docs/PHYSICS.md`.
+- The physics is checked against textbook theory (`validate.py`, 584 checks), not yet against measurements of real devices. How the simulator works - the equations, the numerics, the checks - is explained with animations in `docs/PHYSICS.md`.
 - Results can be wrong, and some effects are not modelled at all (see Limitations). Check anything important against measurements, the literature or an established simulator.
 - The `RW:` templates are modelled on the device class and ratings of real parts, not on their real dies; currents are per simulated cell.
 - Whole releases (0.4, 0.5, ...) are checked on Windows, macOS and Linux; the patches between them (0.3.4, ...) on Linux and WSL2 only. Native Windows and macOS have been used on few computers so far: please report what looks or behaves wrong there.

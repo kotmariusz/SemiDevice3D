@@ -2020,7 +2020,7 @@ sets the defaults and your choices override them.
 
 ## Validation
 
-`python3 validate.py` runs 587 checks against closed-form theory (about 25
+`python3 validate.py` runs 584 checks against closed-form theory (about 25
 min); `--templates` adds section 9: all 719 checks in about 30 min.
 `python tests/check_release.py` runs the release checks on your computer
 (sections 27 and 40-53, every section's first checks, the agent and platform

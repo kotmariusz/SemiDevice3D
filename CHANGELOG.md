@@ -53,6 +53,14 @@ names of their time.
   installers open the window once at the end of their self-test (`main.py
   --check-start`), so a program that cannot start shows up there and not at
   the first double click.
+- **`install.sh` on a fresh Ubuntu or WSL** stopped at building the solver when
+  gcc was there without the C library's headers. It tries the compiler now and
+  installs `libc6-dev` with it; the message of a failed build names both.
+- `validate.py` failed one check on some processors (section 38, the
+  conductance peak of a deep level): at 1 kHz the round-off of the driven
+  terminal's current can be as high as the peak. The check reads the terminal
+  at rest now, where that round-off is about 1000 times smaller. The solver
+  is unchanged.
 - **The editor's pages come to rest**: at some drawer widths and text sizes a
   page (Defects, Solver, Sweep, Contacts) made one of its fields wider, then
   narrower, then wider again without end, which kept a processor core busy

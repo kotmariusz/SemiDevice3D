@@ -3035,7 +3035,10 @@ def _s38_traps():
     en = sig * math.sqrt(3 * KB * 300. / (0.26 * 9.1093837015e-31)) * 100. * 2.86e19 * math.exp(-E * Q / (KB * 300.))
     f = np.logspace(1, 7, 61); w = 2 * np.pi * f
     r = M.ac_matrix(M.con_groups(cons), f); Y = r["Y"][:, 0, 0]
-    C = Y.imag / w; Gp = np.where(f >= 1e3, Y.real / w, -np.inf)   # (below 1 kHz Re Y is at the solver's noise, ~1e-3 w C)
+    # G_p from the current of the cathode, the terminal at rest.  At the driven one, Y[0, 0], a flux near the contact is a
+    # difference of terms 1e6 times larger: its round-off, 1e-15 to 1e-14 S, can exceed the peak at 1 kHz and depends on the
+    # compiler and the processor (it did on one PC with gcc 15).  At the cathode it is ~1000 times smaller
+    C = Y.imag / w; Gp = np.where(f >= 1e3, -r["Y"][:, 1, 0].real / w, -np.inf)
     K = M.cap_matrix(cons, M.con_groups(cons), vapp=[-2., 0.], dV=5e-3)["K"][0, 0]
     check(38, "deep level in a p+/n diode at -2 V (trap dynamics): C(10 Hz) = the quasi-static C (traps follow)",
           float(C[0]), float(K), 2e-3)

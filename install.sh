@@ -33,6 +33,16 @@ assert tkinter.TkVersion >= 8.6
 EOF
 }
 has_mods() { "$1" -c "import numpy, matplotlib" >/dev/null 2>&1; }
+# a C compiler that also finds the C library's headers: a fresh Ubuntu can have gcc without them (libc6-dev)
+cc_ok() {
+    local t c r=1
+    t="$(mktemp -d)" || return 0
+    printf '#include <math.h>\n#include <stdio.h>\nint main(void) { return printf("%%g", cos(0.)) < 0; }\n' > "$t/t.c"
+    for c in ${CC:-} gcc cc clang; do
+        if command -v "$c" >/dev/null 2>&1 && "$c" -o "$t/t" "$t/t.c" -lm >/dev/null 2>&1; then r=0; break; fi
+    done
+    rm -rf "$t"; return $r
+}
 
 make_venv() {   # make_venv BASE_PYTHON -> sets PYRUN
     say "creating the virtual environment .venv (NumPy, Matplotlib from pip)"
@@ -104,14 +114,14 @@ linux_setup() {
             "$PY" -c "import matplotlib" >/dev/null 2>&1 || need="$need matplotlib"
         fi
     fi
-    command -v gcc >/dev/null 2>&1 || command -v cc >/dev/null 2>&1 || need="$need gcc"
+    cc_ok || need="$need gcc"
     if [ -n "$need" ]; then
         say "installing:$need (sudo asks for your password)"
         if command -v apt-get >/dev/null 2>&1; then
             pk="python3"
             for n in $need; do case $n in
                 tk) pk="$pk python3-tk";; numpy) pk="$pk python3-numpy";; matplotlib) pk="$pk python3-matplotlib";;
-                gcc) pk="$pk gcc";; esac; done
+                gcc) pk="$pk gcc libc6-dev";; esac; done
             [ -n "${SEMIDEVICE3D_VENV:-}" ] && pk="$pk python3-venv"
             sudo apt-get update || note "(apt-get update reported errors - continuing)"
             sudo apt-get install -y $pk
@@ -119,7 +129,7 @@ linux_setup() {
             pk="python3"
             for n in $need; do case $n in
                 tk) pk="$pk python3-tkinter";; numpy) pk="$pk python3-numpy";; matplotlib) pk="$pk python3-matplotlib";;
-                gcc) pk="$pk gcc";; esac; done
+                gcc) pk="$pk gcc glibc-devel";; esac; done
             sudo dnf install -y $pk
         elif command -v pacman >/dev/null 2>&1; then
             pk="python"
@@ -131,7 +141,7 @@ linux_setup() {
             pk="python3"
             for n in $need; do case $n in
                 tk) pk="$pk python3-tk";; numpy) pk="$pk python3-numpy";; matplotlib) pk="$pk python3-matplotlib";;
-                gcc) pk="$pk gcc";; esac; done
+                gcc) pk="$pk gcc glibc-devel";; esac; done
             sudo zypper install -y $pk
         else
             die "install these with your package manager, then run install.sh again:$need"

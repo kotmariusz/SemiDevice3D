@@ -14,7 +14,7 @@ main.py calls load_core(), which builds the core by itself when it is
 missing, was built from another version of semiconductor_3d.c, or cannot be
 loaded on this computer (a Linux build copied to a Mac, for example).
 
-Needs a C compiler: gcc or clang on Linux (Ubuntu: sudo apt install gcc),
+Needs a C compiler: gcc or clang on Linux (Ubuntu: sudo apt install gcc libc6-dev),
 the Xcode command line tools on macOS (xcode-select --install), MinGW-w64
 gcc on Windows (winget install BrechtSanders.WinLibs.POSIX.UCRT, or MSYS2's
 mingw-w64-ucrt-x86_64-gcc) - or, on Windows, the ready-made core of a
@@ -500,9 +500,9 @@ def cross_build(cc, out, verbose=True):
 
 
 # ───────────────────────────────────────────────────────── load
-_HINT_LINUX = ("Install a C compiler and try again:\n"
-               "    sudo apt install gcc        (Ubuntu / Debian / WSL)\n"
-               "    sudo dnf install gcc        (Fedora)\n"
+_HINT_LINUX = ("Install a C compiler and the C library's headers and try again:\n"
+               "    sudo apt install gcc libc6-dev      (Ubuntu / Debian / WSL)\n"
+               "    sudo dnf install gcc glibc-devel    (Fedora)\n"
                "then run:  python3 semibuild.py")
 _HINT_MAC = ("Install Apple's command line tools (C compiler) and try again:\n"
              "    xcode-select --install\n"

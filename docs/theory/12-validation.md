@@ -3,7 +3,7 @@
 [Theory guide](README.md) · previous: [11. Extracting numbers](11-extracting-numbers.md)
 
 A simulator is only as good as the evidence that it solves the equations
-it claims to solve. SemiDevice3D's evidence is `validate.py`: 587 checks in 52
+it claims to solve. SemiDevice3D's evidence is `validate.py`: 584 checks in 52
 sections that build a device on the core, solve it and compare the result
 with a closed-form solution of the same physics. This chapter explains
 the method, derives the main closed forms, and lists every section with
@@ -45,7 +45,7 @@ The tolerance is set by the reference, not by the solver:
 | `python3 validate.py` | sections 1-8 and 10-53 | about 60 min |
 | `python3 validate.py --quick` | the first two checks of every section (what GitHub's CI runs on every push) | a few min |
 | `python3 validate.py --only 3,33` | chosen sections | |
-| `python3 validate.py --templates` | + section 9: every template solves at its default bias (715 checks, 132 templates) | about 65 min |
+| `python3 validate.py --templates` | + section 9: every template solves at its default bias (716 checks, 132 templates) | about 65 min |
 | `python3 tests/check_release.py` | the release checks: sections 27, 40-53, the quick battery, agent and GUI tests, every template in one session | about 80 min |
 
 **What it does not do.** The checks compare the program with theory, not

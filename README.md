@@ -242,7 +242,7 @@ maximise button). On a Mac, ⌘R runs and ⌘. stops.
 
 ## Status
 
-- The physics is checked against textbook theory (`validate.py`, 587
+- The physics is checked against textbook theory (`validate.py`, 584
   checks), not yet against measurements of real devices.
 - 0.4's ruggedness tests let every cell of the die carry the same current:
   no filaments, no weak cell, no hot spot under a bond wire. Real parts fail
