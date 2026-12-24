@@ -8938,6 +8938,30 @@ class Job:
     def request_stop(self):
         self.stop=True; api_stop()
 
+# Every solve beside the window (or beside semiagent's clock) runs in this one thread, which stays until the program
+# ends.  A new thread for each run crashes with LLVM's OpenMP library (libomp, the one on macOS; versions 18 to 23
+# tried): when a thread that has used explicit tasks - the sparse LU does - ends, libomp's own threads keep pointers to
+# its freed task memory, and a later run writes there (a segmentation fault, "Assertion failure at kmp_alloc.cpp", or
+# a run that never ends).
+WORKER=None                                    # the thread; its queue is WORKER.jobs
+_worker_lock=threading.Lock()
+def _worker_loop(jobs):
+    while True:
+        fn,done=jobs.get()
+        try: fn()
+        except BaseException: traceback.print_exc()
+        done.set(); fn=done=None               # (keep nothing of a finished run)
+def in_worker(fn):
+    """Run fn() in the solver's thread, after what is already waiting there; returns an Event that is set at its end.
+    fn deals with its own exceptions.  Not to be waited for inside another fn."""
+    global WORKER
+    with _worker_lock:
+        if WORKER is None or not WORKER.is_alive():
+            jobs=queue.Queue(); th=threading.Thread(target=_worker_loop,args=(jobs,),name="solver",daemon=True)
+            th.jobs=jobs; th.start(); WORKER=th
+        done=threading.Event(); WORKER.jobs.put((fn,done))
+    return done
+
 def _fl_eval(fidx,V,rel=1e-3):
     """Put the floating node at V and solve: returns (I_net, tol, ok, V_reached).
     I_net = total current INTO the device through the node's contacts; tol: what
@@ -22695,8 +22719,8 @@ class App(tk.Tk):
         if not busy: self.pg["value"]=0.
 
     def _start(self,job,work,on_done):
-        """Run work(job) in a thread; progress and results come back through
-        a queue polled from the Tk main loop."""
+        """Run work(job) in the solver's thread; progress and results come back
+        through a queue polled from the Tk main loop."""
         self.job=job; api_unstop(); self._q=queue.Queue(); self._set_busy(True)
         self._banner_hide(); self._status_state(None)
         def W():
@@ -22706,7 +22730,7 @@ class App(tk.Tk):
                 own=type(e) is ValueError and os.path.dirname(os.path.abspath(traceback.extract_tb(e.__traceback__)[-1].filename)) \
                     ==os.path.dirname(os.path.abspath(__file__))
                 self._q.put(("error",str(e) if own and str(e) else traceback.format_exc()))
-        threading.Thread(target=W,daemon=True).start()
+        in_worker(W)
         self._poll_id=self.after(120,lambda:self._poll(on_done))
 
     def _poll(self,on_done):

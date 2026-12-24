@@ -9,7 +9,9 @@ and Windows, without a display and in seconds.
     core is built and needs nothing but Windows' own DLLs;
   - the core loads, and an environment knob set from Python reaches it
     (on Windows that needs the core's own env_get, not getenv);
-  - on Windows itself: `semibuild.py --check` names the C runtime.
+  - on Windows itself: `semibuild.py --check` names the C runtime;
+  - one run after another with three OpenMP threads, as the window does it
+    (in a process of its own: a crash there is reported with the place).
 
     python3 tests/test_platform.py
 """
@@ -141,6 +143,34 @@ if B.IS_WIN:
                        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
     check("semibuild --check names the C runtime", "C runtime" in r.stdout, r.stdout.strip().splitlines()[-1] if r.stdout else "")
     check("... and the core needs no extra DLL", "!! the core needs" not in r.stdout)
+
+print("5. one run after another, three OpenMP threads")
+# libomp crashes when each run has a thread of its own (main.in_worker): the first run is fine, one of the next is not
+RUNS = """
+import faulthandler, sys, threading
+faulthandler.enable()
+sys.path.insert(0, sys.argv[1])
+import main as M
+seen = set()
+def job():
+    seen.add(threading.get_ident()); M.api_threads(3)
+    t = M.TEMPLATES["PN Diode"](); M.setup_device(t, models=t.get("models", M.M_DEFAULT))
+    print("run", "ok" if M.api_solve() else "failed", flush=True)
+for k in range(16):
+    if not M.in_worker(job).wait(120):
+        print("a run did not end", flush=True); faulthandler.dump_traceback(); sys.stdout.flush(); import os; os._exit(3)
+print("threads", len(seen), flush=True)
+"""
+try:
+    r = subprocess.run([sys.executable, "-c", RUNS, HERE], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       timeout=600, env=dict(os.environ, MPLBACKEND="Agg", OMP_NUM_THREADS="3"))
+    n = r.stdout.count("run ok"); end = f"{n} of 16 runs, exit code {r.returncode}"
+    check("16 runs of the PN diode, no crash", r.returncode == 0 and n == 16, end)
+    check("... all in the same thread", "threads 1" in r.stdout)
+    if r.returncode or n < 16:
+        print("".join("      | " + ln + "\n" for ln in (r.stdout + r.stderr).splitlines()[-120:]), end="", flush=True)
+except subprocess.TimeoutExpired:
+    check("16 runs of the PN diode, no crash", False, "not finished after 10 minutes")
 
 shutil.rmtree(tmp, ignore_errors=True)
 print(f"\n{'all passed' if not FAILS else str(len(FAILS)) + ' FAILED: ' + '; '.join(FAILS)}")

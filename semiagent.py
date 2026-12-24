@@ -4058,9 +4058,8 @@ def run_mc(spec, seeds=16, start=0, out=None, threads=None, log=None, plot=True)
 #  DIAGNOSE: why a device does not converge, and what fixes it
 # ══════════════════════════════════════════════════════════════════════
 def _timed(fn, seconds, threads=None):
-    """Run fn() in a worker thread (the solver's OpenMP threads are set there);
+    """Run fn() in the solver's thread (its OpenMP threads are set there);
     ask the core to stop after `seconds`.  Returns (result, timed_out, wall s)."""
-    import threading
     box = {}
 
     def W():
@@ -4071,11 +4070,10 @@ def _timed(fn, seconds, threads=None):
         except Exception as e:
             box["e"] = e
     M.api_unstop()
-    th = threading.Thread(target=W, daemon=True); t0 = time.time(); th.start()
-    th.join(seconds)
-    late = th.is_alive()
+    t0 = time.time(); done = M.in_worker(W)
+    late = not done.wait(seconds)
     if late:
-        M.api_stop(); th.join()
+        M.api_stop(); done.wait()
     M.api_unstop()
     if "e" in box:
         raise box["e"]

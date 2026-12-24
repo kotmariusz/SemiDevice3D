@@ -53,6 +53,12 @@ names of their time.
   installers open the window once at the end of their self-test (`main.py
   --check-start`), so a program that cannot start shows up there and not at
   the first double click.
+- **macOS: a crash at the second or third run** (GitHub's first run on a Mac
+  found it, before the release). LLVM's OpenMP library, which the solver uses
+  there, goes wrong when a thread that has used it for the new matrix solver
+  ends; the window started a new thread for every run. All runs share one
+  thread now that stays until the program ends, also in `semiagent.py`. Linux
+  and Windows use gcc's library, which does not have the fault.
 - **`install.sh` on a fresh Ubuntu or WSL** stopped at building the solver when
   gcc was there without the C library's headers. It tries the compiler now and
   installs `libc6-dev` with it; the message of a failed build names both.

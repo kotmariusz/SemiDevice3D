@@ -517,6 +517,10 @@ results files, grids, the waveform, the transient (reverse recovery, the circuit
 rectification against frequency) and the command line. Change `MATERIALS` in
 semiagent.py together with `mat_init()`.
 
+A program of your own that calls the solver outside its main thread uses `main.in_worker(fn)`: one lasting
+thread for all runs. A new thread for each run crashes on macOS (LLVM's OpenMP library keeps memory of a
+thread that has ended).
+
 ## Tune and calibrate
 
 `tune` runs the device (`run`: bias point and sweep) once per evaluation, each derived with the

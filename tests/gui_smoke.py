@@ -12,13 +12,14 @@ exception or error dialog.  Needs a display (Linux CI: xvfb-run).
     python3 tests/gui_smoke.py            # as the platform draws it
     python3 tests/gui_smoke.py --flat     # with the macOS-style label buttons
 """
-import os, sys, time, tempfile, traceback
+import faulthandler, os, sys, time, tempfile, traceback
 
 for _s in (sys.stdout, sys.stderr):        # a Windows console may not be UTF-8
     try:
         _s.reconfigure(encoding="utf-8", errors="replace")
     except Exception:
         pass
+faulthandler.enable()                      # a crash in C code (Tk, the solver, OpenMP): where every thread was
 if "--flat" in sys.argv:
     os.environ["SEMIDEVICE3D_FLAT_BUTTONS"] = "1"
 TMP = tempfile.mkdtemp(prefix="semidevice3d_smoke_")                  # every file the test writes
@@ -57,6 +58,7 @@ def wait(tmax=300):
     t0 = time.time(); tmax *= SLOW
     while app.busy and time.time() - t0 < tmax:
         pump(0.3)
+    if app.busy: faulthandler.dump_traceback()                   # where it hangs, in every thread
     assert not app.busy, "solver did not finish"
     pump(0.8)
 
@@ -82,6 +84,8 @@ try:
     def diode():
         app._load("PN Diode"); pump(0.5); app._run(); wait()
         assert "CONVERGED" in app.sv.get() and "NOT" not in app.sv.get(), app.sv.get()
+        solver_thread.append(M.WORKER)
+    solver_thread = []
     step("PN diode solves", diode)
 
     def physics_check():                 # Analysis → Check the device's physics (semiagent.py), and a family device
@@ -103,6 +107,7 @@ try:
         app._load("PN Diode"); pump(0.3)
         assert app.tdesc == "" and "desc" not in app._device_json()
         app._run(); wait()                      # the next steps look at the PN diode's solution
+        assert M.WORKER is solver_thread[0] and M.WORKER.is_alive(), "every run in one lasting thread (libomp)"
     step("Analysis → Check the device's physics; a device made by semiagent.py opens and solves", physics_check)
 
     def tabs():

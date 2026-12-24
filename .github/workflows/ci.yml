@@ -83,12 +83,16 @@ jobs:
     timeout-minutes: 180
     needs: plan
     continue-on-error: ${{ needs.plan.outputs.full != 'true' }}
+    env:
+      PYTHONFAULTHANDLER: '1'      # a crash in C code prints where every Python thread was
     steps:
       - uses: actions/checkout@v6
       - name: Install (Python, venv, libomp, core build, self-test)
         run: bash install.sh
       - name: Core build info
-        run: .venv/bin/python semibuild.py --check
+        run: |
+          .venv/bin/python semibuild.py --check
+          brew list --versions libomp tcl-tk || true
       - name: Platform test
         run: .venv/bin/python tests/test_platform.py
       - name: Validation (quick on a push, selected sections on a tag)
@@ -104,6 +108,9 @@ jobs:
         env:
           SEMIDEVICE3D_SMOKE_SLOW: '3'
         run: .venv/bin/python tests/gui_smoke.py
+      - name: Crash reports of macOS (C functions of every thread)
+        if: failure()
+        run: .venv/bin/python tools/mac_crash.py
 
   windows:
     name: Windows (install_win.py, MinGW-w64 UCRT gcc)
